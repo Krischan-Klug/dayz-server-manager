@@ -223,3 +223,7 @@ The API contract is `src/shared/types.ts`, the config schema `src/config/schema.
 
 Linux specifics the manager takes care of: mod files must be lowercase, and the BattlEye
 config is `beserver_x64.cfg` in lowercase.
+
+## License
+
+[MIT](LICENSE)
