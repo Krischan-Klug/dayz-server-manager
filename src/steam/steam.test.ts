@@ -1,0 +1,314 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { HttpError } from '../errors.js';
+import { LogBus } from '../logs.js';
+import { lookup, parseKeyValues, readBlock } from './acf.js';
+import { parseLatestBuild, SteamCmd } from './steamcmd.js';
+import { folderName, parseWorkshopId, Workshop, type Fetch } from './workshop.js';
+
+const APP_INFO = `Redirecting stderr to '/home/steam/logs/stderr.txt'
+Logging in user 'anonymous' to Steam Public...OK
+AppID : 223350, change number : 31012345/0, last change : Mon Nov 30 10:00:00 2026
+"223350"
+{
+\t"common"
+\t{
+\t\t"name"\t\t"DayZ Server"
+\t}
+\t"depots"
+\t{
+\t\t"branches"
+\t\t{
+\t\t\t"public"
+\t\t\t{
+\t\t\t\t"buildid"\t\t"26900000"
+\t\t\t\t"timeupdated"\t\t"1764496800"
+\t\t\t}
+\t\t\t"experimental"
+\t\t\t{
+\t\t\t\t"buildid"\t\t"26950000"
+\t\t\t}
+\t\t}
+\t}
+}
+Unloading Steam API...OK`;
+
+describe('KeyValues', () => {
+  it('parses nested blocks, escapes and comments', () => {
+    const parsed = parseKeyValues(`// manifest
+"AppState"
+{
+  "appid"   "223350"
+  "name"    "Say \\"hi\\"\\tthere"
+  "Empty" {}
+  "InstalledDepots" { "223351" { "manifest" "42" } }
+}`);
+    expect(parsed).toEqual({ AppState: { appid: '223350', name: 'Say "hi"\tthere', Empty: {}, InstalledDepots: { '223351': { manifest: '42' } } } });
+    expect(lookup(parsed, 'appstate', 'BUILDID')).toBeUndefined();
+    expect(lookup(parsed, 'appstate', 'installeddepots', '223351', 'manifest')).toBe('42');
+  });
+
+  it('rejects broken documents', () => {
+    expect(() => parseKeyValues('"a" { "b" "c"')).toThrow('missing }');
+    expect(() => parseKeyValues('"a" "unterminated')).toThrow('unterminated');
+    expect(() => parseKeyValues('"a" }')).toThrow('missing value');
+  });
+
+  it('finds a block inside other output', () => {
+    expect(lookup(readBlock(APP_INFO, '223350') ?? undefined, 'common', 'name')).toBe('DayZ Server');
+    expect(readBlock(APP_INFO, '221100')).toBeNull();
+  });
+});
+
+describe('SteamCmd', () => {
+  const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-'));
+
+  function steam(serverDir: string, answer: (args: string[]) => string | Promise<string>, credentials = { username: 'user', password: 'pass' }) {
+    const runs: string[][] = [];
+    const cmd = new SteamCmd(
+      {
+        dir: serverDir,
+        homeDir: serverDir,
+        serverDir,
+        credentials: () => credentials,
+        exec: async (args) => {
+          runs.push(args);
+          return answer(args);
+        },
+      },
+      new LogBus(),
+    );
+    return { cmd, runs };
+  }
+
+  const installGame = (serverDir: string, build: string) => {
+    fs.mkdirSync(path.join(serverDir, 'steamapps/workshop'), { recursive: true });
+    fs.writeFileSync(path.join(serverDir, 'steamapps/appmanifest_223350.acf'), `"AppState"\n{\n\t"appid"\t"223350"\n\t"buildid"\t"${build}"\n}\n`);
+  };
+
+  it('reads the latest build from app_info_print and the installed versions from the manifests', async () => {
+    expect(parseLatestBuild(APP_INFO)).toBe('26900000');
+    expect(() => parseLatestBuild('nothing')).toThrow('latest game build');
+
+    const serverDir = tmp();
+    const { cmd, runs } = steam(serverDir, () => APP_INFO);
+    expect(cmd.installedBuild()).toBeNull();
+    expect(cmd.installedMods()).toEqual(new Map());
+
+    installGame(serverDir, '26871320');
+    fs.writeFileSync(
+      path.join(serverDir, 'steamapps/workshop/appworkshop_221100.acf'),
+      `"AppWorkshop" { "appid" "221100" "WorkshopItemsInstalled" { "3508468461" { "size" "1" "timeupdated" "1764000000" "manifest" "9" } } }`,
+    );
+    expect(cmd.installedBuild()).toBe('26871320');
+    expect(cmd.installedMods()).toEqual(new Map([['3508468461', 1764000000]]));
+
+    await expect(cmd.latestBuild()).resolves.toBe('26900000');
+    expect(runs[0]).toEqual(['+login', 'anonymous', '+app_info_update', '1', '+app_info_print', '223350', '+quit']);
+  });
+
+  it('updates the game only when asked or missing, and retries mods', async () => {
+    const serverDir = tmp();
+    let modRuns = 0;
+    const { cmd, runs } = steam(serverDir, (args) => {
+      const lines = args.includes('+app_update') ? ["Success! App '223350' fully installed."] : [];
+      if (args.includes('+workshop_download_item') && ++modRuns > 1) lines.push('Success. Downloaded item 7 to "..."');
+      return lines.join('\n');
+    });
+
+    // Not installed: the game comes along even when not asked for.
+    await cmd.update({ game: false, modIds: [] });
+    expect(runs.at(-1)).toContain('+app_update');
+
+    installGame(serverDir, '1');
+    runs.length = 0;
+    await cmd.update({ game: false, modIds: [] });
+    expect(runs).toEqual([]);
+
+    const steps: string[] = [];
+    await cmd.update({ game: false, modIds: ['7'] }, (step) => steps.push(step));
+    expect(runs).toHaveLength(2);
+    expect(runs.some((args) => args.includes('+app_update'))).toBe(false);
+    expect(steps).toEqual(['Downloading mods (attempt 2/3)']);
+  });
+
+  it('runs one SteamCMD process at a time', async () => {
+    let active = 0;
+    let most = 0;
+    const { cmd } = steam(tmp(), async () => {
+      most = Math.max(most, ++active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active--;
+      return APP_INFO;
+    });
+    await Promise.all([cmd.latestBuild(), cmd.latestBuild(), cmd.latestBuild()]);
+    expect(most).toBe(1);
+  });
+
+  it('checks a login without downloading and reports what Steam says', async () => {
+    let output = "Logging in user 'someone' [U:1:1] to Steam Public...OK\nWaiting for user info...OK";
+    const { cmd, runs } = steam(tmp(), () => output);
+    await cmd.checkLogin({ username: 'someone', password: 'candidate' });
+    expect(runs[0]).toEqual(['+login', 'someone', 'candidate', '+quit']);
+
+    output = "Logging in user 'someone' to Steam Public...FAILED (Invalid Password)";
+    await expect(cmd.checkLogin({ username: 'someone', password: 'x' })).rejects.toThrow('wrong account name or password');
+    output = "Logging in user 'someone' to Steam Public...FAILED (Account Logon Denied)";
+    await expect(cmd.checkLogin({ username: 'someone', password: 'x' })).rejects.toThrow('Steam Guard');
+    output = "Logging in user 'someone' to Steam Public...FAILED (Rate Limit Exceeded)";
+    await expect(cmd.checkLogin({ username: 'someone', password: 'x' })).rejects.toThrow('too many attempts');
+    output = "Logging in user 'someone' to Steam Public...FAILED (Something New)";
+    await expect(cmd.checkLogin({ username: 'someone', password: 'x' })).rejects.toThrow('Steam login failed: Something New');
+  });
+
+  it('uses the account as it is at each download', async () => {
+    const credentials = { username: '', password: '' };
+    const { cmd, runs } = steam(tmp(), () => "Success! App '223350' fully installed.", credentials);
+    expect(cmd.configured).toBe(false);
+    await expect(cmd.update({ game: true, modIds: [] })).rejects.toThrow('No Steam account is set');
+
+    Object.assign(credentials, { username: 'changed', password: 'secret' });
+    expect(cmd.configured).toBe(true);
+    await cmd.update({ game: true, modIds: [] });
+    expect(runs[0]).toContain('changed');
+  });
+});
+
+/** A fake Steam Web API: answers by endpoint and records the requests. */
+function steamApi(answers: Record<string, (params: URLSearchParams) => object>) {
+  const requests: { url: string; params: URLSearchParams }[] = [];
+  const fetchFn: Fetch = async (url, init) => {
+    const [base, query] = url.split('?');
+    const params = new URLSearchParams(init.body ? String(init.body) : query);
+    requests.push({ url: base!, params });
+    const endpoint = Object.keys(answers).find((name) => base!.includes(name));
+    return endpoint ? Response.json({ response: answers[endpoint]!(params) }) : new Response('', { status: 404 });
+  };
+  return { fetchFn, requests };
+}
+
+const file = (id: string, title: string, app = 221100) => ({ publishedfileid: id, result: 1, title, consumer_app_id: app, time_updated: 1764000000 });
+const DETAILS = {
+  '1': file('1', 'Community Framework'),
+  '2': file('2', 'Sahrani'),
+  '3': file('3', 'Arma thing', 107410),
+};
+const details = (params: URLSearchParams) => ({
+  publishedfiledetails: [...params.entries()]
+    .filter(([key]) => key.startsWith('publishedfileids'))
+    .map(([, id]) => DETAILS[id as keyof typeof DETAILS] ?? { publishedfileid: id, result: 9 }),
+});
+const notACollection = (params: URLSearchParams) => ({ collectiondetails: [{ publishedfileid: params.get('publishedfileids[0]'), result: 9 }] });
+
+const noKey = () => '';
+
+const rejection = (promise: Promise<unknown>) =>
+  promise.then(
+    () => null,
+    (error: HttpError) => ({ status: error.status, message: error.message }),
+  );
+
+describe('Workshop', () => {
+  it('reads the id from a Workshop link or a bare id', () => {
+    expect(parseWorkshopId(' 3508468461 ')).toBe('3508468461');
+    expect(parseWorkshopId('https://steamcommunity.com/sharedfiles/filedetails/?id=1559212036&searchtext=cf')).toBe('1559212036');
+    expect(parseWorkshopId('https://steamcommunity.com/workshop/filedetails/?l=german&id=42')).toBe('42');
+    expect(parseWorkshopId('https://steamcommunity.com/sharedfiles/filedetails/')).toBeNull();
+    expect(parseWorkshopId('community framework')).toBeNull();
+  });
+
+  it('derives a folder name from the title', () => {
+    expect(folderName('Community Framework', '1')).toBe('community-framework');
+    expect(folderName('  [CF] Dabs Framework v2.0!  ', '1')).toBe('cf-dabs-framework-v2-0');
+    expect(folderName('Карта', '3508468461')).toBe('3508468461');
+  });
+
+  it('reports title and update time of many items in one request', async () => {
+    const { fetchFn, requests } = steamApi({ GetPublishedFileDetails: details });
+    const found = await new Workshop(noKey,fetchFn).details(['1', '2', '9']);
+    expect([...found.keys()]).toEqual(['1', '2']);
+    expect(found.get('2')).toEqual({ id: '2', title: 'Sahrani', appId: 221100, timeUpdated: 1764000000 });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.params.get('itemcount')).toBe('3');
+    expect(await new Workshop(noKey,fetchFn).details([])).toEqual(new Map());
+  });
+
+  it('resolves a mod, with its required items only when a key is set', async () => {
+    const api = steamApi({
+      GetCollectionDetails: notACollection,
+      GetPublishedFileDetails: details,
+      'IPublishedFileService/GetDetails': () => ({ publishedfiledetails: [{ result: 1, children: [{ publishedfileid: '1', sortorder: 1, file_type: 0 }] }] }),
+    });
+    const link = 'https://steamcommunity.com/sharedfiles/filedetails/?id=2';
+    expect(await new Workshop(noKey,api.fetchFn).resolve(link)).toEqual([{ id: '2', title: 'Sahrani', name: 'sahrani', requires: [] }]);
+    expect(await new Workshop(() => 'key',api.fetchFn).resolve(link)).toEqual([
+      { id: '2', title: 'Sahrani', name: 'sahrani', requires: [{ id: '1', title: 'Community Framework' }] },
+    ]);
+    expect(api.requests.find((request) => request.url.includes('GetDetails'))?.params.get('includechildren')).toBe('true');
+  });
+
+  it('resolves the DayZ mods of a collection in collection order', async () => {
+    const { fetchFn } = steamApi({
+      GetCollectionDetails: () => ({
+        collectiondetails: [{ publishedfileid: '50', result: 1, children: ['2', '3', '1'].map((id, sortorder) => ({ publishedfileid: id, sortorder, filetype: 0 })) }],
+      }),
+      GetPublishedFileDetails: details,
+    });
+    expect((await new Workshop(noKey,fetchFn).resolve('50')).map((item) => item.title)).toEqual(['Sahrani', 'Community Framework']);
+
+    const empty = steamApi({ GetCollectionDetails: () => ({ collectiondetails: [{ result: 1, children: [{ publishedfileid: '3' }] }] }), GetPublishedFileDetails: details });
+    expect(await rejection(new Workshop(noKey,empty.fetchFn).resolve('51'))).toEqual({ status: 422, message: 'Workshop collection 51 contains no DayZ mods' });
+  });
+
+  it('refuses items of other games, unknown items and input without an id', async () => {
+    const { fetchFn } = steamApi({ GetCollectionDetails: notACollection, GetPublishedFileDetails: details });
+    const workshop = new Workshop(noKey,fetchFn);
+    expect(await rejection(workshop.resolve('3'))).toEqual({ status: 422, message: 'Workshop item 3 is not a DayZ mod' });
+    expect(await rejection(workshop.resolve('9'))).toEqual({ status: 404, message: 'Workshop item 9 was not found' });
+    expect(await rejection(workshop.resolve('no id here'))).toMatchObject({ status: 400 });
+    expect(await rejection(new Workshop(noKey,async () => Promise.reject(new Error('offline'))).details(['1']))).toMatchObject({ status: 502 });
+  });
+
+  it('searches with a key and reports "not configured" without one', async () => {
+    const { fetchFn, requests } = steamApi({
+      QueryFiles: () => ({
+        total: 41,
+        publishedfiledetails: [{ ...file('2', 'Sahrani'), preview_url: 'https://img/2.jpg', file_size: '2554807928', subscriptions: 5000 }],
+      }),
+    });
+    expect(await new Workshop(noKey,fetchFn).search('sahrani', 1)).toEqual({ configured: false, total: 0, items: [] });
+    expect(requests).toHaveLength(0);
+    await expect(new Workshop(noKey,fetchFn).requires('2')).rejects.toMatchObject({ status: 409 });
+
+    expect(await new Workshop(() => 'key',fetchFn).search('sahrani', 3)).toEqual({
+      configured: true,
+      total: 41,
+      items: [
+        { id: '2', title: 'Sahrani', previewUrl: 'https://img/2.jpg', fileSize: 2554807928, updatedAt: '2025-11-24T16:00:00.000Z', subscriptions: 5000 },
+      ],
+    });
+    expect(Object.fromEntries(requests[0]!.params)).toMatchObject({ key: 'key', appid: '221100', search_text: 'sahrani', page: '3', numperpage: '20', query_type: '11' });
+  });
+
+  it('uses the key as it is at each request', async () => {
+    const { fetchFn, requests } = steamApi({ QueryFiles: () => ({ total: 0, publishedfiledetails: [] }) });
+    let key = '';
+    const workshop = new Workshop(() => key, fetchFn);
+    expect((await workshop.search('', 1)).configured).toBe(false);
+    key = 'later';
+    expect((await workshop.search('', 1)).configured).toBe(true);
+    expect(requests[0]!.params.get('key')).toBe('later');
+  });
+
+  it('checks a key with one search and reports a rejected one', async () => {
+    const accepted = steamApi({ QueryFiles: () => ({ total: 1, publishedfiledetails: [] }) });
+    await new Workshop(noKey, accepted.fetchFn).checkKey('candidate');
+    expect(accepted.requests).toHaveLength(1);
+    expect(accepted.requests[0]!.params.get('key')).toBe('candidate');
+
+    const rejected = new Workshop(noKey, async () => new Response('Forbidden', { status: 403 }));
+    expect(await rejection(rejected.checkKey('candidate'))).toMatchObject({ status: 422, message: expect.stringContaining('rejected the Steam Web API key') });
+  });
+});

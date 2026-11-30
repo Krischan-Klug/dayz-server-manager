@@ -1,0 +1,312 @@
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import type { SetupInfo, SetupServer } from '../../src/shared/types';
+import { api } from './api';
+import { Banner, Button, Check, Field, Loading } from './components';
+import { messageOf, useLoad } from './hooks';
+import { ApiKeyHelp, MIN_PASSWORD_LENGTH, SteamAccountHelp } from './pages/config/Accounts';
+
+type Step = 'password' | 'steam' | 'apiKey' | 'server' | 'finish';
+
+const LABELS: Record<Step, string> = {
+  password: 'Password',
+  steam: 'Steam account',
+  apiKey: 'Workshop key',
+  server: 'Server',
+  finish: 'Finish',
+};
+
+interface Form {
+  uiPassword: string;
+  uiPasswordRepeat: string;
+  steamUsername: string;
+  steamPassword: string;
+  withoutSteam: boolean;
+  steamApiKey: string;
+  adminPassword: string;
+  server: SetupServer;
+}
+
+const steamOf = (form: Form) => JSON.stringify([form.steamUsername.trim(), form.steamPassword]);
+
+function isValid(step: Step, form: Form): boolean {
+  switch (step) {
+    case 'password':
+      return form.uiPassword.length >= MIN_PASSWORD_LENGTH && form.uiPassword === form.uiPasswordRepeat;
+    case 'steam':
+      return form.withoutSteam || (form.steamUsername.trim() !== '' && form.steamPassword !== '');
+    case 'server':
+      return form.server.name.trim() !== '' && Number.isInteger(form.server.maxPlayers) && form.server.maxPlayers >= 1 && form.server.maxPlayers <= 127;
+    default:
+      return true;
+  }
+}
+
+/**
+ * First-run setup: one screen per step, everything kept while going back and forth, saved in one
+ * request at the end. The Steam login and the API key are checked with Steam on "Next".
+ */
+export function Setup({ askPassword, onDone }: { askPassword: boolean; onDone: () => void }) {
+  const { data: info, error: loadError, setData: setInfo } = useLoad(api.setupInfo);
+  const steps: Step[] = [...(askPassword ? (['password'] as const) : []), 'steam', 'apiKey', 'server', 'finish'];
+  const [index, setIndex] = useState(0);
+  const [form, setForm] = useState<Form>();
+  /** What passed the check with Steam, so going back and forth does not ask again */
+  const [checked, setChecked] = useState({ steam: '', apiKey: '' });
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState<string>();
+
+  useEffect(() => {
+    if (info && !form) {
+      setForm({
+        uiPassword: '',
+        uiPasswordRepeat: '',
+        steamUsername: '',
+        steamPassword: '',
+        withoutSteam: false,
+        steamApiKey: '',
+        adminPassword: '',
+        server: info.server,
+      });
+    }
+  }, [info, form]);
+
+  if (!info || !form) {
+    return <div className="setup">{loadError ? <Banner kind="error">{loadError}</Banner> : <Loading />}</div>;
+  }
+  const step = steps[index]!;
+
+  const patch = (changes: Partial<Form>) => {
+    setForm({ ...form, ...changes });
+    setProblem(undefined);
+  };
+  const go = (to: number) => {
+    setIndex(to);
+    setProblem(undefined);
+  };
+
+  /** Runs a check or the final save; a failure stays on this step with Steam's answer. */
+  const attempt = async (action: () => Promise<void>) => {
+    setPending(true);
+    setProblem(undefined);
+    try {
+      await action();
+    } catch (cause) {
+      setProblem(messageOf(cause));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const next = async (event: FormEvent) => {
+    event.preventDefault();
+    if (pending || !isValid(step, form)) return;
+    const advance = () => go(index + 1);
+
+    if (step === 'steam' && !form.withoutSteam && checked.steam !== steamOf(form)) {
+      return attempt(async () => {
+        await api.verifySteam(form.steamUsername.trim(), form.steamPassword);
+        setChecked({ ...checked, steam: steamOf(form) });
+        setInfo({ ...info, steamcmdInstalled: true });
+        advance();
+      });
+    }
+    const key = form.steamApiKey.trim();
+    if (step === 'apiKey' && key && checked.apiKey !== key) {
+      return attempt(async () => {
+        await api.verifyApiKey(key);
+        setChecked({ ...checked, apiKey: key });
+        advance();
+      });
+    }
+    if (step === 'finish') {
+      const steam = !form.withoutSteam;
+      return attempt(async () => {
+        await api.setup({
+          ...(askPassword && { uiPassword: form.uiPassword }),
+          steamUsername: steam ? form.steamUsername.trim() : '',
+          steamPassword: steam ? form.steamPassword : '',
+          steamApiKey: key,
+          adminPassword: form.adminPassword,
+          server: { ...form.server, name: form.server.name.trim() },
+        });
+        onDone();
+      });
+    }
+    advance();
+  };
+
+  return (
+    <div className="setup">
+      <h1>DayZ Manager</h1>
+
+      <ol className="stepper">
+        {steps.map((candidate, at) => (
+          <li key={candidate} className={at === index ? 'on' : at < index ? 'done' : ''} aria-current={at === index ? 'step' : undefined}>
+            {LABELS[candidate]}
+          </li>
+        ))}
+      </ol>
+
+      <form className="card" onSubmit={(event) => void next(event)}>
+        <StepContent step={step} form={form} info={info} askPassword={askPassword} patch={patch} />
+        {pending && <Progress step={step} info={info} />}
+        {problem && <Banner kind="error">{problem}</Banner>}
+        <div className="row card-foot">
+          <Button variant="ghost" disabled={index === 0 || pending} onClick={() => go(index - 1)}>
+            Back
+          </Button>
+          <span className="grow" />
+          <Button type="submit" variant="primary" disabled={pending || !isValid(step, form)}>
+            {nextLabel(step, form, info)}
+          </Button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function nextLabel(step: Step, form: Form, info: SetupInfo): string {
+  if (step === 'apiKey' && !form.steamApiKey.trim()) return 'Skip';
+  if (step === 'finish') return info.serverInstalled ? 'Finish and start the server' : 'Finish and install the server';
+  return 'Next';
+}
+
+function Progress({ step, info }: { step: Step; info: SetupInfo }) {
+  const text: Partial<Record<Step, string>> = {
+    steam: info.steamcmdInstalled ? 'Signing in to Steam …' : 'Installing SteamCMD and signing in. This takes a minute or two …',
+    apiKey: 'Checking the key with Steam …',
+    finish: 'Saving …',
+  };
+  return <p className="hint">{text[step]}</p>;
+}
+
+interface StepProps {
+  step: Step;
+  form: Form;
+  info: SetupInfo;
+  askPassword: boolean;
+  patch: (changes: Partial<Form>) => void;
+}
+
+function StepContent({ step, form, info, askPassword, patch }: StepProps) {
+  const server = form.server;
+  const patchServer = (changes: Partial<SetupServer>) => patch({ server: { ...server, ...changes } });
+
+  switch (step) {
+    case 'password':
+      return (
+        <>
+          <h2>Manager password</h2>
+          <p className="hint">At least {MIN_PASSWORD_LENGTH} characters. You sign in to this page with it.</p>
+          <Field label="Password">
+            <input type="password" autoFocus autoComplete="new-password" value={form.uiPassword} onChange={(event) => patch({ uiPassword: event.target.value })} />
+          </Field>
+          <Field label="Password again" error={form.uiPasswordRepeat !== '' && form.uiPasswordRepeat !== form.uiPassword && 'The passwords do not match.'}>
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={form.uiPasswordRepeat}
+              onChange={(event) => patch({ uiPasswordRepeat: event.target.value })}
+            />
+          </Field>
+        </>
+      );
+
+    case 'steam':
+      return (
+        <>
+          <h2>Steam account</h2>
+          <SteamAccountHelp />
+          <fieldset className="plain" disabled={form.withoutSteam}>
+            <Field label="Account name">
+              <input autoFocus autoComplete="off" value={form.steamUsername} onChange={(event) => patch({ steamUsername: event.target.value })} />
+            </Field>
+            <Field label="Password">
+              <input type="password" autoComplete="off" value={form.steamPassword} onChange={(event) => patch({ steamPassword: event.target.value })} />
+            </Field>
+          </fieldset>
+          {info.serverInstalled ? (
+            <>
+              <Check label="Continue without a Steam account" checked={form.withoutSteam} onChange={(withoutSteam) => patch({ withoutSteam })} />
+              {form.withoutSteam && <Banner kind="warn">Game updates and mods will not work until a Steam account is added under Config → Accounts.</Banner>}
+            </>
+          ) : (
+            <p className="hint">Needed to download the server.</p>
+          )}
+        </>
+      );
+
+    case 'apiKey':
+      return (
+        <>
+          <h2>
+            Steam Web API key <span className="hint">optional</span>
+          </h2>
+          <ApiKeyHelp />
+          <Field label="Key">
+            <input className="mono" autoFocus autoComplete="off" value={form.steamApiKey} onChange={(event) => patch({ steamApiKey: event.target.value })} />
+          </Field>
+        </>
+      );
+
+    case 'server':
+      return (
+        <>
+          <h2>Server</h2>
+          <div className="form-grid">
+            <Field label="Server name">
+              <input autoFocus value={server.name} onChange={(event) => patchServer({ name: event.target.value })} />
+            </Field>
+            <Field label="Max players">
+              <input
+                type="number"
+                min={1}
+                max={127}
+                value={Number.isNaN(server.maxPlayers) ? '' : server.maxPlayers}
+                onChange={(event) => patchServer({ maxPlayers: event.target.valueAsNumber })}
+              />
+            </Field>
+            <Field label="Join password" help="Empty means anyone can join.">
+              <input autoComplete="off" value={server.password} onChange={(event) => patchServer({ password: event.target.value })} />
+            </Field>
+            <Field
+              label="Admin password"
+              help={
+                <>
+                  Optional. Type <code>#login</code> and this password in the game chat to get admin rights.
+                </>
+              }
+            >
+              <input type="password" autoComplete="off" value={form.adminPassword} onChange={(event) => patch({ adminPassword: event.target.value })} />
+            </Field>
+          </div>
+        </>
+      );
+
+    case 'finish':
+      return (
+        <>
+          <h2>Ready</h2>
+          <dl className="facts">
+            <Summary label="Manager password">{askPassword ? 'Set' : 'From the environment'}</Summary>
+            <Summary label="Steam account">{form.withoutSteam ? 'None' : form.steamUsername.trim()}</Summary>
+            <Summary label="Steam Web API key">{form.steamApiKey.trim() ? 'Set' : 'Not set'}</Summary>
+            <Summary label="Server name">{server.name.trim()}</Summary>
+            <Summary label="Max players">{server.maxPlayers}</Summary>
+            <Summary label="Join password">{server.password ? 'Set' : 'None'}</Summary>
+            <Summary label="Admin password">{form.adminPassword ? 'Set' : 'Not set'}</Summary>
+          </dl>
+          {!info.serverInstalled && <p className="hint">The server download is several gigabytes.</p>}
+        </>
+      );
+  }
+}
+
+function Summary({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}

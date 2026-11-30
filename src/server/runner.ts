@@ -1,0 +1,130 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import { HttpError, messageOf } from '../errors.js';
+import type { HostExit, HostListener, HostStatus, ProcessHost, StopSignal } from './host.js';
+
+const REQUEST_MS = 10_000;
+/** The runner pings every 15 s; a stream that stays silent longer is dead. */
+const IDLE_MS = 45_000;
+
+export interface RunnerOptions {
+  /** Base URL of the runner, e.g. http://server:8090 */
+  url: string;
+  token: string;
+  /** Pause between connection attempts */
+  retryMs?: number;
+}
+
+/** The runner container (`runner/runner.mjs`) as process host: HTTP for commands, Server-Sent Events for output. */
+export class RunnerClient implements ProcessHost {
+  reachable = false;
+
+  private listener?: HostListener;
+  private abort?: AbortController;
+  private closed = false;
+  /** Id of the last event received, to resume without gaps or duplicates */
+  private lastId = 0;
+
+  constructor(private readonly options: RunnerOptions) {}
+
+  start(args: string[]): Promise<HostStatus> {
+    return this.request('POST', '/start', { args });
+  }
+
+  async stop(signal: StopSignal): Promise<void> {
+    await this.request('POST', '/stop', { signal });
+  }
+
+  watch(listener: HostListener): void {
+    this.listener = listener;
+    void this.follow();
+  }
+
+  close(): void {
+    this.closed = true;
+    this.abort?.abort();
+  }
+
+  private get headers(): Record<string, string> {
+    return { authorization: `Bearer ${this.options.token}` };
+  }
+
+  private async request<T>(method: string, route: string, body?: unknown): Promise<T> {
+    let response: Response;
+    try {
+      response = await fetch(new URL(route, this.options.url), {
+        method,
+        headers: body === undefined ? this.headers : { ...this.headers, 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(REQUEST_MS),
+      });
+    } catch {
+      throw new HttpError(503, `The server container is not reachable at ${this.options.url}`);
+    }
+    const data = (await response.json().catch(() => ({}))) as { error?: string };
+    if (!response.ok) throw new HttpError(response.status, `Server container: ${data.error ?? `HTTP ${response.status}`}`);
+    return data as T;
+  }
+
+  /** Keeps an event stream open, reconnecting after every failure until closed. */
+  private async follow(): Promise<void> {
+    let reported = false;
+    while (!this.closed) {
+      try {
+        await this.stream(await this.request<HostStatus>('GET', '/status'));
+        throw new Error('The server container closed the connection');
+      } catch (error) {
+        if (this.closed) return;
+        if (this.reachable || !reported) this.listener?.disconnected(messageOf(error));
+        this.reachable = false;
+        reported = true;
+      }
+      await sleep(this.options.retryMs ?? 3000);
+    }
+  }
+
+  /** Reads the event stream until it ends. */
+  private async stream(status: HostStatus): Promise<void> {
+    const abort = new AbortController();
+    this.abort = abort;
+    const idle = setTimeout(() => abort.abort(new Error('The server container stopped responding')), IDLE_MS);
+    try {
+      const response = await fetch(new URL(`/events?after=${this.lastId}`, this.options.url), { headers: this.headers, signal: abort.signal });
+      if (!response.ok || !response.body) throw new Error(`Server container: HTTP ${response.status}`);
+      this.reachable = true;
+      this.listener?.connected(status);
+
+      let buffer = '';
+      for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+        idle.refresh();
+        buffer += chunk;
+        for (let end = buffer.indexOf('\n\n'); end >= 0; end = buffer.indexOf('\n\n')) {
+          this.dispatch(buffer.slice(0, end));
+          buffer = buffer.slice(end + 2);
+        }
+      }
+    } finally {
+      clearTimeout(idle);
+    }
+  }
+
+  /** Handles one Server-Sent Event. Lines starting with `:` are pings. */
+  private dispatch(block: string): void {
+    const fields = new Map<string, string>();
+    for (const line of block.split('\n')) {
+      const colon = line.indexOf(':');
+      if (colon > 0) fields.set(line.slice(0, colon), line.slice(colon + 1).trimStart());
+    }
+    const id = Number(fields.get('id'));
+    if (!id) return;
+    this.lastId = id;
+    const data = JSON.parse(fields.get('data') ?? '{}') as { text?: string } & HostExit;
+    switch (fields.get('event')) {
+      case 'line':
+        return this.listener?.line(data.text ?? '');
+      case 'exit':
+        return this.listener?.exit({ code: data.code, signal: data.signal, at: data.at });
+      case 'stopping':
+        return this.listener?.stopping();
+    }
+  }
+}

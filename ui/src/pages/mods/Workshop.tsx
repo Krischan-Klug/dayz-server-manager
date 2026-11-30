@@ -1,0 +1,117 @@
+import { useState, type FormEvent } from 'react';
+import { api } from '../../api';
+import { Badge, Banner, Button, Card, Empty, formatBytes, formatCount, formatDate, Loading } from '../../components';
+import { useLoad } from '../../hooks';
+import { PlusIcon, SearchIcon } from '../../icons';
+
+/** Results per page, as the server asks Steam for them. */
+const PAGE_SIZE = 20;
+const MAX_PAGE = 500;
+
+export const workshopUrl = (id: string) => `https://steamcommunity.com/sharedfiles/filedetails/?id=${id}`;
+
+interface WorkshopProps {
+  /** Workshop ids already in the mod list */
+  inList: ReadonlySet<string>;
+  pending: boolean;
+  onAdd: (id: string) => void;
+}
+
+/** Search in the DayZ Workshop; without a Steam Web API key only a hint. */
+export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
+  const [input, setInput] = useState('');
+  const [search, setSearch] = useState({ text: '', page: 1 });
+  const key = `${search.page}:${search.text}`;
+  const { data, error } = useLoad(async () => ({ key, result: await api.searchWorkshop(search.text, search.page) }), undefined, key);
+
+  if (error && !data) return <Banner kind="error">{error}</Banner>;
+  if (!data || !data.result.configured) {
+    return (
+      <Card title="Steam Workshop" icon={SearchIcon}>
+        {data ? (
+          <Empty>
+            Searching needs a Steam Web API key. <a href="#/config/accounts">Add one</a>
+          </Empty>
+        ) : (
+          <Loading />
+        )}
+      </Card>
+    );
+  }
+
+  const { total, items } = data.result;
+  const loading = data.key !== key && !error;
+  const pages = Math.min(Math.ceil(total / PAGE_SIZE), MAX_PAGE);
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    setSearch({ text: input.trim(), page: 1 });
+  };
+
+  return (
+    <Card title="Steam Workshop" icon={SearchIcon}>
+      <form className="row" onSubmit={submit}>
+        <input
+          className="grow"
+          type="search"
+          aria-label="Search the Workshop"
+          placeholder="Search DayZ mods"
+          value={input}
+          onChange={(event) => setInput(event.target.value)}
+        />
+        <Button type="submit" disabled={loading}>
+          Search
+        </Button>
+      </form>
+      {error && <Banner kind="error">{error}</Banner>}
+
+      {items.length === 0 ? (
+        <Empty>No results</Empty>
+      ) : (
+        <ul className={`workshop-grid ${loading ? 'loading' : ''}`} aria-busy={loading}>
+          {items.map((item) => (
+            <li key={item.id} className="workshop-item">
+              {item.previewUrl ? (
+                <img src={item.previewUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
+              ) : (
+                <div className="preview-missing" />
+              )}
+              <div className="workshop-body">
+                <a className="workshop-title" href={workshopUrl(item.id)} target="_blank" rel="noreferrer">
+                  {item.title}
+                </a>
+                <div className="hint">
+                  {formatBytes(item.fileSize)} · {formatDate(item.updatedAt)}
+                </div>
+                <div className="hint">{formatCount(item.subscriptions)} subscriptions</div>
+              </div>
+              <div className="workshop-action">
+                {inList.has(item.id) ? (
+                  <Badge tone="ok">In the list</Badge>
+                ) : (
+                  <Button icon={PlusIcon} disabled={pending} onClick={() => onAdd(item.id)}>
+                    Add
+                  </Button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {pages > 1 && (
+        <div className="row pager">
+          <Button disabled={loading || search.page <= 1} onClick={() => setSearch({ ...search, page: search.page - 1 })}>
+            Previous
+          </Button>
+          <span className="hint">
+            Page {search.page} of {formatCount(pages)}
+          </span>
+          <Button disabled={loading || search.page >= pages} onClick={() => setSearch({ ...search, page: search.page + 1 })}>
+            Next
+          </Button>
+        </div>
+      )}
+    </Card>
+  );
+}

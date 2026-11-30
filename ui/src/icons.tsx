@@ -1,0 +1,130 @@
+import type { ReactNode } from 'react';
+
+/** Line icons on a 24 × 24 grid. They take the text colour and are 1em large unless CSS says otherwise. */
+export type Icon = () => ReactNode;
+
+const icon = (shape: ReactNode): Icon =>
+  function Svg() {
+    return (
+      <svg
+        className="icon"
+        viewBox="0 0 24 24"
+        width="1em"
+        height="1em"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        focusable="false"
+      >
+        {shape}
+      </svg>
+    );
+  };
+
+// --- Navigation ------------------------------------------------------------
+
+export const OverviewIcon = icon(
+  <>
+    <rect x="3" y="3" width="7" height="7" rx="1" />
+    <rect x="14" y="3" width="7" height="7" rx="1" />
+    <rect x="3" y="14" width="7" height="7" rx="1" />
+    <rect x="14" y="14" width="7" height="7" rx="1" />
+  </>,
+);
+
+export const ConsoleIcon = icon(<path d="M4 17l6-5-6-5M12 19h8" />);
+
+export const ModsIcon = icon(<path d="M21 8l-9-5-9 5 9 5 9-5zM3 8v8l9 5 9-5V8M12 13v8" />);
+
+export const ConfigIcon = icon(
+  <>
+    <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12" />
+    <circle cx="16" cy="6" r="2" />
+    <circle cx="10" cy="12" r="2" />
+    <circle cx="18" cy="18" r="2" />
+  </>,
+);
+
+export const BackupsIcon = icon(
+  <>
+    <rect x="3" y="4" width="18" height="5" rx="1" />
+    <path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" />
+  </>,
+);
+
+export const TransferIcon = icon(<path d="M7 20V4M3 8l4-4 4 4M17 4v16M13 16l4 4 4-4" />);
+
+// --- Card titles -----------------------------------------------------------
+
+export const ServerIcon = icon(
+  <>
+    <rect x="3" y="4" width="18" height="7" rx="1" />
+    <rect x="3" y="13" width="18" height="7" rx="1" />
+    <path d="M7 7.5h.01M7 16.5h.01" />
+  </>,
+);
+
+export const UsersIcon = icon(
+  <>
+    <circle cx="9" cy="8" r="3.5" />
+    <path d="M3 20a6 6 0 0 1 12 0M16 4.5a3.5 3.5 0 0 1 0 7M21 20a6 6 0 0 0-3.5-5.5" />
+  </>,
+);
+
+export const CheckIcon = icon(
+  <>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M8 12.5l2.5 2.5L16 9.5" />
+  </>,
+);
+
+export const HistoryIcon = icon(<path d="M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5M12 7v5l3 2" />);
+
+export const SearchIcon = icon(
+  <>
+    <circle cx="11" cy="11" r="7" />
+    <path d="M20 20l-4-4" />
+  </>,
+);
+
+export const HelpIcon = icon(
+  <>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01" />
+  </>,
+);
+
+// --- Actions ---------------------------------------------------------------
+
+export const ArrowUpIcon = icon(<path d="M12 19V5M5 12l7-7 7 7" />);
+
+export const ArrowDownIcon = icon(<path d="M12 5v14M5 12l7 7 7-7" />);
+
+export const TrashIcon = icon(<path d="M4 7h16M9 7V4h6v3M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M10 11v6M14 11v6" />);
+
+export const PlusIcon = icon(<path d="M12 5v14M5 12h14" />);
+
+export const DownloadIcon = icon(<path d="M12 4v12M7 11l5 5 5-5M4 20h16" />);
+
+export const UploadIcon = icon(<path d="M12 16V4M7 9l5-5 5 5M4 20h16" />);
+
+export const StartIcon = icon(<path d="M7 4l13 8-13 8V4z" />);
+
+export const StopIcon = icon(<rect x="5" y="5" width="14" height="14" rx="2" />);
+
+export const RestartIcon = icon(<path d="M20 12a8 8 0 1 1-2.6-5.9L20 8.5M20 4v4.5h-4.5" />);
+
+export const RefreshIcon = icon(
+  <path d="M4 12a8 8 0 0 1 13.66-5.66L20 8.5M20 4v4.5h-4.5M20 12a8 8 0 0 1-13.66 5.66L4 15.5M4 20v-4.5h4.5" />,
+);
+
+export const ExternalIcon = icon(
+  <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />,
+);
+
+export const SaveIcon = icon(
+  <path d="M5 4h11l4 4v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8 4v5h7V4M8 20v-6h8v6" />,
+);

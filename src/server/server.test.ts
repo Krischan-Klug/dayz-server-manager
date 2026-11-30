@@ -1,0 +1,397 @@
+import dgram from 'node:dgram';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Backups } from '../backups.js';
+import { ConfigFiles } from '../config/files.js';
+import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from '../config/schema.js';
+import { ConfigStore } from '../config/store.js';
+import { HttpError } from '../errors.js';
+import { LogBus } from '../logs.js';
+import type { UpdateRequest } from '../steam/steamcmd.js';
+import { ServerController, type ServerSteam, type UpdatePolicy } from './controller.js';
+import type { HostExit, HostListener, HostStatus, ProcessHost, StopSignal } from './host.js';
+import { installMods } from './mods.js';
+import { decodePacket, encodePacket, parsePlayers, RconClient } from './rcon.js';
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-'));
+
+/**
+ * A BattlEye RCon server that answers `players` in two parts and echoes everything else. Like the
+ * real one it numbers commands per session from 0 and ignores a command with another number.
+ */
+function fakeRconServer(password: string, onCommand?: (command: string) => void): Promise<{ port: number; acks: number[]; close: () => void }> {
+  const socket = dgram.createSocket('udp4');
+  const acks: number[] = [];
+  const expected = new Map<number, number>();
+  socket.on('message', (data, peer) => {
+    const packet = decodePacket(data)!;
+    const reply = (type: number, payload: number[] | Buffer) =>
+      socket.send(encodePacket(type, Buffer.from(payload)), peer.port, peer.address);
+    if (packet.type === 0) {
+      expected.set(peer.port, 0);
+      reply(0, [packet.payload.toString() === password ? 1 : 0]);
+      reply(2, [7, ...Buffer.from('hello')]);
+    } else if (packet.type === 2) {
+      acks.push(packet.payload[0]!);
+    } else if (packet.payload[0] !== expected.get(peer.port)) {
+      // Silence, as BattlEye does.
+    } else if (expected.set(peer.port, packet.payload[0]! + 1) && packet.payload.toString('utf8', 1) === 'players') {
+      reply(1, [packet.payload[0]!, 0, 2, 1, ...Buffer.from('cdef(OK) Survivor (Lobby)\n')]);
+      reply(1, [packet.payload[0]!, 0, 2, 0, ...Buffer.from('0 10.0.0.5:2304 42 0123456789ab')]);
+    } else {
+      onCommand?.(packet.payload.toString('utf8', 1));
+      reply(1, Buffer.concat([packet.payload.subarray(0, 1), Buffer.from('ok:'), packet.payload.subarray(1)]));
+    }
+  });
+  return new Promise((resolve) =>
+    socket.bind(0, '127.0.0.1', () => resolve({ port: socket.address().port, acks, close: () => socket.close() })),
+  );
+}
+
+describe('RconClient', () => {
+  const client = new RconClient();
+  afterEach(() => client.close());
+
+  it('logs in, runs commands, joins multi-part responses and acknowledges messages', async () => {
+    const server = await fakeRconServer('pw');
+    const messages: string[] = [];
+    client.onMessage = (text) => messages.push(text);
+    await client.connect('127.0.0.1', server.port, 'pw');
+
+    expect(await client.command('say -1 hi')).toBe('ok:say -1 hi');
+    expect(parsePlayers(await client.command('players'))).toEqual([
+      { id: 0, ip: '10.0.0.5', ping: 42, guid: '0123456789abcdef', name: 'Survivor', lobby: true },
+    ]);
+    expect(messages).toEqual(['hello']);
+    expect(server.acks).toEqual([7]);
+
+    // A new session, as after every server restart, starts counting again.
+    await client.connect('127.0.0.1', server.port, 'pw');
+    expect(await client.command('say -1 again')).toBe('ok:say -1 again');
+    server.close();
+  });
+
+  it('rejects a wrong password', async () => {
+    const server = await fakeRconServer('pw');
+    await expect(client.connect('127.0.0.1', server.port, 'wrong')).rejects.toThrow('rejected');
+    expect(client.connected).toBe(false);
+    server.close();
+  });
+});
+
+describe('installMods', () => {
+  it('mirrors mods lowercased, installs keys and drops unconfigured mods', () => {
+    const root = tmp();
+    const serverDir = path.join(root, 'server');
+    fs.mkdirSync(path.join(root, 'ws/1/Addons'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'ws/1/Keys'));
+    fs.writeFileSync(path.join(root, 'ws/1/Addons/World.PBO'), 'pbo');
+    fs.writeFileSync(path.join(root, 'ws/1/Keys/Author.bikey'), 'key');
+    fs.mkdirSync(path.join(serverDir, '@old'), { recursive: true });
+
+    expect(installMods([{ id: '1', name: 'sahrani' }], (id) => path.join(root, 'ws', id), serverDir)).toEqual(['@sahrani']);
+    expect(fs.readdirSync(path.join(serverDir, '@sahrani/addons'))).toEqual(['world.pbo']);
+    expect(fs.existsSync(path.join(serverDir, 'keys/Author.bikey'))).toBe(true);
+    expect(fs.existsSync(path.join(serverDir, '@old'))).toBe(false);
+    expect(() => installMods([{ id: '2', name: 'missing' }], (id) => path.join(root, 'ws', id), serverDir)).toThrow();
+  });
+});
+
+/** An in-memory process host. The test drives connections, exits and the `stopping` announcement. */
+class FakeHost implements ProcessHost {
+  reachable = false;
+  closed = false;
+  listener?: HostListener;
+  game?: { pid: number; startedAt: string };
+  readonly starts: string[][] = [];
+  readonly signals: StopSignal[] = [];
+
+  status(): HostStatus {
+    return { running: Boolean(this.game), pid: this.game?.pid ?? null, startedAt: this.game?.startedAt ?? null, exit: null, stopping: false };
+  }
+
+  watch(listener: HostListener): void {
+    this.listener = listener;
+  }
+
+  close(): void {
+    this.closed = true;
+  }
+
+  connect(status: Partial<HostStatus> = {}): void {
+    this.reachable = true;
+    this.listener!.connected({ ...this.status(), ...status });
+  }
+
+  disconnect(): void {
+    this.reachable = false;
+    this.listener!.disconnected('gone');
+  }
+
+  async start(args: string[]): Promise<HostStatus> {
+    if (!this.reachable) throw new HttpError(503, 'The server container is not reachable');
+    this.starts.push(args);
+    this.game = { pid: 100 + this.starts.length, startedAt: new Date().toISOString() };
+    return this.status();
+  }
+
+  async stop(signal: StopSignal): Promise<void> {
+    if (!this.reachable) throw new HttpError(503, 'The server container is not reachable');
+    this.signals.push(signal);
+    if (!this.game) throw new HttpError(409, 'The server is not running');
+    setTimeout(() => this.exit({ signal }), 1);
+  }
+
+  exit(exit: Partial<HostExit> = {}): void {
+    this.game = undefined;
+    this.listener?.exit({ code: null, signal: null, at: new Date().toISOString(), ...exit });
+  }
+}
+
+describe('ServerController', () => {
+  const controllers: ServerController[] = [];
+  afterEach(() => controllers.splice(0).forEach((controller) => controller.detach()));
+
+  /** A controller around a fake host, with a fake Steam that records its update requests. */
+  function setup(options: { updates?: Partial<UpdatePolicy>; autoStart?: boolean; rconPort?: number; readyTimeoutMs?: number } = {}) {
+    const root = tmp();
+    const serverDir = path.join(root, 'server');
+    fs.mkdirSync(serverDir);
+    fs.writeFileSync(path.join(serverDir, 'DayZServer'), '');
+    const store = new ConfigStore(path.join(root, 'instance.yaml'), path.join(root, 'content/content.yaml'));
+    store.saveInstance({
+      ...DEFAULT_INSTANCE,
+      name: 'Test',
+      autoStart: options.autoStart ?? false,
+      updates: { ...DEFAULT_INSTANCE.updates, ...options.updates },
+    });
+    store.saveContent({ ...DEFAULT_CONTENT, mods: [{ id: '1', name: 'here' }, { id: '2', name: 'missing' }] });
+    const modDir = (id: string) => path.join(root, 'ws', id);
+    fs.mkdirSync(modDir('1'), { recursive: true });
+
+    const updates: UpdateRequest[] = [];
+    const events: string[] = [];
+    const steam: ServerSteam = {
+      configured: true,
+      modDir,
+      installedBuild: () => '100',
+      installedMods: () => new Map(),
+      update: async (request) => {
+        updates.push(request);
+        fs.mkdirSync(modDir('2'), { recursive: true });
+      },
+    };
+    const host = new FakeHost();
+    const log = new LogBus();
+    let adminPassword = 'admin-one';
+    const controller = new ServerController({
+      serverDir,
+      ports: { game: 2302, query: 2305, rcon: options.rconPort ?? 2306 },
+      rconHost: '127.0.0.1',
+      rconPassword: 'rcon',
+      adminPassword: () => adminPassword,
+      host,
+      store,
+      files: new ConfigFiles(path.join(root, 'content/files'), serverDir, path.join(root, 'applied.json'), () => store.load().content.mission),
+      steam,
+      backups: new Backups(path.join(root, 'backups'), serverDir),
+      log,
+      record: (type, text) => events.push(`${type}: ${text}`),
+      checkContent: () => [],
+      timing: { rconPollMs: 10, readyTimeoutMs: options.readyTimeoutMs ?? 60_000, stopStepMs: 50, crashRestartMs: 10 },
+    });
+    controller.attach();
+    controllers.push(controller);
+    return {
+      controller,
+      host,
+      log,
+      serverDir,
+      updates,
+      events,
+      rmMod: () => fs.rmSync(modDir('2'), { recursive: true }),
+      setAdminPassword: (value: string) => (adminPassword = value),
+    };
+  }
+
+  it('writes the admin password as it is at each start', async () => {
+    const { controller, host, serverDir, setAdminPassword } = setup();
+    const cfg = () => fs.readFileSync(path.join(serverDir, 'serverDZ.cfg'), 'utf8');
+    host.connect();
+    await controller.start();
+    expect(cfg()).toContain('passwordAdmin = "admin-one";');
+
+    setAdminPassword('admin-two');
+    await controller.restart({ backup: false });
+    expect(cfg()).toContain('passwordAdmin = "admin-two";');
+    await controller.stop();
+  });
+
+  it('needs a restart after a change while the server is up, until it starts again', async () => {
+    const { controller, host } = setup();
+    host.connect();
+    controller.markRestartNeeded();
+    expect(controller.status().restartNeeded).toBe(false);
+
+    await controller.start();
+    controller.markRestartNeeded();
+    expect(controller.status().restartNeeded).toBe(true);
+    await controller.restart({ backup: false });
+    expect(controller.status().restartNeeded).toBe(false);
+
+    controller.markRestartNeeded();
+    await controller.stop();
+    expect(controller.status().restartNeeded).toBe(false);
+  });
+
+  it('starts and stops the server through the host', async () => {
+    const { controller, host, serverDir, events } = setup();
+    host.connect();
+    await controller.start();
+    expect(controller.status()).toMatchObject({ state: 'starting', installed: true, busy: false, runnerConnected: true, activity: 'Waiting for the server to accept players' });
+    expect(host.starts[0]).toContain('-port=2302');
+    expect(fs.readFileSync(path.join(serverDir, 'serverDZ.cfg'), 'utf8')).toContain('hostname = "Test";');
+    expect(fs.readFileSync(path.join(serverDir, 'battleye/beserver_x64.cfg'), 'utf8')).toContain('RConIP 0.0.0.0');
+
+    await controller.stop();
+    expect(host.signals).toEqual(['SIGTERM']);
+    expect(controller.status()).toMatchObject({ state: 'stopped', startedAt: null, activity: null });
+    expect(events).toEqual(['started: Server started', 'stopped: Server stopped']);
+  });
+
+  it('updates per the settings on start, per the override on a restart, and always downloads missing mods', async () => {
+    const { controller, host, updates, rmMod } = setup({ updates: { game: false, mods: false } });
+    host.connect();
+    await controller.start();
+    expect(updates).toEqual([{ game: false, modIds: ['2'] }]);
+
+    await controller.restart({ backup: false });
+    expect(updates).toHaveLength(1); // nothing to do: settings off, every mod downloaded
+
+    rmMod();
+    await controller.restart({ backup: false, update: { game: true, mods: true } });
+    expect(updates[1]).toEqual({ game: true, modIds: ['1', '2'] });
+    await controller.stop();
+
+    const enabled = setup();
+    enabled.host.connect();
+    await enabled.controller.start();
+    expect(enabled.updates).toEqual([{ game: true, modIds: ['1', '2'] }]);
+    await enabled.controller.stop();
+  });
+
+  it('is starting until RCon answers, then running', async () => {
+    const rcon = await fakeRconServer('rcon');
+    const { controller, host } = setup({ rconPort: rcon.port });
+    host.connect();
+    await controller.start();
+    expect(controller.state).toBe('starting');
+    await vi.waitFor(() => expect(controller.status()).toMatchObject({ state: 'running', rconConnected: true, activity: null }));
+    await controller.stop();
+    rcon.close();
+  });
+
+  it('counts the server as running when RCon does not answer in time', async () => {
+    const { controller, host } = setup({ readyTimeoutMs: 20 });
+    host.connect();
+    await controller.start();
+    await vi.waitFor(() => expect(controller.status()).toMatchObject({ state: 'running', rconConnected: false }));
+    await controller.stop();
+  });
+
+  it('starts on boot once the server container answers', async () => {
+    const { controller, host, events } = setup({ autoStart: true });
+    expect(controller.status()).toMatchObject({ state: 'stopped', runnerConnected: false });
+    host.connect();
+    await vi.waitFor(() => expect(events).toEqual(['started: Server started']));
+    expect(host.starts).toHaveLength(1);
+  });
+
+  it('takes over a running server on boot and supervises it', async () => {
+    const { controller, host, events } = setup({ autoStart: true });
+    const startedAt = new Date(Date.now() - 5000).toISOString();
+    host.game = { pid: 42, startedAt };
+    host.connect();
+    expect(controller.status()).toMatchObject({ state: 'starting', startedAt, busy: false });
+    expect(host.starts).toEqual([]);
+    expect(events).toEqual([]);
+
+    // A crash of the adopted server is restarted like any other.
+    host.exit({ code: 1 });
+    await vi.waitFor(() => expect(host.starts).toHaveLength(1));
+    expect(events).toEqual(['crashed: Crashed, restarting in 0.01 s', 'started: Server started']);
+  });
+
+  it('counts a long-running server it takes over as running', () => {
+    const { controller, host } = setup();
+    host.game = { pid: 42, startedAt: new Date(Date.now() - 3_600_000).toISOString() };
+    host.connect();
+    expect(controller.status()).toMatchObject({ state: 'running', activity: null });
+  });
+
+  it('ignores exits of earlier runs', () => {
+    const { controller, host } = setup();
+    host.game = { pid: 42, startedAt: new Date().toISOString() };
+    host.connect();
+    host.listener!.exit({ code: 0, signal: null, at: new Date(Date.now() - 60_000).toISOString() });
+    expect(controller.status().state).toBe('starting');
+  });
+
+  it('leaves the server running when the manager shuts down', async () => {
+    const { controller, host } = setup();
+    host.connect();
+    await controller.start();
+    controller.detach();
+    expect(host.closed).toBe(true);
+    expect(host.signals).toEqual([]);
+    expect(host.game).toBeDefined();
+  });
+
+  it('shuts the server down through RCon when the server container stops, and starts again once it is back', async () => {
+    let host: FakeHost | undefined;
+    const commands: string[] = [];
+    const rcon = await fakeRconServer('rcon', (command) => {
+      commands.push(command);
+      if (command === '#shutdown') setTimeout(() => host!.exit({ code: 0 }), 1);
+    });
+    const instance = setup({ autoStart: true, rconPort: rcon.port });
+    host = instance.host;
+    const { controller, events } = instance;
+    host.connect();
+    await vi.waitFor(() => expect(controller.status()).toMatchObject({ state: 'running', rconConnected: true }));
+
+    host.listener!.stopping();
+    await vi.waitFor(() => expect(events.at(-1)).toBe('stopped: Server stopped: the server container shut down'));
+    expect(commands).toContain('#shutdown');
+    expect(host.signals).toEqual([]);
+    expect(controller.status()).toMatchObject({ state: 'stopped', startedAt: null });
+
+    // The runner went away and came back: decided again as on boot, with no crash recorded.
+    host.disconnect();
+    host.connect();
+    await vi.waitFor(() => expect(host.starts).toHaveLength(2));
+    expect(events.filter((event) => event.startsWith('crashed'))).toEqual([]);
+    await controller.stop();
+    rcon.close();
+  });
+
+  it('fails clearly while the server container is unreachable', async () => {
+    const { controller, host, events } = setup();
+    await expect(controller.start()).rejects.toThrow('The server container is not reachable');
+    expect(controller.status()).toMatchObject({ state: 'stopped', runnerConnected: false, lastError: 'The server container is not reachable' });
+
+    host.connect();
+    await controller.start();
+    host.disconnect();
+    await expect(controller.stop()).rejects.toThrow('not reachable');
+    expect(controller.status()).toMatchObject({ runnerConnected: false, state: 'stopping' });
+
+    // Back again: the server ended meanwhile.
+    host.game = undefined;
+    host.connect();
+    expect(controller.status()).toMatchObject({ state: 'stopped', startedAt: null });
+    expect(events).toEqual(['started: Server started']);
+  });
+});

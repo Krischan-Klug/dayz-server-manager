@@ -1,0 +1,66 @@
+// serverDZ.cfg entries as text. The server writes them into serverDZ.cfg, the UI edits them in
+// exactly that form, so rendering and parsing live here, next to each other.
+
+/** Value of a serverDZ.cfg entry. Arrays are written as `key[] = {...}`. */
+export type CfgValue = string | number | string[];
+
+/** Entries the manager writes itself, from the instance settings and the ports. */
+export const MANAGED_KEYS = ['hostname', 'password', 'passwordAdmin', 'maxPlayers', 'steamQueryPort'] as const;
+export type ManagedKey = (typeof MANAGED_KEYS)[number];
+
+export const quote = (value: string) => `"${value.replaceAll('"', '""')}"`;
+const unquote = (text: string) => text.slice(1, -1).replaceAll('""', '"');
+
+export function cfgLine(key: string, value: CfgValue): string {
+  if (Array.isArray(value)) return `${key}[] = {${value.map(quote).join(', ')}};`;
+  return `${key} = ${typeof value === 'number' ? value : quote(value)};`;
+}
+
+/** The entries as serverDZ.cfg lines. */
+export function renderSettings(settings: Record<string, CfgValue>): string {
+  return Object.entries(settings)
+    .map(([key, value]) => cfgLine(key, value))
+    .join('\n');
+}
+
+const STRING = '"(?:[^"]|"")*"';
+const NUMBER = '-?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?';
+const SCALAR = new RegExp(`^([A-Za-z_]\\w*)\\s*=\\s*(${STRING}|${NUMBER})\\s*;$`, 'i');
+const ARRAY = new RegExp(`^([A-Za-z_]\\w*)\\[\\]\\s*=\\s*\\{\\s*((?:${STRING}(?:\\s*,\\s*${STRING})*)?)\\s*\\};$`);
+const MISSIONS = /^class\s+Missions\b/;
+const MANAGED = new Set<string>(MANAGED_KEYS.map((key) => key.toLowerCase()));
+
+function parseLine(line: string): [string, CfgValue] | null {
+  const array = ARRAY.exec(line);
+  if (array) return [array[1]!, [...array[2]!.matchAll(new RegExp(STRING, 'g'))].map(([item]) => unquote(item))];
+  const scalar = SCALAR.exec(line);
+  if (!scalar) return null;
+  const value = scalar[2]!;
+  if (value.startsWith('"')) return [scalar[1]!, unquote(value)];
+  return Number.isFinite(Number(value)) ? [scalar[1]!, Number(value)] : null;
+}
+
+/**
+ * Reads serverDZ.cfg lines back into entries, the exact inverse of `renderSettings`. Blank lines
+ * are skipped; anything else that is not an entry is an error, so nothing is dropped silently.
+ */
+export function parseSettings(text: string): Record<string, CfgValue> {
+  const settings: Record<string, CfgValue> = {};
+  const seen = new Map<string, number>();
+  text.split(/\r?\n/).forEach((raw, index) => {
+    const line = raw.trim();
+    const number = index + 1;
+    if (!line) return;
+    if (MISSIONS.test(line)) throw new Error(`Line ${number}: the mission is written by the manager`);
+    if (line.startsWith('//') || line.startsWith('/*')) throw new Error(`Line ${number}: comments are not kept, remove it`);
+    const entry = parseLine(line);
+    if (!entry) throw new Error(`Line ${number}: not a valid entry, expected key = value;`);
+    const [key, value] = entry;
+    if (MANAGED.has(key.toLowerCase())) throw new Error(`Line ${number}: ${key} is written by the manager`);
+    const earlier = seen.get(key.toLowerCase());
+    if (earlier) throw new Error(`Line ${number}: ${key} is already set on line ${earlier}`);
+    seen.set(key.toLowerCase(), number);
+    settings[key] = value;
+  });
+  return settings;
+}

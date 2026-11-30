@@ -1,0 +1,260 @@
+// @ts-check
+/**
+ * Owns the DayZ server process on behalf of the manager, which runs in another container.
+ * Deliberately tiny and free of dependencies: its image changes almost never, so rebuilding and
+ * restarting the manager leaves the game running.
+ *
+ * HTTP API, every request with `Authorization: Bearer <token>` (token in `/data/runner-token`):
+ *   GET  /status              { running, pid, startedAt, exit: { code, signal, at } | null, stopping }
+ *   POST /start { args }      starts /data/server/DayZServer; 409 when it is running
+ *   POST /stop  { signal }    sends SIGTERM or SIGKILL; 409 when it is not running
+ *   GET  /events?after=<id>   Server-Sent Events `line`, `exit` and `stopping`, numbered. Events
+ *                             after `id` are replayed from a ring of the last 2000 first.
+ *
+ * On SIGTERM it announces `stopping`, gives the manager 30 s to shut the game down cleanly, then
+ * sends SIGTERM, then SIGKILL after another 30 s, and exits.
+ */
+import { spawn } from 'node:child_process';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import readline from 'node:readline';
+
+const DATA_DIR = '/data';
+export const PORT = 8090;
+const RING_SIZE = 2000;
+const PING_MS = 15_000;
+const BODY_LIMIT = 64 * 1024;
+const SIGNALS = ['SIGTERM', 'SIGKILL'];
+
+/** @typedef {{ code: number | null, signal: string | null, at: string }} Exit */
+/** @typedef {{ id: number, event: 'line' | 'exit' | 'stopping', data: object }} RunnerEvent */
+/** @typedef {{ command: string, args: string[] }} Launch */
+
+class RequestError extends Error {
+  /** @param {number} status @param {string} message */
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/**
+ * Reads a secret shared through the data volume, creating it when missing. The file appears
+ * atomically with its content, so the manager and the runner may race to create it.
+ * @param {string} file
+ */
+export function readOrCreateSecret(file) {
+  if (!fs.existsSync(file)) {
+    const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
+    fs.writeFileSync(temp, randomBytes(32).toString('hex'), { mode: 0o600 });
+    try {
+      fs.linkSync(temp, file);
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
+    } finally {
+      fs.rmSync(temp, { force: true });
+    }
+  }
+  return fs.readFileSync(file, 'utf8').trim();
+}
+
+/** @param {Promise<unknown>} promise @param {number} ms */
+const within = (promise, ms) =>
+  Promise.race([promise.then(() => true), new Promise((resolve) => setTimeout(() => resolve(false), ms))]);
+
+/** @param {http.IncomingMessage} request */
+async function readJson(request) {
+  let body = '';
+  for await (const chunk of request) {
+    body += chunk;
+    if (body.length > BODY_LIMIT) throw new RequestError(413, 'Request too large');
+  }
+  try {
+    return JSON.parse(body || '{}');
+  } catch {
+    throw new RequestError(400, 'Invalid JSON');
+  }
+}
+
+/**
+ * @param {object} [options]
+ * @param {string} [options.dataDir]
+ * @param {Launch} [options.launch] Replaces the server binary. For tests only.
+ * @param {number} [options.graceMs] How long each shutdown step waits.
+ */
+export function createRunner({ dataDir = DATA_DIR, launch, graceMs = 30_000 } = {}) {
+  const serverDir = path.join(dataDir, 'server');
+  const homeDir = path.join(dataDir, 'home');
+  const binary = launch ?? { command: path.join(serverDir, 'DayZServer'), args: [] };
+  const token = Buffer.from(`Bearer ${readOrCreateSecret(path.join(dataDir, 'runner-token'))}`);
+
+  /** @type {import('node:child_process').ChildProcess | undefined} */
+  let child;
+  /** @type {string | null} */
+  let startedAt = null;
+  /** @type {Exit | null} */
+  let lastExit = null;
+  let exited = Promise.resolve();
+  let stopping = false;
+  /** @type {Promise<void> | undefined} */
+  let shuttingDown;
+
+  /** @type {RunnerEvent[]} */
+  const ring = [];
+  let lastId = 0;
+  /** @type {Set<http.ServerResponse>} */
+  const followers = new Set();
+
+  /** @param {http.ServerResponse} response @param {RunnerEvent} entry */
+  const send = (response, { id, event, data }) => response.write(`id: ${id}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+
+  /** @param {RunnerEvent['event']} event @param {object} data */
+  function emit(event, data) {
+    const entry = { id: ++lastId, event, data };
+    ring.push(entry);
+    if (ring.length > RING_SIZE) ring.shift();
+    for (const response of followers) send(response, entry);
+  }
+
+  const status = () => ({ running: Boolean(child), pid: child?.pid ?? null, startedAt, exit: lastExit, stopping });
+
+  /** @param {string[]} args */
+  async function start(args) {
+    if (stopping) throw new RequestError(409, 'The server container is shutting down');
+    if (child) throw new RequestError(409, 'The server is already running');
+    fs.mkdirSync(homeDir, { recursive: true });
+    const process_ = spawn(binary.command, [...binary.args, ...args], {
+      cwd: serverDir,
+      env: { ...process.env, HOME: homeDir },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child = process_;
+    try {
+      await new Promise((resolve, reject) => {
+        process_.once('spawn', resolve);
+        process_.once('error', reject);
+      });
+    } catch (error) {
+      child = undefined;
+      throw new RequestError(500, `Could not start the server: ${/** @type {Error} */ (error).message}`);
+    }
+
+    startedAt = new Date().toISOString();
+    console.log(`Server started, pid ${process_.pid}`);
+    process_.on('error', (error) => console.error(`Server process: ${error.message}`));
+    for (const [stream, input] of /** @type {const} */ ([['stdout', process_.stdout], ['stderr', process_.stderr]])) {
+      readline.createInterface({ input }).on('line', (line) => {
+        // BattlEye prints its config, password included, when it starts.
+        const text = line.replace(/(RConPassword )\S+/, '$1***');
+        console.log(text);
+        emit('line', { stream, text });
+      });
+    }
+    exited = new Promise((resolve) =>
+      process_.once('exit', (code, signal) => {
+        child = undefined;
+        startedAt = null;
+        lastExit = { code, signal, at: new Date().toISOString() };
+        console.log(`Server exited (${signal ?? `code ${code}`})`);
+        emit('exit', lastExit);
+        resolve(undefined);
+      }),
+    );
+  }
+
+  /** @param {unknown} signal */
+  function stop(signal) {
+    if (typeof signal !== 'string' || !SIGNALS.includes(signal)) throw new RequestError(400, 'signal must be SIGTERM or SIGKILL');
+    if (!child) throw new RequestError(409, 'The server is not running');
+    child.kill(/** @type {NodeJS.Signals} */ (signal));
+  }
+
+  /** @param {http.ServerResponse} response @param {number} after */
+  function follow(response, after) {
+    response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' }).flushHeaders();
+    // An id from before a restart of the runner is ahead of the new numbering: replay everything.
+    const from = after > lastId ? 0 : after;
+    for (const entry of ring) if (entry.id > from) send(response, entry);
+    followers.add(response);
+    response.once('close', () => followers.delete(response));
+  }
+
+  /** @param {http.IncomingMessage} request @param {http.ServerResponse} response */
+  async function handle(request, response) {
+    const auth = Buffer.from(request.headers.authorization ?? '');
+    if (auth.length !== token.length || !timingSafeEqual(auth, token)) throw new RequestError(401, 'Unauthorized');
+
+    const url = new URL(request.url ?? '/', 'http://runner');
+    switch (`${request.method} ${url.pathname}`) {
+      case 'GET /status':
+        return reply(response, 200, status());
+      case 'POST /start': {
+        const { args } = await readJson(request);
+        if (!Array.isArray(args) || !args.every((arg) => typeof arg === 'string')) throw new RequestError(400, 'args must be a list of strings');
+        await start(args);
+        return reply(response, 200, status());
+      }
+      case 'POST /stop':
+        stop((await readJson(request)).signal);
+        return reply(response, 200, status());
+      case 'GET /events':
+        return follow(response, Number(url.searchParams.get('after') ?? lastId) || 0);
+      default:
+        throw new RequestError(404, 'Not found');
+    }
+  }
+
+  /** @param {http.ServerResponse} response @param {number} code @param {object} body */
+  function reply(response, code, body) {
+    response.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+  }
+
+  const server = http.createServer((request, response) => {
+    handle(request, response).catch((error) => {
+      const code = error instanceof RequestError ? error.status : 500;
+      if (!response.headersSent) reply(response, code, { error: error.message });
+      else response.end();
+    });
+  });
+  const ping = setInterval(() => {
+    for (const response of followers) response.write(': ping\n\n');
+  }, PING_MS);
+
+  async function shutdown() {
+    stopping = true;
+    console.log('Shutting down, waiting for the server to stop');
+    emit('stopping', {});
+    const current = child;
+    if (current) {
+      // The manager reacts to `stopping` with a clean shutdown through RCon; escalate only after that.
+      if (!(await within(exited, graceMs))) current.kill('SIGTERM');
+      if (!(await within(exited, graceMs))) current.kill('SIGKILL');
+      await exited;
+    }
+    clearInterval(ping);
+    for (const response of followers) response.end();
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  return {
+    /** @param {number} [port] Resolves with the port it listens on. */
+    listen: (port = PORT) =>
+      new Promise((resolve) => server.listen(port, () => resolve(/** @type {import('node:net').AddressInfo} */ (server.address()).port))),
+    /** Stops the server process as described above, then the HTTP server. */
+    shutdown: () => (shuttingDown ??= shutdown()),
+  };
+}
+
+if (import.meta.main) {
+  const runner = createRunner();
+  await runner.listen();
+  console.log(`Runner listening on port ${PORT}`);
+  const exit = (/** @type {string} */ signal) => {
+    console.log(`${signal} received`);
+    void runner.shutdown().then(() => process.exit(0));
+  };
+  process.on('SIGTERM', () => exit('SIGTERM'));
+  process.on('SIGINT', () => exit('SIGINT'));
+}

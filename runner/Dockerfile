@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1
+
+# The runner owns the DayZ server process for the manager. It changes almost never, so rebuilding
+# the manager does not touch this image and the game keeps running.
+FROM node:24-bookworm-slim
+ENV NODE_ENV=production \
+    TZ=Europe/Berlin
+
+# Runtime libraries of the 64-bit DayZ server
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates tzdata \
+      libcap-dev libcurl4 libcurl4-openssl-dev \
+ && rm -rf /var/lib/apt/lists/* \
+ && mkdir /data && chown node:node /data
+
+WORKDIR /runner
+COPY runner.mjs ./
+
+USER node
+# Shared with the manager: installation, content and the runner token.
+VOLUME /data
+EXPOSE 8090
+CMD ["node", "runner.mjs"]

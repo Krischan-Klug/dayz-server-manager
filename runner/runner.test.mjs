@@ -1,0 +1,178 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createRunner } from './runner.mjs';
+
+/**
+ * A stand-in for DayZServer. Prints its arguments and a line on stderr, then runs until the flag
+ * file appears (exit code 3). `chatty` prints 2100 lines and ends; `stubborn` ignores SIGTERM.
+ */
+const GAME = `
+const fs = require('node:fs');
+const [flag, mode, ...args] = process.argv.slice(2);
+if (mode === 'chatty') {
+  for (let i = 0; i < 2100; i++) console.log('line ' + i);
+} else {
+  console.log('args ' + args.join(' '));
+  console.error('err');
+  if (mode === 'stubborn') process.on('SIGTERM', () => console.log('ignored'));
+  setInterval(() => fs.existsSync(flag) && process.exit(3), 20);
+}
+`;
+
+const runners = [];
+afterEach(async () => {
+  await Promise.all(runners.splice(0).map((runner) => runner.shutdown()));
+});
+
+async function setup({ mode = 'normal', graceMs = 100 } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dzr-'));
+  fs.mkdirSync(path.join(root, 'server'));
+  const game = path.join(root, 'game.cjs');
+  const flag = path.join(root, 'exit');
+  fs.writeFileSync(game, GAME);
+  const runner = createRunner({ dataDir: root, launch: { command: process.execPath, args: [game, flag, mode] }, graceMs });
+  runners.push(runner);
+  const port = await runner.listen(0);
+  const token = fs.readFileSync(path.join(root, 'runner-token'), 'utf8');
+  const base = `http://127.0.0.1:${port}`;
+  const headers = { authorization: `Bearer ${token}` };
+
+  /** @returns {Promise<{ status: number, body: any }>} */
+  const call = async (method, route, body) => {
+    const response = await fetch(base + route, { method, headers, body: body && JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+  };
+
+  /** Reads `/events?after=` until `until` holds for the events read so far. */
+  const collect = async (after, until) => {
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(), 5000);
+    const response = await fetch(`${base}/events?after=${after}`, { headers, signal: abort.signal });
+    const events = [];
+    let buffer = '';
+    try {
+      for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+        buffer += chunk;
+        for (let end = buffer.indexOf('\n\n'); end >= 0; end = buffer.indexOf('\n\n')) {
+          const fields = Object.fromEntries(
+            buffer
+              .slice(0, end)
+              .split('\n')
+              .filter((line) => !line.startsWith(':'))
+              .map((line) => [line.slice(0, line.indexOf(':')), line.slice(line.indexOf(':') + 2)]),
+          );
+          buffer = buffer.slice(end + 2);
+          if (fields.id) events.push({ id: Number(fields.id), event: fields.event, data: JSON.parse(fields.data) });
+        }
+        if (until(events)) return events;
+      }
+    } finally {
+      clearTimeout(timer);
+      abort.abort();
+    }
+    throw new Error(`Event stream ended after ${events.length} events`);
+  };
+
+  return { root, flag, runner, base, token, call, collect };
+}
+
+describe('runner', () => {
+  it('requires the token, stored with mode 600', async () => {
+    const { root, base, token } = await setup();
+    expect((await fetch(`${base}/status`)).status).toBe(401);
+    expect((await fetch(`${base}/status`, { headers: { authorization: `Bearer ${token}x` } })).status).toBe(401);
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    if (process.platform !== 'win32') expect(fs.statSync(path.join(root, 'runner-token')).mode & 0o777).toBe(0o600);
+  });
+
+  it('starts, reports, stops and records the exit', async () => {
+    const { call, collect } = await setup();
+    expect((await call('GET', '/status')).body).toEqual({ running: false, pid: null, startedAt: null, exit: null, stopping: false });
+    expect((await call('POST', '/stop', { signal: 'SIGTERM' })).status).toBe(409);
+    expect((await call('POST', '/start', { args: 'x' })).status).toBe(400);
+
+    const started = await call('POST', '/start', { args: ['-port=2302'] });
+    expect(started.status).toBe(200);
+    expect(started.body).toMatchObject({ running: true, pid: expect.any(Number), startedAt: expect.any(String), exit: null });
+    expect((await call('POST', '/start', { args: [] })).status).toBe(409);
+
+    const lines = await collect(0, (events) => events.length >= 2);
+    expect(lines.map((event) => event.data).sort((a, b) => a.stream.localeCompare(b.stream))).toEqual([
+      { stream: 'stderr', text: 'err' },
+      { stream: 'stdout', text: 'args -port=2302' },
+    ]);
+
+    expect((await call('POST', '/stop', { signal: 'SIGHUP' })).status).toBe(400);
+    expect((await call('POST', '/stop', { signal: 'SIGTERM' })).status).toBe(200);
+    await vi.waitFor(async () => expect((await call('GET', '/status')).body).toMatchObject({ running: false, pid: null, exit: { signal: 'SIGTERM' } }));
+    const [exit] = await collect(2, (events) => events.length >= 1);
+    expect(exit).toMatchObject({ id: 3, event: 'exit', data: { code: null, signal: 'SIGTERM', at: expect.any(String) } });
+  });
+
+  it('records the exit code of a server that ends on its own', async () => {
+    const { call, flag } = await setup();
+    await call('POST', '/start', { args: [] });
+    fs.writeFileSync(flag, '');
+    await vi.waitFor(async () => expect((await call('GET', '/status')).body).toMatchObject({ running: false, exit: { code: 3, signal: null } }));
+  });
+
+  it('keeps the last 2000 events and replays those after the given id', async () => {
+    const { call, collect } = await setup({ mode: 'chatty' });
+    await call('POST', '/start', { args: [] });
+    await vi.waitFor(async () => expect((await call('GET', '/status')).body.running).toBe(false));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    // 2100 lines and the exit: 2101 events, of which the first 101 have left the ring.
+    const all = await collect(0, (events) => events.length >= 2000);
+    expect(all[0].id).toBe(102);
+    expect(all.at(-1).id).toBe(2101);
+    expect(all.map((event) => event.id)).toEqual(Array.from({ length: 2000 }, (_, i) => 102 + i));
+
+    expect(await collect(2099, (events) => events.length >= 2)).toHaveLength(2);
+    // An id from before a runner restart is ahead of the numbering: everything again.
+    expect((await collect(5000, (events) => events.length >= 2000))[0].id).toBe(102);
+  });
+
+  it('on shutdown announces stopping and waits for the server to end on its own', async () => {
+    const { runner, call, collect, flag } = await setup({ graceMs: 10_000 });
+    await call('POST', '/start', { args: [] });
+    const shutdown = runner.shutdown();
+    expect((await call('GET', '/status')).body.stopping).toBe(true);
+    expect((await call('POST', '/start', { args: [] })).status).toBe(409);
+
+    // The manager would now shut the game down through RCon; here it ends through its flag file.
+    const events = await collect(0, (all) => {
+      if (all.some((event) => event.event === 'stopping')) fs.writeFileSync(flag, '');
+      return all.some((event) => event.event === 'exit');
+    });
+    expect(events.map((event) => event.event).filter((name) => name !== 'line')).toEqual(['stopping', 'exit']);
+    expect(events.find((event) => event.event === 'exit').data).toMatchObject({ code: 3 });
+    await shutdown;
+  });
+
+  /** Shuts the runner down once its event stream is open and returns the exit event. */
+  async function shutdownExit({ runner, collect }) {
+    let shutdown;
+    const events = await collect(0, (all) => {
+      shutdown ??= runner.shutdown();
+      return all.some((event) => event.event === 'exit');
+    });
+    await shutdown;
+    return events.find((event) => event.event === 'exit').data;
+  }
+
+  it('on shutdown sends SIGTERM after the grace time', async () => {
+    const instance = await setup({ graceMs: 50 });
+    await instance.call('POST', '/start', { args: [] });
+    expect(await shutdownExit(instance)).toMatchObject({ signal: 'SIGTERM' });
+  });
+
+  it.skipIf(process.platform === 'win32')('on shutdown kills a server that ignores SIGTERM', async () => {
+    const instance = await setup({ mode: 'stubborn', graceMs: 50 });
+    await instance.call('POST', '/start', { args: [] });
+    await instance.collect(0, (events) => events.length >= 2);
+    expect(await shutdownExit(instance)).toMatchObject({ signal: 'SIGKILL' });
+  });
+});

@@ -1,0 +1,317 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { DEFAULT_INSTANCE, type InstanceConfig, type ModRef } from '../config/schema.js';
+import type { RestartOptions } from '../server/controller.js';
+import type { RestartReason, ServerState } from '../shared/types.js';
+import { Maintenance, type MaintainedServer } from './maintenance.js';
+import { nextOccurrence, reasonText, RestartPlanner, type PlanSettings, type ServerView } from './plan.js';
+import { UpdateWatcher } from './updates.js';
+
+const at = (time: string, day = 1) => new Date(`2026-12-0${day}T${time}:00`);
+const minutes = (count: number) => count * 60_000;
+const later = (date: Date, count: number) => new Date(date.getTime() + minutes(count));
+
+const SAHRANI = { id: '2', title: 'Sahrani' };
+const CF = { id: '1', title: 'CF' };
+const SETTINGS: PlanSettings = { times: ['22:00'], warnMinutes: [15, 5, 1], message: 'Restart in {minutes} min: {reason}.' };
+const up = (view: Partial<ServerView> = {}): ServerView => ({ up: true, busy: false, startedAt: at('10:00'), playersOnline: 3, ...view });
+
+describe('nextOccurrence', () => {
+  it('picks the next local time today or tomorrow', () => {
+    expect(nextOccurrence(['04:00', '16:00'], at('10:30'))).toEqual(at('16:00'));
+    expect(nextOccurrence(['04:00', '16:00'], at('16:00'))).toEqual(at('04:00', 2));
+    expect(nextOccurrence([], at('10:30'))).toBeNull();
+  });
+});
+
+describe('RestartPlanner', () => {
+  it('merges requests: the earlier time wins, reasons are united', () => {
+    const planner = new RestartPlanner(at('14:00'));
+    planner.request([{ kind: 'mods', mods: [SAHRANI] }], at('14:05'));
+    // The schedule is far away and stays out of this restart.
+    expect(planner.current(up(), SETTINGS)).toEqual({ at: at('14:05'), reasons: [{ kind: 'mods', mods: [SAHRANI] }] });
+
+    expect(planner.request([{ kind: 'manual' }], at('14:30'))).toBe(true);
+    expect(planner.request([{ kind: 'mods', mods: [CF] }, { kind: 'game', build: '7' }], at('14:03'))).toBe(true);
+    expect(planner.request([{ kind: 'manual' }], at('14:40'))).toBe(false);
+    const plan = planner.current(up(), SETTINGS)!;
+    expect(plan.at).toEqual(at('14:03'));
+    expect(reasonText(plan.reasons)).toBe('manual restart, game update, mod update (Sahrani, CF)');
+  });
+
+  it('serves the scheduled time with a request close to it', () => {
+    const planner = new RestartPlanner(at('21:40'));
+    planner.request([{ kind: 'mods', mods: [SAHRANI] }], at('21:45'));
+    expect(planner.current(up(), SETTINGS)).toEqual({ at: at('21:45'), reasons: [{ kind: 'schedule' }, { kind: 'mods', mods: [SAHRANI] }] });
+
+    const late = new RestartPlanner(at('21:58'));
+    late.request([{ kind: 'game', build: '7' }], at('22:03'));
+    expect(late.current(up(), SETTINGS)?.at).toEqual(at('22:00'));
+  });
+
+  it('skips a scheduled time when the server was restarted shortly before', () => {
+    const planner = new RestartPlanner(at('21:46'));
+    const settings = { ...SETTINGS, times: ['22:00', '04:00'] };
+    expect(planner.current(up({ startedAt: at('21:45') }), settings)?.at).toEqual(at('04:00', 2));
+    expect(planner.current(up({ startedAt: at('21:20') }), settings)?.at).toEqual(at('22:00'));
+    expect(planner.current(up({ up: false }), settings)).toBeNull();
+  });
+
+  it('restarts an empty server right away for updates, but keeps the schedule', () => {
+    const planner = new RestartPlanner(at('20:00'));
+    const empty = up({ playersOnline: 0 });
+    expect(planner.tick(at('20:00'), empty, SETTINGS)).toEqual([]);
+    planner.request([{ kind: 'game', build: '7' }], at('20:05'));
+    // Players unknown: count down.
+    expect(planner.tick(at('20:01'), up({ playersOnline: null }), SETTINGS)).toEqual([{ type: 'say', text: 'Restart in 4 min: game update.' }]);
+    expect(planner.tick(at('20:01'), up({ playersOnline: 0, busy: true }), SETTINGS)).toEqual([]);
+    expect(planner.tick(at('20:01'), empty, SETTINGS)).toEqual([{ type: 'restart', reasons: [{ kind: 'game', build: '7' }] }]);
+    expect(planner.current(empty, SETTINGS)?.reasons).toEqual([{ kind: 'schedule' }]);
+  });
+
+  it('announces each threshold once, only the closest when several are crossed', () => {
+    const planner = new RestartPlanner(at('21:00'));
+    const say = (time: Date) => planner.tick(time, up(), SETTINGS);
+    expect(say(at('21:44'))).toEqual([]);
+    expect(say(at('21:46'))).toEqual([{ type: 'say', text: 'Restart in 14 min: scheduled restart.' }]);
+    expect(say(at('21:47'))).toEqual([]);
+    expect(say(new Date('2026-12-01T21:59:30'))).toEqual([{ type: 'say', text: 'Restart in 1 min: scheduled restart.' }]);
+    expect(say(new Date('2026-12-01T21:59:45'))).toEqual([]);
+    expect(say(at('22:00'))).toEqual([{ type: 'restart', reasons: [{ kind: 'schedule' }] }]);
+    expect(planner.current(up(), SETTINGS)?.at).toEqual(at('22:00', 2));
+  });
+
+  it('names a reason added after a warning at the next threshold, without extra messages', () => {
+    const planner = new RestartPlanner(at('21:00'));
+    expect(planner.tick(at('21:46'), up(), SETTINGS)).toHaveLength(1);
+    planner.request([{ kind: 'mods', mods: [SAHRANI] }], at('22:10'));
+    expect(planner.tick(at('21:50'), up(), SETTINGS)).toEqual([]);
+    expect(planner.tick(at('21:55'), up(), SETTINGS)).toEqual([
+      { type: 'say', text: 'Restart in 5 min: scheduled restart, mod update (Sahrani).' },
+    ]);
+  });
+
+  it('cancels the plan and skips its scheduled time', () => {
+    const planner = new RestartPlanner(at('21:00'));
+    planner.tick(at('21:46'), up(), SETTINGS);
+    planner.request([{ kind: 'manual' }], at('21:50'));
+    expect(planner.cancel(up(), SETTINGS)).toMatchObject({ warned: true, plan: { at: at('21:50') } });
+    expect(planner.current(up(), SETTINGS)?.at).toEqual(at('22:00', 2));
+    expect(planner.tick(at('22:00'), up(), SETTINGS)).toEqual([]);
+  });
+});
+
+// --- Runner with a fake server and fake Steam ---------------------------------
+
+let now: Date;
+const clock = () => now;
+
+class FakeServer implements MaintainedServer {
+  busy = false;
+  state: ServerState = 'running';
+  startedAt: string | null = at('10:00').toISOString();
+  players = 2;
+  said: string[] = [];
+  restarts: RestartOptions[] = [];
+  onRestart = () => {};
+
+  status() {
+    return {
+      state: this.state,
+      startedAt: this.startedAt,
+      rconConnected: true,
+      players: Array.from({ length: this.players }, (_, id) => ({ id, name: `p${id}`, guid: '', ip: '', ping: 0, lobby: false })),
+    };
+  }
+  async start() {}
+  async stop() {}
+  async restart(options: RestartOptions) {
+    this.restarts.push(options);
+    this.onRestart();
+    this.startedAt = now.toISOString();
+  }
+  async command(command: string) {
+    this.said.push(command.replace('say -1 ', ''));
+    return '';
+  }
+}
+
+class FakeSteam {
+  installed: string | null = '100';
+  latest = '100';
+  installedModTimes = new Map<string, number>([['2', 1000]]);
+  modTimes = new Map<string, number>([['2', 1000]]);
+  fail: Error | null = null;
+  checks = 0;
+
+  installedBuild = () => this.installed;
+  installedMods = () => new Map(this.installedModTimes);
+  latestBuild = async () => {
+    this.checks++;
+    if (this.fail) throw this.fail;
+    return this.latest;
+  };
+  details = async (ids: string[]) =>
+    new Map(ids.flatMap((id) => (this.modTimes.has(id) ? [[id, { title: id === '2' ? 'Sahrani' : `Mod ${id}`, timeUpdated: this.modTimes.get(id)! }] as const] : [])));
+  /** What a successful update does */
+  install = () => {
+    this.installed = this.latest;
+    this.installedModTimes = new Map(this.modTimes);
+  };
+}
+
+function setup(settings: Partial<InstanceConfig> = {}, mods: ModRef[] = [{ id: '2', name: 'sahrani' }]) {
+  const server = new FakeServer();
+  const steam = new FakeSteam();
+  const logs: string[] = [];
+  const events: string[] = [];
+  const instance: InstanceConfig = { ...DEFAULT_INSTANCE, restart: { ...SETTINGS, times: [] }, ...settings };
+  const watcher = new UpdateWatcher({ steam, workshop: steam, mods: () => mods, busy: () => server.busy, log: (text) => logs.push(text), now: clock });
+  const maintenance = new Maintenance({
+    server,
+    watcher,
+    settings: () => instance,
+    log: (text) => logs.push(text),
+    record: (type, text) => events.push(`${type}: ${text}`),
+    now: clock,
+  });
+  const advance = async (count: number) => {
+    now = later(now, count);
+    await maintenance.tick();
+  };
+  return { server, steam, watcher, maintenance, logs, events, instance, advance };
+}
+
+beforeEach(() => {
+  now = at('14:00');
+});
+
+describe('UpdateWatcher', () => {
+  it('reports available updates and mods that are not downloaded', async () => {
+    const { steam, watcher } = setup({}, [{ id: '2', name: 'sahrani' }, { id: '3', name: 'new', title: 'New mod' }, { id: '4', name: 'gone' }]);
+    steam.modTimes.set('3', 500);
+    expect(await watcher.check()).toBe(true);
+    expect(watcher.state()).toMatchObject({
+      checking: false,
+      error: null,
+      checkedAt: now.toISOString(),
+      game: { installed: '100', latest: '100', available: false },
+      mods: [
+        { id: '2', title: 'Sahrani', available: false },
+        { id: '3', title: 'Mod 3', installedAt: null, available: true },
+        { id: '4', title: 'gone', latestAt: null, available: false },
+      ],
+    });
+
+    steam.latest = '101';
+    steam.modTimes.set('2', 2000);
+    await watcher.check();
+    expect(watcher.state().game.available).toBe(true);
+    expect(watcher.state().mods[0]).toMatchObject({ available: true, installedAt: new Date(1000_000).toISOString(), latestAt: new Date(2000_000).toISOString() });
+  });
+
+  it('keeps errors in the state and skips checks while the server is busy', async () => {
+    const { steam, watcher, server, logs } = setup();
+    steam.fail = new Error('Steam is down');
+    await watcher.check();
+    expect(watcher.state()).toMatchObject({ error: 'game: Steam is down', mods: [{ id: '2', available: false }] });
+    expect(logs).toEqual(['Update check failed: game: Steam is down']);
+
+    server.busy = true;
+    steam.fail = null;
+    expect(await watcher.check()).toBe(false);
+    expect(steam.checks).toBe(1);
+    expect(watcher.state().error).toBe('game: Steam is down');
+  });
+
+  it('is due shortly after start and then every interval', () => {
+    const { watcher } = setup();
+    expect(watcher.due(now, 10)).toBe(false);
+    expect(watcher.due(later(now, 1), 10)).toBe(true);
+  });
+});
+
+describe('Maintenance', () => {
+  it('plans a restart for an update, warns with the reason and restarts with that update forced', async () => {
+    const { steam, server, maintenance, logs, events, advance } = setup({ updates: { ...DEFAULT_INSTANCE.updates, game: false, mods: true } });
+    steam.modTimes.set('2', 2000);
+    steam.latest = '101';
+    await maintenance.checkUpdates();
+    // Game updates are off: reported, not planned.
+    expect(maintenance.status().restart).toEqual({ at: later(now, 5).toISOString(), reasons: [{ kind: 'mods', mods: [SAHRANI] }] });
+    expect(logs).toContain('Restart planned for 14:05: mod update (Sahrani)');
+
+    await maintenance.tick();
+    expect(server.said).toEqual(['Restart in 5 min: mod update (Sahrani).']);
+
+    server.onRestart = steam.install;
+    await advance(5);
+    expect(server.restarts).toEqual([{ backup: true, update: { game: false, mods: true } }]);
+    expect(events).toEqual(['restarted: Restarted: mod update (Sahrani)']);
+    expect(maintenance.status().restart).toBeNull();
+  });
+
+  it('does not plan the same update again after it failed to install, but a newer one', async () => {
+    const { steam, server, maintenance, advance, events } = setup();
+    server.players = 0;
+    steam.latest = '101';
+    await maintenance.checkUpdates();
+    await advance(0); // empty server: right away
+    expect(server.restarts).toHaveLength(1);
+    await advance(1); // the server is back, Steam still reports build 101
+
+    await maintenance.checkUpdates();
+    expect(maintenance.status().restart).toBeNull();
+    expect(maintenance.updates().game).toMatchObject({ available: true, held: 'Update to build 101 did not install' });
+    expect(events).toContain('update-failed: Update to build 101 did not install');
+
+    steam.latest = '102';
+    await maintenance.checkUpdates();
+    expect(maintenance.status().restart?.reasons).toEqual([{ kind: 'game', build: '102' }]);
+  });
+
+  it('plans no restart for a mod that is not downloaded yet, but applies it on request', async () => {
+    const { steam, maintenance } = setup({}, [{ id: '2', name: 'sahrani' }, { id: '3', name: 'new' }]);
+    steam.modTimes.set('3', 500);
+    await maintenance.checkUpdates();
+    expect(maintenance.updates().mods[1]).toMatchObject({ id: '3', installedAt: null, available: true });
+    expect(maintenance.status().restart).toBeNull();
+    expect(maintenance.applyUpdates()?.reasons).toEqual([{ kind: 'mods', mods: [{ id: '3', title: 'Mod 3' }] }]);
+  });
+
+  it('applies held updates when asked explicitly', async () => {
+    const { steam, maintenance } = setup({ updates: { ...DEFAULT_INSTANCE.updates, game: false } });
+    steam.latest = '101';
+    await maintenance.checkUpdates();
+    expect(maintenance.status().restart).toBeNull();
+    expect(maintenance.applyUpdates()?.reasons).toEqual([{ kind: 'game', build: '101' }]);
+  });
+
+  it('skips the updates of a cancelled plan until a newer one appears', async () => {
+    const { steam, server, maintenance, advance } = setup();
+    steam.modTimes.set('2', 2000);
+    await maintenance.checkUpdates();
+    await advance(1);
+    expect(server.said).toHaveLength(1);
+
+    await maintenance.cancel();
+    expect(server.said.at(-1)).toBe('Server restart cancelled.');
+    await maintenance.checkUpdates();
+    expect(maintenance.status().restart).toBeNull();
+    expect(maintenance.updates().mods[0]?.held).toBe('Skipped until a newer version');
+    await expect(maintenance.cancel()).rejects.toThrow('No restart is planned');
+
+    steam.modTimes.set('2', 3000);
+    await maintenance.checkUpdates();
+    expect(maintenance.status().restart).not.toBeNull();
+  });
+
+  it('plans manual restarts only for a running server, and manual actions drop the plan', async () => {
+    const { server, maintenance } = setup();
+    expect(maintenance.planManual(10)?.reasons).toEqual([{ kind: 'manual' }] satisfies RestartReason[]);
+    await maintenance.act('stop');
+    expect(maintenance.status().restart).toBeNull();
+    server.state = 'stopped';
+    server.startedAt = null;
+    expect(() => maintenance.planManual(10)).toThrow('not running');
+  });
+});

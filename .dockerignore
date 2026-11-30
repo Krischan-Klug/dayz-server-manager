@@ -1,0 +1,9 @@
+.git
+.env
+.env.*
+node_modules
+dist
+# The runner has its own build context; neither image depends on the other's files.
+runner
+*.md
+compose*.yaml

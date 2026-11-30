@@ -1,0 +1,6 @@
+# Local use: the manager UI on localhost. Docker Compose loads this file automatically
+# next to compose.yaml. Deployments that name compose.yaml explicitly (Coolify) skip it.
+services:
+  manager:
+    ports:
+      - "127.0.0.1:${UI_PORT:-8080}:8080"

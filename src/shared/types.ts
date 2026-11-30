@@ -1,0 +1,267 @@
+// API contract shared between the manager backend and the UI.
+import type { ContentConfig, InstanceConfig, ModRef, ServerConfig } from '../config/schema.js';
+
+export type { ContentConfig, InstanceConfig, ModRef, ServerConfig };
+
+export interface Session {
+  authenticated: boolean;
+  /** The setup wizard has not been finished yet */
+  setupRequired: boolean;
+  /** The UI password comes from UI_PASSWORD and cannot be changed in the UI */
+  passwordFromEnv: boolean;
+}
+
+/** What the setup wizard needs to know before it starts. */
+export interface SetupInfo {
+  serverInstalled: boolean;
+  /** False until the first Steam login check installs it */
+  steamcmdInstalled: boolean;
+  /** The current server settings, as defaults for the wizard */
+  server: SetupServer;
+}
+
+export interface SetupServer {
+  name: string;
+  maxPlayers: number;
+  /** Join password, empty for a public server */
+  password: string;
+}
+
+/** Everything the wizard asks for, saved in one request. Empty strings mean "not set". */
+export interface SetupRequest {
+  /** Required unless the password comes from UI_PASSWORD */
+  uiPassword?: string;
+  steamUsername: string;
+  steamPassword: string;
+  steamApiKey: string;
+  adminPassword: string;
+  server: SetupServer;
+}
+
+/** The stored accounts as the UI sees them: secrets only as set / not set. */
+export interface Accounts {
+  steamUsername: string;
+  steamPassword: boolean;
+  steamApiKey: boolean;
+  adminPassword: boolean;
+  uiPasswordFromEnv: boolean;
+}
+
+/** A change to the accounts; left-out fields stay as they are, an empty key or admin password removes it. */
+export interface AccountsUpdate {
+  steam?: { username: string; password: string };
+  steamApiKey?: string;
+  adminPassword?: string;
+  uiPassword?: { current: string; next: string };
+}
+
+/** `starting` lasts until RCon answers, which is when players can join. */
+export type ServerState = 'stopped' | 'updating' | 'starting' | 'running' | 'stopping';
+export type ServerAction = 'start' | 'stop' | 'restart';
+export type LogSource = 'manager' | 'steam' | 'server';
+
+export interface Player {
+  id: number;
+  name: string;
+  guid: string;
+  ip: string;
+  ping: number;
+  lobby: boolean;
+}
+
+export interface LogEntry {
+  id: number;
+  time: string;
+  source: LogSource;
+  text: string;
+}
+
+/** A Workshop item by id and title. */
+export interface WorkshopRef {
+  id: string;
+  title: string;
+}
+
+/** Why a restart is planned. */
+export type RestartReason =
+  | { kind: 'schedule' }
+  | { kind: 'manual' }
+  | { kind: 'game'; build: string }
+  | { kind: 'mods'; mods: WorkshopRef[] };
+
+/** The one restart that is planned next. */
+export interface RestartPlan {
+  at: string;
+  reasons: RestartReason[];
+}
+
+export interface GameUpdate {
+  installed: string | null;
+  latest: string | null;
+  available: boolean;
+  /** Why an available update is not planned on its own: it failed to install, or a cancelled restart skipped it */
+  held: string | null;
+}
+
+export interface ModUpdate extends WorkshopRef {
+  /** Workshop update time of the downloaded version, null when not downloaded */
+  installedAt: string | null;
+  latestAt: string | null;
+  available: boolean;
+  held: string | null;
+}
+
+export interface UpdateState {
+  checkedAt: string | null;
+  checking: boolean;
+  /** What went wrong in the last check */
+  error: string | null;
+  game: GameUpdate;
+  mods: ModUpdate[];
+}
+
+export interface Status {
+  state: ServerState;
+  /** The current step while busy or starting, null when idle */
+  activity: string | null;
+  busy: boolean;
+  installed: boolean;
+  steamConfigured: boolean;
+  /** Whether the server container, which runs the game process, answers */
+  runnerConnected: boolean;
+  rconConnected: boolean;
+  startedAt: string | null;
+  lastError: string | null;
+  /** Something was changed while the server was up that only the next start applies */
+  restartNeeded: boolean;
+  players: Player[];
+  restart: RestartPlan | null;
+  updates: UpdateState;
+}
+
+/** A Steam Workshop mod, resolved from a Workshop link or id. */
+export interface WorkshopItem extends WorkshopRef {
+  /** Suggested mod folder name, derived from the title */
+  name: string;
+  /** Workshop items it requires, empty without a Steam Web API key */
+  requires: WorkshopRef[];
+}
+
+export interface WorkshopSearchItem extends WorkshopRef {
+  previewUrl: string | null;
+  /** Bytes */
+  fileSize: number;
+  updatedAt: string;
+  subscriptions: number;
+}
+
+export interface WorkshopSearch {
+  /** False without a Steam Web API key; the list is empty then */
+  configured: boolean;
+  total: number;
+  items: WorkshopSearchItem[];
+}
+
+export const EVENT_TYPES = ['started', 'stopped', 'restarted', 'crashed', 'updated', 'update-failed', 'backup', 'imported'] as const;
+export type EventType = (typeof EVENT_TYPES)[number];
+
+/** Something that happened to the server. */
+export interface ServerEvent {
+  at: string;
+  type: EventType;
+  text: string;
+}
+
+/** A file of the server's configuration, path relative to the server folder. */
+export interface ConfigFile {
+  path: string;
+  size: number;
+  editable: boolean;
+}
+
+/** A world backup or a config package. */
+export interface Archive {
+  name: string;
+  size: number;
+  createdAt: string;
+}
+
+/** What applying a staged config package would change. */
+export interface ContentDiff {
+  added: string[];
+  changed: string[];
+  removed: string[];
+  settingsChanged: boolean;
+}
+
+/** A problem found in the config files or reported by the game in its log. */
+export interface Finding {
+  severity: 'error' | 'warning';
+  message: string;
+  file?: string;
+  line?: number;
+  /** How often the game reported it */
+  count?: number;
+  /** The names the message applies to */
+  items?: string[];
+}
+
+export interface LogReport {
+  file: string;
+  modifiedAt: string;
+  findings: Finding[];
+}
+
+export interface Checks {
+  /** Config files as they are now */
+  content: Finding[];
+  /** What the game reported on its last start, null before the first one */
+  log: LogReport | null;
+}
+
+/**
+ * An economy file in a mod's Workshop download that is not added yet: either the type it can be
+ * loaded as, or the mission file its entries must be merged into by hand.
+ */
+export type ShippedFile = {
+  /** Path inside the mod's download */
+  path: string;
+} & ({ type: string } | { mergeInto: string });
+
+/** A folder of economy files: a mod's folder `mods/<name>`, or any other folder cfgeconomycore.xml registers. */
+export interface EconomyGroup {
+  /** Relative to the mission */
+  folder: string;
+  /** The mod's title (else its name) for a mod's folder, else the folder itself */
+  title: string;
+  /** The mod the folder belongs to */
+  modId: string | null;
+  /** Files of the mod's Workshop download that are not added yet; empty for other folders */
+  shipped: ShippedFile[];
+}
+
+/** An extra economy file registered in cfgeconomycore.xml. */
+export interface EconomyFile {
+  folder: string;
+  name: string;
+  type: string;
+  /** Path relative to the server folder */
+  path: string;
+  exists: boolean;
+  /** Number of entries, where the type has countable ones */
+  entries: number | null;
+}
+
+export interface EconomyOverview {
+  /** Every mod of the mod list in load order, then every other registered folder */
+  groups: EconomyGroup[];
+  /** In the order of their groups, then as registered */
+  files: EconomyFile[];
+}
+
+export interface VanillaReport {
+  /** Installed stock missions the comparison is based on, empty when there is none */
+  references: string[];
+  /** Their loot types that the mission does not define */
+  missing: string[];
+}
