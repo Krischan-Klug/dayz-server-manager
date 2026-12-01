@@ -120,7 +120,7 @@ function manager(envPassword = '', secureCookies = false) {
     } as unknown as Workshop,
     controller: server as unknown as ServerController,
     maintenance: { act: async (action: ServerAction) => void actions.push(action) } as unknown as Maintenance,
-    files: new ConfigFiles(path.join(dir, 'content/files'), path.join(dir, 'server'), path.join(dir, 'applied.json'), () => store.load().content.mission),
+    files: new ConfigFiles(path.join(dir, 'server'), () => store.load().content.mission),
     economy: {} as never,
     packages: {} as never,
     // Records who the event is by, as the event log does.

@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ConfigFiles } from '../config/files.js';
 import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from '../config/defaults.js';
 import { ConfigStore } from '../config/store.js';
 import { HttpError } from '../errors.js';
@@ -222,7 +221,6 @@ describe('ServerController', () => {
       adminPassword: () => adminPassword,
       host,
       store,
-      files: new ConfigFiles(path.join(root, 'content/files'), serverDir, path.join(root, 'applied.json'), () => store.load().content.mission),
       steam,
       backups: { create: async () => Promise.reject(new Error('no backups in these tests')) },
       crashes: { record: (startedAt, exit) => void crashes.push({ startedAt, exit }) },
@@ -312,6 +310,19 @@ describe('ServerController', () => {
     await enabled.controller.start();
     expect(enabled.updates).toEqual([{ game: true, modIds: ['1', '2'] }]);
     await enabled.controller.stop();
+  });
+
+  it('leaves files a mod wrote into the mission as they are across a start', async () => {
+    const { controller, host, serverDir } = setup();
+    const settings = path.join(serverDir, 'mpmissions', DEFAULT_CONTENT.mission, 'expansion/settings/General.json');
+    fs.mkdirSync(path.dirname(settings), { recursive: true });
+    fs.writeFileSync(settings, '{"written":"by a mod"}');
+    host.connect();
+    await controller.start();
+    await controller.stop();
+    await controller.start();
+    expect(fs.readFileSync(settings, 'utf8')).toBe('{"written":"by a mod"}');
+    await controller.stop();
   });
 
   it('is starting until RCon answers, then running', async () => {

@@ -61,8 +61,9 @@ fails, nothing is deleted.
 ## Config packages
 
 A config package carries the whole configuration: the mission, the mod lists, the
-`serverDZ.cfg` entries, the content's mission files and a snapshot of the `profiles/` config files
-as they are on the server. It does not carry instance settings, accounts, users or hooks.
+`serverDZ.cfg` entries, and a snapshot of the mission folder and the `profiles/` config files as
+they are on the server, without runtime data (`storage_*`, logs and dumps). It does not carry
+instance settings, accounts, users or hooks.
 
 The Export / Import page has two cards:
 
@@ -86,7 +87,8 @@ made with a different game build is pointed out. **Discard** drops the staged pa
 `profiles/` mixes configuration with data that belongs to the instance, such as player files,
 admin lists and mod databases. Of its files only the checked ones are taken over, by default the
 added ones; files the package does not contain are never removed. Mission files and settings are
-always applied as a whole.
+always applied as a whole: afterwards the package's mission folder on the server holds exactly the
+package's files, and files the package does not contain are deleted. Runtime data stays untouched.
 
 ### Apply
 
@@ -122,8 +124,8 @@ A config package:
 manifest.json   first entry: format, createdAt, label, instance, managerVersion, gameBuild,
                 mission, mods. Missing in packages of older versions, whose origin is unknown.
 content.yaml    mission, mods, server mods, serverDZ.cfg entries
-files/…         laid out like the server folder: the content's mission files and a snapshot of
-                the profiles/ config files as they are on the server
+files/…         laid out like the server folder: a snapshot of the mission folder and the
+                profiles/ config files as they are on the server, without runtime data
 ```
 
 ## Reference: API

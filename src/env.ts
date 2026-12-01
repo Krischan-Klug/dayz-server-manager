@@ -33,12 +33,11 @@ export interface Env {
   steamcmdDir: string;
   homeDir: string;
   backupsDir: string;
-  /** The instance's content: content.yaml and files/ */
+  /** The instance's content: content.yaml */
   contentDir: string;
   packagesDir: string;
   stagingDir: string;
   instanceFile: string;
-  manifestFile: string;
   /** Event history, JSON lines */
   eventsFile: string;
   /** Players who have been on the server */
@@ -130,7 +129,6 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     packagesDir: path.join(dataDir, 'packages'),
     stagingDir: path.join(dataDir, 'staging'),
     instanceFile: path.join(dataDir, 'instance.yaml'),
-    manifestFile: path.join(dataDir, 'applied-files.json'),
     eventsFile: path.join(dataDir, 'events.jsonl'),
     playersFile: path.join(dataDir, 'players.json'),
     metricsFile: path.join(dataDir, 'metrics.jsonl'),

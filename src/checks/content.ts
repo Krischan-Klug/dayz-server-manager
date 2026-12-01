@@ -12,7 +12,7 @@ import { syntaxError } from './syntax.js';
 function checkSyntax(files: ConfigFiles): Finding[] {
   return files.list().flatMap((file): Finding[] => {
     if (!file.editable) return [];
-    const problem = syntaxError(file.path, files.effective(file.path) ?? '');
+    const problem = syntaxError(file.path, files.text(file.path) ?? '');
     if (!problem) return [];
     return [{ severity: 'error', file: file.path, line: problem.line, message: `Invalid ${problem.kind}: ${problem.message}` }];
   });
@@ -31,7 +31,7 @@ function checkEconomyFiles(files: ConfigFiles, missionDir: string, core: string)
           : 'Registered in cfgeconomycore.xml, but the file does not exist';
         return [{ severity: 'error', file, message }];
       }
-      const content = files.effective(file) ?? '';
+      const content = files.text(file) ?? '';
       const kind = fileKind(content);
       if (!xmlError(content) && !(kind && 'type' in kind && kind.type === entry.type)) {
         return [{ severity: 'error', file, message: `Registered as "${entry.type}", but the file content is something else` }];
@@ -53,7 +53,7 @@ const typeFiles = (missionDir: string, core: string) => [
 function checkDuplicateTypes(files: ConfigFiles, missionDir: string, core: string): Finding[] {
   const definedIn = new Map<string, string[]>();
   for (const source of typeFiles(missionDir, core)) {
-    for (const { name } of blocks(files.effective(source) ?? '', 'type')) {
+    for (const { name } of blocks(files.text(source) ?? '', 'type')) {
       definedIn.set(name, [...(definedIn.get(name) ?? []), source.slice(missionDir.length + 1)]);
     }
   }
@@ -90,9 +90,9 @@ const userNames = (xml: string, section: string) =>
 function checkUnknownFlags(files: ConfigFiles, missionDir: string, core: string): Finding[] {
   const limitsFile = `${missionDir}/cfglimitsdefinition.xml`;
   const userFile = `${missionDir}/cfglimitsdefinitionuser.xml`;
-  const limits = files.effective(limitsFile);
+  const limits = files.text(limitsFile);
   if (limits === null) return [];
-  const user = files.effective(userFile) ?? '';
+  const user = files.text(userFile) ?? '';
 
   const defined: Record<FlagKind, Set<string>> = {
     usage: definedNames(limits, 'usage'),
@@ -107,7 +107,7 @@ function checkUnknownFlags(files: ConfigFiles, missionDir: string, core: string)
 
   const unknown = new Map<FlagKind | 'user', Set<string>>();
   for (const source of typeFiles(missionDir, core)) {
-    for (const { name, text } of blocks(files.effective(source) ?? '', 'type')) {
+    for (const { name, text } of blocks(files.text(source) ?? '', 'type')) {
       for (const [, kind, attribute, flag] of text.matchAll(FLAG)) {
         const known = attribute === 'name' ? defined[kind as FlagKind] : userDefined[kind as FlagKind];
         if (known?.has(flag!.toLowerCase())) continue;
@@ -130,7 +130,7 @@ function checkUnknownFlags(files: ConfigFiles, missionDir: string, core: string)
 /** A shutdown message makes the game stop the server on its own, next to the manager's scheduled restarts. */
 function checkShutdownMessage(files: ConfigFiles, missionDir: string): Finding[] {
   const file = `${missionDir}/db/messages.xml`;
-  if (!/<shutdown>\s*1\s*<\/shutdown>/.test(withoutComments(files.effective(file) ?? ''))) return [];
+  if (!/<shutdown>\s*1\s*<\/shutdown>/.test(withoutComments(files.text(file) ?? ''))) return [];
   return [{ severity: 'warning', file, message: 'Contains a shutdown message. The game would stop the server by itself, next to the restarts scheduled in the server config.' }];
 }
 
@@ -157,7 +157,7 @@ export function checkModOrder(content: Pick<ContentConfig, 'mods' | 'serverMods'
 /** Checks the content as the server would get it, without starting it. */
 export function checkContent(files: ConfigFiles, content: ContentConfig): Finding[] {
   const missionDir = `mpmissions/${content.mission}`;
-  const core = files.effective(`${missionDir}/cfgeconomycore.xml`);
+  const core = files.text(`${missionDir}/cfgeconomycore.xml`);
   return [
     ...checkModOrder(content),
     ...checkSyntax(files),

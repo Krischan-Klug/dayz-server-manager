@@ -43,13 +43,16 @@ const logManager = (text: string) => log.push('manager', text);
 const store = new ConfigStore(env.instanceFile, path.join(env.contentDir, 'content.yaml'));
 const events = new EventLog(env.eventsFile, logManager);
 
-const files = new ConfigFiles(path.join(env.contentDir, 'files'), env.serverDir, env.manifestFile, () => store.load().content.mission);
+const files = new ConfigFiles(env.serverDir, () => store.load().content.mission);
+// Before anything else: a game update the manager did not see to its end left the mission folder set aside.
+for (const mission of files.putBackMission()) logManager(`Mission folder ${mission} put back after an interrupted game update`);
 const steam = new SteamCmd(
   {
     dir: env.steamcmdDir,
     homeDir: env.homeDir,
     serverDir: env.serverDir,
     credentials: () => ({ username: secrets.values.steamUsername, password: secrets.values.steamPassword }),
+    keepMission: (task) => files.keepMission(task),
   },
   log,
 );
@@ -98,7 +101,6 @@ const controller = new ServerController({
   adminPassword: () => secrets.values.adminPassword,
   host,
   store,
-  files,
   steam,
   backups,
   crashes,

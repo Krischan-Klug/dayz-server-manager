@@ -94,38 +94,39 @@ describe('renderServerCfg', () => {
 });
 
 describe('ConfigFiles', () => {
-  const files = () => new ConfigFiles(at('content/files'), at('install'), at('applied.json'), () => 'm');
+  const files = () => new ConfigFiles(at('install'), () => 'm');
   const exists = (file: string) => fs.existsSync(at(file));
 
-  it('shows the current mission as the union of content and installation, the content winning', () => {
-    put('content/files/mpmissions/m/ours.xml', 'content only');
-    put('install/mpmissions/m/stock.xml', 'installation only');
-    put('content/files/mpmissions/m/both.xml', 'ours');
-    put('install/mpmissions/m/both.xml', 'installed, longer');
+  it('reads and writes the current mission in place on the server', () => {
+    put('install/mpmissions/m/types.xml', 'stock');
+    put('install/mpmissions/m/expansion/settings/General.json', '{"v":1}');
     put('install/mpmissions/other/types.xml', 'another mission');
     put('install/serverDZ.cfg', 'outside');
     expect(files().list()).toEqual([
-      { path: 'mpmissions/m/both.xml', size: 4, editable: true },
-      { path: 'mpmissions/m/ours.xml', size: 12, editable: true },
-      { path: 'mpmissions/m/stock.xml', size: 17, editable: true },
+      { path: 'mpmissions/m/expansion/settings/General.json', size: 7, editable: true },
+      { path: 'mpmissions/m/types.xml', size: 5, editable: true },
     ]);
-    expect(files().read('mpmissions/m/both.xml')).toBe('ours');
-    expect(files().read('mpmissions/m/stock.xml')).toBe('installation only');
+    files().write('mpmissions/m/types.xml', 'edited');
+    files().write('mpmissions/m/db/new.xml', 'new');
+    expect(text('install/mpmissions/m/types.xml')).toBe('edited');
+    expect(text('install/mpmissions/m/db/new.xml')).toBe('new');
 
-    // Saving takes a file over into the content; the installation stays as it is until apply.
-    files().write('mpmissions/m/stock.xml', 'edited');
-    expect(text('content/files/mpmissions/m/stock.xml')).toBe('edited');
-    expect(text('install/mpmissions/m/stock.xml')).toBe('installation only');
+    // A file a mod writes at runtime is read as it is.
+    put('install/mpmissions/m/expansion/settings/General.json', '{"v":2,"upgraded":true}');
+    expect(files().read('mpmissions/m/expansion/settings/General.json')).toBe('{"v":2,"upgraded":true}');
+    expect(files().text('mpmissions/m/expansion/settings/General.json')).toBe('{"v":2,"upgraded":true}');
+    // Other missions only as reference.
+    expect(files().text('mpmissions/other/types.xml')).toBe('another mission');
+    expect(() => files().write('mpmissions/other/types.xml', 'x')).toThrow();
   });
 
-  it('reads, writes and deletes profiles/ files on the server, without a copy in the content', () => {
+  it('reads, writes and deletes profiles/ files on the server', () => {
     put('install/profiles/PermissionsFramework/roles.json', '{}');
     expect(files().list().map((file) => file.path)).toEqual(['profiles/PermissionsFramework/roles.json']);
     files().write('profiles/PermissionsFramework/roles.json', '{"admin":1}');
     files().write('profiles/New/config.json', '{}');
     expect(text('install/profiles/PermissionsFramework/roles.json')).toBe('{"admin":1}');
     expect(exists('install/profiles/New/config.json')).toBe(true);
-    expect(exists('content/files/profiles')).toBe(false);
 
     files().remove('profiles/New/config.json');
     expect(exists('install/profiles/New')).toBe(false);
@@ -146,45 +147,74 @@ describe('ConfigFiles', () => {
     expect(() => files().write('../../escape.json', 'x')).toThrow();
   });
 
-  it('deletes a mission file from the content and the installation', () => {
-    put('content/files/mpmissions/m/both.xml', 'ours');
-    put('install/mpmissions/m/both.xml', 'installed');
-    put('install/mpmissions/m/stock.xml', 'installed');
-    files().remove('mpmissions/m/both.xml');
-    files().remove('mpmissions/m/stock.xml');
+  it('deletes and moves mission files, keeping the mission folder', () => {
+    put('install/mpmissions/m/extra/a.xml', 'a');
+    put('install/mpmissions/m/b.xml', 'b');
+    files().move('mpmissions/m/extra/a.xml', 'mpmissions/m/mods/x/a.xml');
+    expect(text('install/mpmissions/m/mods/x/a.xml')).toBe('a');
+    expect(exists('install/mpmissions/m/extra')).toBe(false);
+    expect(() => files().move('mpmissions/m/b.xml', 'profiles/b.xml')).toThrow('Only mission files');
+
+    files().remove('mpmissions/m/b.xml');
+    files().remove('mpmissions/m/mods/x/a.xml');
     expect(files().list()).toEqual([]);
-    expect(() => files().remove('mpmissions/m/both.xml')).toThrow('not found');
+    expect(exists('install/mpmissions/m')).toBe(true);
+    expect(() => files().remove('mpmissions/m/b.xml')).toThrow('not found');
   });
 
-  it('applies the mission files, removes what left the content and leaves profiles/ alone', () => {
-    put('content/files/mpmissions/m/types.xml', 'v1');
-    put('content/files/profiles/stray.json', 'not applied');
-    put('install/profiles/admin.json', 'changed in game');
-    files().apply();
-    files().write('mpmissions/m/types.xml', 'v2');
-    expect(files().apply()).toEqual({ copied: 1, removed: 0 });
-    expect(text('install/mpmissions/m/types.xml')).toBe('v2');
-    expect(text('install/profiles/admin.json')).toBe('changed in game');
-    expect(exists('install/profiles/stray.json')).toBe(false);
+  describe('game updates', () => {
+    const mission = 'install/mpmissions/m';
+    /** What SteamCMD does to a stock mission of the same name: rewrites, adds and deletes files. */
+    const update = async () => {
+      put(`${mission}/db/types.xml`, 'shipped');
+      put(`${mission}/shipped-new.xml`, 'new in this build');
+      fs.rmSync(at(`${mission}/init.c`), { force: true });
+    };
+    const before = () => {
+      put(`${mission}/db/types.xml`, 'ours');
+      put(`${mission}/init.c`, 'ours');
+      put(`${mission}/storage_1/players.db`, 'world');
+    };
+    const state = () => Object.fromEntries(walkFiles(at(mission)).map((file) => [file, text(`${mission}/${file}`)]));
+    const walkFiles = (dir: string): string[] =>
+      fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)).replaceAll('\\', '/')).sort();
 
-    fs.rmSync(at('content/files/mpmissions/m/types.xml'));
-    expect(files().apply()).toEqual({ copied: 0, removed: 1 });
-    expect(exists('install/mpmissions/m/types.xml')).toBe(false);
-  });
+    it('keep the mission folder as it was, whatever the update delivered there', async () => {
+      before();
+      const expected = state();
+      const f = files();
+      await f.keepMission(async () => {
+        expect(() => f.write('mpmissions/m/init.c', 'x')).toThrow('being updated');
+        await update();
+      });
+      expect(state()).toEqual(expected);
+      expect(exists('install/mpmissions.aside')).toBe(false);
+    });
 
-  it('removes only mission files inside the server folder that the manifest names', () => {
-    put('outside.txt', 'not ours');
-    put('install/profiles/admin.json', 'not ours');
-    put('install/mpmissions/m/old.xml', 'stale');
-    // The game can write the manifest.
-    put('applied.json', JSON.stringify(['../outside.txt', at('outside.txt'), 'profiles/admin.json', 'mpmissions/../../outside.txt', 42, 'mpmissions/m/old.xml']));
-    expect(files().apply()).toEqual({ copied: 0, removed: 1 });
-    expect(exists('outside.txt')).toBe(true);
-    expect(exists('install/profiles/admin.json')).toBe(true);
-    expect(exists('install/mpmissions/m/old.xml')).toBe(false);
+    it('puts the mission folder back on boot after an interrupted update, and before the next update', async () => {
+      before();
+      const expected = state();
+      /** The state a manager leaves behind that stops while SteamCMD runs. */
+      const interrupted = async () => {
+        fs.mkdirSync(at('install/mpmissions.aside'));
+        fs.renameSync(at(mission), at('install/mpmissions.aside/m'));
+        await update();
+      };
 
-    put('applied.json', 'not json');
-    expect(files().apply()).toEqual({ copied: 0, removed: 0 });
+      await interrupted();
+      expect(files().putBackMission()).toEqual(['m']);
+      expect(state()).toEqual(expected);
+      expect(files().putBackMission()).toEqual([]);
+
+      await interrupted();
+      await files().keepMission(async () => {});
+      expect(state()).toEqual(expected);
+    });
+
+    it('use the delivered mission on a first install', async () => {
+      await files().keepMission(async () => put(`${mission}/init.c`, 'shipped'));
+      expect(text(`${mission}/init.c`)).toBe('shipped');
+    });
   });
 
   it('does not follow symbolic links below profiles/ or the mission', () => {
@@ -205,9 +235,8 @@ describe('ConfigFiles', () => {
     expect(files().list().map((file) => file.path)).toEqual(['profiles/real.json']);
   });
 
-  it('lists the mission folders of content and installation', () => {
+  it('lists the mission folders on the server', () => {
     expect(files().missions()).toEqual([]);
-    put('content/files/mpmissions/empty.sahrani/init.c', '');
     put('install/mpmissions/dayzOffline.enoch/init.c', '');
     put('install/mpmissions/empty.sahrani/init.c', '');
     put('install/mpmissions/readme.txt', '');
@@ -217,7 +246,7 @@ describe('ConfigFiles', () => {
 
 describe('Packages', () => {
   const store = () => new ConfigStore(at('instance.yaml'), at('content/content.yaml'));
-  const files = () => new ConfigFiles(at('content/files'), at('install'), at('applied.json'), () => store().load().content.mission);
+  const files = () => new ConfigFiles(at('install'), () => store().load().content.mission);
   let events: string[];
   const packages = () =>
     new Packages({
@@ -230,7 +259,7 @@ describe('Packages', () => {
       managerVersion: '1.2.3',
       record: (type, line) => events.push(`${type}: ${line}`),
     });
-  const mission = 'content/files/mpmissions/m';
+  const mission = 'install/mpmissions/m';
   const stageLatest = async () => packages().stage(packages().fileOf((await packages().list())[0]!.name));
 
   /** Runs the task like the controller: stops a running game, starts it again only after success. */
@@ -283,6 +312,8 @@ describe('Packages', () => {
     put(`${mission}/b.xml`, 'new');
     fs.rmSync(at(`${mission}/c.xml`));
     put(`${mission}/d.xml`, 'only here');
+    put(`${mission}/storage_1/data/world.bin`, 'world');
+    put(`${mission}/script.log`, 'log');
     put('install/profiles/Mod/roles.json', 'v2');
     fs.rmSync(at('install/profiles/Mod/kept.json'));
     fs.rmSync(at('install/profiles/Other'), { recursive: true });
@@ -312,15 +343,29 @@ describe('Packages', () => {
     await packages().apply({ profiles: ['profiles/Mod/kept.json'], keepWorld: false }, server);
     expect(steps).toEqual(['Applying config package']);
     expect(text(`${mission}/b.xml`)).toBe('old');
+    expect(text(`${mission}/c.xml`)).toBe('only in package');
     expect(fs.existsSync(at(`${mission}/d.xml`))).toBe(false);
+    // Runtime data is never touched.
+    expect(text(`${mission}/storage_1/data/world.bin`)).toBe('world');
+    expect(text(`${mission}/script.log`)).toBe('log');
     expect(text('install/profiles/Mod/roles.json')).toBe('v2');
     expect(text('install/profiles/Mod/kept.json')).toBe('kept');
     expect(fs.existsSync(at('install/profiles/Other'))).toBe(false);
     expect(text('install/profiles/Mod/created-here.json')).toBe('stays');
-    expect(fs.existsSync(at('content/files/profiles'))).toBe(false);
     expect(store().load().content.mods.map((mod) => mod.id)).toEqual(['1', '2']);
     expect(packages().preview()).toBeNull();
     expect(events).toEqual(['imported: Config package "export" from Dev imported']);
+  });
+
+  it('exports the live mission folder without runtime data', async () => {
+    put('content/content.yaml', 'mission: m');
+    put(`${mission}/expansion/settings/General.json`, '{"written":"by a mod"}');
+    put(`${mission}/storage_1/players.db`, 'world');
+    put('install/mpmissions/other/init.c', 'another mission');
+    const created = await packages().create('export');
+    const entries: string[] = [];
+    await scanTar(packages().fileOf(created.name), (entry) => void entries.push(entry.path));
+    expect(entries.filter((entry) => entry.includes('.'))).toEqual(['manifest.json', 'content.yaml', 'files/mpmissions/m/expansion/settings/General.json']);
   });
 
   it('applies while the game runs as one operation: stop, save the current configuration, apply, start', async () => {

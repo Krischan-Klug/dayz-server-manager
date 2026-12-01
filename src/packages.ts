@@ -90,7 +90,7 @@ export interface PackagesOptions {
  * ```
  * manifest.json   first entry; missing in packages of older versions
  * content.yaml
- * files/…         laid out like the server folder: the content's mission files and profiles/
+ * files/…         laid out like the server folder: the mission folder and profiles/, without runtime data
  * ```
  *
  * The same format serves as export, as import and as the local history. Bringing a package in is
@@ -186,7 +186,7 @@ export class Packages {
       mods: listChange(current.mods, next.mods),
       serverMods: listChange(current.serverMods, next.serverMods),
       settings: settingChanges(current.settings, next.settings),
-      ...files.diff(path.join(stagingDir, FILES)),
+      ...files.diff(path.join(stagingDir, FILES), next.mission),
     };
   }
 
@@ -212,7 +212,7 @@ export class Packages {
     return server.whileStopped('Applying config package', async () => {
       const { stagingDir, contentDir, serverDir, files } = this.options;
       await this.create('before-import');
-      files.restore(path.join(stagingDir, FILES), profiles);
+      files.restore(path.join(stagingDir, FILES), readSettings(stagingDir).mission, profiles);
       fs.mkdirSync(contentDir, { recursive: true });
       fs.copyFileSync(path.join(stagingDir, SETTINGS), path.join(contentDir, SETTINGS));
       const moved = keepWorld && preview.mission?.sameMap === true && moveWorld(serverDir, preview.mission.from, preview.mission.to);

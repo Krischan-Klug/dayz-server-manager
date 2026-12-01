@@ -76,8 +76,8 @@ export const instanceSchema = z.strictObject({
 });
 
 /**
- * What the server is: mission, mods and gameplay settings. Together with the mission's config
- * files this is the content; config packages carry it, and profiles/, from one instance to another.
+ * What the server is: mission, mods and gameplay settings. Config packages carry it, with the
+ * mission folder and profiles/, from one instance to another.
  */
 export const contentSchema = z.object({
   /** Mission folder inside mpmissions/, e.g. dayzOffline.chernarusplus */

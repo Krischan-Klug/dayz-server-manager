@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { unattended } from '../actor.js';
 import type { Backups } from '../backups.js';
-import type { ConfigFiles } from '../config/files.js';
 import type { ModRef } from '../config/schema.js';
 import type { ConfigStore } from '../config/store.js';
 import type { CrashReports } from '../crashes.js';
@@ -68,7 +67,6 @@ export interface ControllerOptions {
   /** Runs the game process */
   host: ProcessHost;
   store: ConfigStore;
-  files: ConfigFiles;
   steam: ServerSteam;
   backups: Pick<Backups, 'create'>;
   /** Writes a report when the game exits unexpectedly */
@@ -383,7 +381,7 @@ export class ServerController implements Downtime {
     if (!this.options.host.reachable) throw new HttpError(503, 'The server container is not reachable');
     // This start reads everything changed so far; a change from here on is noted again.
     this.restartNeeded = false;
-    const { serverDir, ports, steam, files, store } = this.options;
+    const { serverDir, ports, steam, store } = this.options;
     const config = store.load();
     const { instance, content } = config;
     const allMods = [...content.mods, ...content.serverMods];
@@ -401,8 +399,6 @@ export class ServerController implements Downtime {
     this.state = 'starting';
     this.activity = 'Applying config';
     const folders = installMods(allMods, (id) => steam.modDir(id), serverDir);
-    const applied = files.apply();
-    this.log(`Config files applied: ${applied.copied} copied, ${applied.removed} removed`);
     const problems = this.options.checkContent();
     const errors = problems.filter((finding) => finding.severity === 'error').length;
     if (problems.length > 0) this.log(`Config check: ${errors} errors, ${problems.length - errors} warnings. Details on the Overview.`);

@@ -48,6 +48,8 @@ export interface SteamOptions {
   serverDir: string;
   /** The Steam account, asked for at every use */
   credentials: () => SteamCredentials;
+  /** Runs a game install or update so that it cannot replace the current mission folder */
+  keepMission: <T>(task: () => Promise<T>) => Promise<T>;
   /** Replaces the SteamCMD process, for tests: gets the script lines, resolves with the output. */
   exec?: (script: string[]) => Promise<string>;
 }
@@ -247,16 +249,15 @@ export class SteamCmd {
     for (let attempt = 1; attempt <= MOD_ATTEMPTS; attempt++) {
       const withGame = game && attempt === 1;
       if (attempt > 1) progress?.(`Downloading mods (attempt ${attempt}/${MOD_ATTEMPTS})`);
-      const output = await this.run(
-        [
-          ['force_install_dir', this.options.serverDir],
-          this.login(this.options.credentials()),
-          ...(withGame ? [['app_update', SERVER_APP]] : []),
-          ...pending.map((id) => ['workshop_download_item', GAME_APP, id]),
-          ['quit'],
-        ],
-        { idleMs: IDLE_MS.download },
-      );
+      const commands = [
+        ['force_install_dir', this.options.serverDir],
+        this.login(this.options.credentials()),
+        ...(withGame ? [['app_update', SERVER_APP]] : []),
+        ...pending.map((id) => ['workshop_download_item', GAME_APP, id]),
+        ['quit'],
+      ];
+      const run = () => this.run(commands, { idleMs: IDLE_MS.download });
+      const output = await (withGame ? this.options.keepMission(run) : run());
 
       const failure = failureOf(output);
       if (failure) throw new Error(failure);

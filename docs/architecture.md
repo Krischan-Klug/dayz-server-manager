@@ -50,15 +50,13 @@ mounts, so the game process, which runs mods and their scripts, cannot read them
 | `/secrets/hooks.json` | The hooks, see [Hooks](hooks.md). Kept here because their URLs carry tokens. Never exported; URLs and secrets are never sent to the browser. |
 | `instance.yaml` | Settings of this installation: name, player limit, join password, automatic start, launch arguments, restarts, messages, updates, backups, logs to keep. Never exported. Keys this version does not know are ignored when it is read and are gone from the file with the next save. |
 | `content/content.yaml` | What the server is: mission, mods, server mods, `serverDZ.cfg` entries. |
-| `content/files/` | The instance's versions of mission files (`mpmissions/<mission>/...`), only what differs from a plain installation. |
-| `applied-files.json` | The mission files the last start copied onto the server. |
 | `events.jsonl` | Event history, the newest 500 events. |
 | `metrics.jsonl` | One sample a minute of players, CPU load and memory, seven days. |
 | `players.json` | Players who have been on the server, see [Players](players.md). |
 | `crashes/` | Crash reports, the newest 10, see [Logs and monitoring](logs-and-monitoring.md#crash-reports). |
 | `packages/` | Config packages: the history of the configuration and the exports. |
 | `backups/` | World backups, see [Backups and config packages](backups-and-config-packages.md). |
-| `server/` | The DayZ server installation, including Workshop downloads and `profiles/`. |
+| `server/` | The DayZ server installation, including Workshop downloads, the mission folders `mpmissions/` and `profiles/`. The mission and `profiles/` files are edited in place, see [Files](config-files-and-economy.md#files). |
 | `steamcmd/`, `home/` | SteamCMD and its home folder. |
 | `runner-token`, `rcon-password` | Secrets the two containers share by design, created on first start. `RCON_PASSWORD` replaces the second. |
 
@@ -68,9 +66,9 @@ The settings are split on purpose:
 
 - **Instance** (`instance.yaml`, `/secrets`): what differs between a test and a production
   server, such as the name, passwords and restart times. It never leaves the instance.
-- **Content** (`content/`): what the server is, such as the mission, the mods, the `serverDZ.cfg`
-  entries and the mission files. Config packages carry it, together with the `profiles/` config
-  files, from one instance to another, see
+- **Content** (`content/`): what the server is, such as the mission, the mods and the
+  `serverDZ.cfg` entries. Config packages carry it, together with the mission folder and the
+  `profiles/` config files, from one instance to another, see
   [Backups and config packages](backups-and-config-packages.md#config-packages).
 
 `launchArgs` in `instance.yaml` has no field in the UI. It defaults to `-adminlog`, `-dologs` and
@@ -83,15 +81,14 @@ Every start, whether from the Start button, a planned restart or crash recovery,
 1. Delete old logs and dumps, before anything else, so a volume that logs have filled up gets room
    again, see [Logs and monitoring](logs-and-monitoring.md#log-files).
 2. Install or update the server and the mods through SteamCMD, as the update settings say.
-   Missing mods and a missing server are always downloaded.
+   Missing mods and a missing server are always downloaded. A game update leaves the current
+   mission folder as it was, see [Files](config-files-and-economy.md#files).
 3. Mirror each mod into the server folder as `@<folder name>`, with every path in lowercase
    (the Linux server cannot resolve mixed-case mod files), copy its signing keys to `keys/`, and
    remove `@` folders of mods that are no longer in the list.
-4. Copy `content/files/` over the installation and delete the mission files a previous start
-   copied that have left the content since.
-5. Run the [config check](config-files-and-economy.md#config-check) and log its result. It does
+4. Run the [config check](config-files-and-economy.md#config-check) and log its result. It does
    not stop the start.
-6. Write `serverDZ.cfg` and `beserver_x64.cfg`, then launch the game through the runner.
+5. Write `serverDZ.cfg` and `beserver_x64.cfg`, then launch the game through the runner.
 
 Changes to the configuration therefore take effect with the next start; while the server runs,
 the UI shows a **Restart needed** badge next to the server controls. The state is **Starting** from launch until RCon

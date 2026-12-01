@@ -37,7 +37,7 @@ export class Economy {
   }
 
   private readCore(): string {
-    const core = this.files.effective(this.path('cfgeconomycore.xml'));
+    const core = this.files.text(this.path('cfgeconomycore.xml'));
     if (core === null) throw new HttpError(409, 'The mission has no cfgeconomycore.xml yet. Install the server first.');
     return core;
   }
@@ -58,7 +58,7 @@ export class Economy {
   }
 
   private describe(folder: string, file: CeFile): EconomyFile {
-    const content = this.files.effective(this.path(folder, file.name));
+    const content = this.files.text(this.path(folder, file.name));
     const tag = ENTRY_TAG[file.type];
     return {
       folder,
@@ -134,7 +134,7 @@ export class Economy {
     return kind.type;
   }
 
-  /** Unregisters an economy file and deletes it, from the content and the installation. */
+  /** Unregisters an economy file and deletes it. */
   removeFile(folder: string, name: string): void {
     const folders = parseCeFolders(this.readCore());
     const target = folders.find((entry) => entry.folder === folder);
@@ -170,7 +170,7 @@ export class Economy {
 
     for (const name of names) {
       // A registered file that does not exist only changes its registration.
-      if (this.files.effective(this.path(from, name)) !== null) this.files.move(this.path(from, name), this.path(to, name));
+      if (this.files.text(this.path(from, name)) !== null) this.files.move(this.path(from, name), this.path(to, name));
     }
     const destination = target ?? sources[0]!;
     for (const source of sources) source.files = [];
@@ -192,7 +192,7 @@ export class Economy {
         files.filter((file) => file.type === 'types').map((file) => this.path(folder, file.name)),
       ),
     ];
-    const names = sources.flatMap((source) => mentionedNames(this.files.effective(source) ?? '', 'type'));
+    const names = sources.flatMap((source) => mentionedNames(this.files.text(source) ?? '', 'type'));
     return new Set(names.map((name) => name.toLowerCase()));
   }
 
@@ -205,7 +205,7 @@ export class Economy {
     const references: string[] = [];
     const missing = new Map<string, { name: string; block: string }>();
     for (const mission of STOCK_MISSIONS.filter((candidate) => candidate !== this.content().mission)) {
-      const types = this.files.installed(`mpmissions/${mission}/db/types.xml`);
+      const types = this.files.text(`mpmissions/${mission}/db/types.xml`);
       if (types === null) continue;
       references.push(mission);
       for (const [name, block] of namedBlocks(types, 'type')) {

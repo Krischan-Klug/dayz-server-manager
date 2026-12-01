@@ -35,9 +35,8 @@ const put = (file: string, content: string) => {
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-'));
-  files = new ConfigFiles(path.join(root, 'content'), path.join(root, 'install'), path.join(root, 'applied.json'), () => content.mission);
+  files = new ConfigFiles(path.join(root, 'install'), () => content.mission);
   content = { ...DEFAULT_CONTENT, mission };
-  // The installed mission; the content starts empty.
   put(`install/mpmissions/${mission}/cfgeconomycore.xml`, CORE);
   put(`install/mpmissions/${mission}/db/types.xml`, types('Apple', 'Pear'));
   put(`install/mpmissions/${mission}/extra/Cars.xml`, types('Sedan'));
@@ -80,12 +79,12 @@ describe('Economy', () => {
     expect(economy().addFile('mods/guns', 'guns_events.xml', '<events><event name="Crash"></event></events>')).toBe('events');
     expect(economy().overview().groups.map((group) => group.folder)).toEqual(['extra', 'mods/guns']);
     expect(files.list().map((file) => file.path)).toContain(`mpmissions/${mission}/mods/guns/guns_events.xml`);
-    expect(fs.existsSync(path.join(root, 'content', `mpmissions/${mission}/cfgeconomycore.xml`))).toBe(true);
+    expect(fs.existsSync(path.join(root, 'install', `mpmissions/${mission}/mods/guns/guns_events.xml`))).toBe(true);
 
     economy().removeFile('mods/guns', 'guns_events.xml');
     expect(economy().overview().groups.map((group) => group.folder)).toEqual(['extra']);
     expect(files.list().map((file) => file.path)).not.toContain(`mpmissions/${mission}/mods/guns/guns_events.xml`);
-    expect(fs.existsSync(path.join(root, 'content', `mpmissions/${mission}/mods`))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'install', `mpmissions/${mission}/mods`))).toBe(false);
   });
 
   it('refuses broken files and files that need merging by hand', () => {
@@ -135,7 +134,7 @@ describe('Economy', () => {
   });
 
   describe('moving a folder into a mod', () => {
-    const core = () => files.effective(`mpmissions/${mission}/cfgeconomycore.xml`)!;
+    const core = () => files.text(`mpmissions/${mission}/cfgeconomycore.xml`)!;
     const exists = (file: string) => fs.existsSync(path.join(root, file));
     const failure = (action: () => unknown) => {
       try {
@@ -148,17 +147,17 @@ describe('Economy', () => {
 
     beforeEach(() => {
       content.mods = [{ id: '1', name: 'sahrani', title: 'Sahrani' }];
-      // Cars.xml exists only in the installation, Food.xml in the content, gone.xml nowhere.
-      put(`content/mpmissions/${mission}/cfgeconomycore.xml`, writeCeFolders(CORE, [
+      // gone.xml is registered but does not exist.
+      put(`install/mpmissions/${mission}/cfgeconomycore.xml`, writeCeFolders(CORE, [
         { folder: 'extra', files: [{ name: 'Cars.xml', type: 'types' }, { name: 'Food.xml', type: 'events' }] },
         { folder: 'other', files: [{ name: 'types.xml', type: 'types' }] },
         { folder: 'extra', files: [{ name: 'gone.xml', type: 'types' }] },
       ]));
-      put(`content/mpmissions/${mission}/extra/Food.xml`, '<events><event name="Crash"></event></events>');
+      put(`install/mpmissions/${mission}/extra/Food.xml`, '<events><event name="Crash"></event></events>');
       put(`install/mpmissions/${mission}/other/types.xml`, types('Thing'));
     });
 
-    it('moves the files into the content, registers them there in order and leaves nothing behind', () => {
+    it('moves the files in the mission folder, registers them there in order and leaves nothing behind', () => {
       economy().addFile('mods/sahrani', 'Own.xml', types('Map'));
       expect(economy().moveFolder('extra', '1')).toEqual({ folder: 'mods/sahrani', count: 3 });
 
@@ -174,9 +173,9 @@ describe('Economy', () => {
           ],
         },
       ]);
-      expect(files.effective(`mpmissions/${mission}/mods/sahrani/Cars.xml`)).toBe(types('Sedan'));
-      expect(exists(`content/mpmissions/${mission}/mods/sahrani/Food.xml`)).toBe(true);
-      expect(exists(`content/mpmissions/${mission}/extra`)).toBe(false);
+      expect(files.text(`mpmissions/${mission}/mods/sahrani/Cars.xml`)).toBe(types('Sedan'));
+      expect(exists(`install/mpmissions/${mission}/mods/sahrani/Food.xml`)).toBe(true);
+      expect(exists(`install/mpmissions/${mission}/extra`)).toBe(false);
       expect(exists(`install/mpmissions/${mission}/extra`)).toBe(false);
       expect(economy().overview().groups.map((group) => group.folder)).toEqual(['mods/sahrani', 'other']);
     });
@@ -190,7 +189,7 @@ describe('Economy', () => {
 
     it('changes nothing when a file of that name is already in the mod', () => {
       economy().addFile('mods/sahrani', 'cars.xml', types('Jeep'));
-      put(`content/mpmissions/${mission}/mods/sahrani/FOOD.xml`, '<events></events>');
+      put(`install/mpmissions/${mission}/mods/sahrani/FOOD.xml`, '<events></events>');
       const before = { core: core(), files: files.list() };
 
       expect(failure(() => economy().moveFolder('extra', '1'))).toMatchObject({
@@ -222,16 +221,16 @@ describe('Economy', () => {
     });
 
     // A type that is commented out was left out on purpose and is not offered again.
-    put(`content/mpmissions/${mission}/db/types.xml`, `${types('Apple', 'Pear')}<!-- <type name="NewHat"></type> -->`);
+    put(`install/mpmissions/${mission}/db/types.xml`, `${types('Apple', 'Pear')}<!-- <type name="NewHat"></type> -->`);
     expect(economy().vanillaReport().missing).toEqual(['NewGun']);
-    put(`content/mpmissions/${mission}/db/types.xml`, types('Apple', 'Pear'));
+    put(`install/mpmissions/${mission}/db/types.xml`, types('Apple', 'Pear'));
 
     expect(economy().addMissingVanilla().count).toBe(2);
     expect(economy().vanillaReport().missing).toEqual([]);
     const added = economy().overview().files.at(-1)!;
     expect(added).toMatchObject({ folder: 'vanilla', type: 'types', entries: 2 });
     // The definition comes from the first reference that has the type.
-    expect(files.effective(added.path)).toContain('<type name="NewGun"><nominal>1</nominal></type>');
+    expect(files.text(added.path)).toContain('<type name="NewGun"><nominal>1</nominal></type>');
 
     // The instance's own mission is no reference.
     content.mission = 'dayzOffline.sakhal';
@@ -242,19 +241,19 @@ describe('Economy', () => {
 describe('checkContent', () => {
   it('is quiet for a healthy mission', () => {
     // A blank line before the declaration is tolerated, as the game tolerates it.
-    put(`content/mpmissions/${mission}/cfgweather.xml`, '\r\n  <?xml version="1.0"?>\r\n<weather></weather>');
-    put(`content/mpmissions/${mission}/db/messages.xml`, '<messages><!-- <message><shutdown>1</shutdown></message> --></messages>');
+    put(`install/mpmissions/${mission}/cfgweather.xml`, '\r\n  <?xml version="1.0"?>\r\n<weather></weather>');
+    put(`install/mpmissions/${mission}/db/messages.xml`, '<messages><!-- <message><shutdown>1</shutdown></message> --></messages>');
     expect(checkContent(files, { ...DEFAULT_CONTENT, mission })).toEqual([]);
   });
 
   it('reports broken syntax, missing or misspelled economy files and duplicate types', () => {
-    put(`content/mpmissions/${mission}/cfggameplay.json`, '{ "a": [1,] }');
-    put(`content/mpmissions/${mission}/cfgweather.xml`, '<weather><fog></weather>');
-    put(`content/mpmissions/${mission}/cfgeconomycore.xml`, writeCeFolders(CORE, [
+    put(`install/mpmissions/${mission}/cfggameplay.json`, '{ "a": [1,] }');
+    put(`install/mpmissions/${mission}/cfgweather.xml`, '<weather><fog></weather>');
+    put(`install/mpmissions/${mission}/cfgeconomycore.xml`, writeCeFolders(CORE, [
       { folder: 'extra', files: [{ name: 'cars.xml', type: 'types' }, { name: 'gone.xml', type: 'types' }, { name: 'Dupes.xml', type: 'events' }] },
     ]));
-    put(`content/mpmissions/${mission}/extra/Dupes.xml`, types('Apple'));
-    put(`content/mpmissions/${mission}/db/messages.xml`, '<messages><message><deadline>240</deadline><shutdown>1</shutdown></message></messages>');
+    put(`install/mpmissions/${mission}/extra/Dupes.xml`, types('Apple'));
+    put(`install/mpmissions/${mission}/db/messages.xml`, '<messages><message><deadline>240</deadline><shutdown>1</shutdown></message></messages>');
 
     const findings = checkContent(files, { ...DEFAULT_CONTENT, mission });
     const about = (file: string) => findings.find((finding) => finding.file?.endsWith(file))?.message;
@@ -265,8 +264,8 @@ describe('checkContent', () => {
     expect(about('extra/Dupes.xml')).toContain('Registered as "events"');
     expect(about('db/messages.xml')).toContain('shutdown message');
 
-    put(`content/mpmissions/${mission}/cfgeconomycore.xml`, writeCeFolders(CORE, [{ folder: 'extra', files: [{ name: 'Dupes.xml', type: 'types' }] }]));
-    put(`content/mpmissions/${mission}/db/types.xml`, types('Apple', 'Pear', 'Pear'));
+    put(`install/mpmissions/${mission}/cfgeconomycore.xml`, writeCeFolders(CORE, [{ folder: 'extra', files: [{ name: 'Dupes.xml', type: 'types' }] }]));
+    put(`install/mpmissions/${mission}/db/types.xml`, types('Apple', 'Pear', 'Pear'));
     expect(checkContent(files, { ...DEFAULT_CONTENT, mission }).at(-1)).toMatchObject({
       severity: 'warning',
       items: ['Apple (db/types.xml, extra/Dupes.xml)', 'Pear (db/types.xml, db/types.xml)'],

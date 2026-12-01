@@ -12,17 +12,19 @@ relative to the server folder. **Filter** narrows the tree; **New file** creates
 mission or in `profiles/`. Select a file to edit it; files that are too large or not text cannot
 be opened.
 
-The tree holds two areas, each with one source of truth:
+The tree holds the current mission (`mpmissions/<mission>/`) and `profiles/`. The files on the
+server are the truth: the manager reads, writes and deletes them in place and keeps no copy, and
+mods write to the same files at runtime (upgraded settings, trader stock, roles assigned in game).
+The game reads most files at start, so an edit takes effect with the next start. Files that a mod
+writes itself are best edited while the server is stopped, since the mod may overwrite them while
+it runs or when it shuts down.
 
-- **The current mission** (`mpmissions/<mission>/`): every file of the mission, whether it is in
-  the content or only in the installation. A file shows the content's version, else the
-  installed one. Saving puts it into the content, which protects the edit against game updates
-  and lets config packages carry it. Deleting removes it from the content and from the
-  installation. Edits reach the server with the next start, when the content is copied over the
-  installation.
-- **`profiles/`**: the files on the server are the truth, since mods write there at runtime
-  (roles assigned in game, generated default configs). The manager reads, writes and deletes
-  them in place and keeps no copy.
+A game update through SteamCMD would replace the files of a mission Steam ships, such as
+`dayzOffline.chernarusplus`. While SteamCMD installs or updates the game, the current mission
+folder is therefore set aside (`server/mpmissions.aside/`) and put back afterwards in place of
+whatever the update delivered there. If the manager stops in between, it puts the folder back
+when it comes up again. On a first install there is no mission folder yet, and the delivered one
+is used. Mission files cannot be changed during the update.
 
 Runtime data is not shown: the world state folders `storage_*`, and logs and dumps (`.log`,
 `.RPT`, `.ADM`, `.mdmp`). Other mission folders are not shown either.
@@ -54,9 +56,9 @@ its registration. A file that is registered but missing is marked "missing".
   list names the mission file to merge them into by hand.
 - **Move a folder into a mod's folder**: a registered folder that is not a mod's folder, for
   instance one a mission brings along, can be moved as a whole with "Move to mod …" and **Move**.
-  Its files are taken over into the content and registered under `mods/<folder name>/` in their
-  order and with their types; the old folder and its `<ce>` block are removed. Nothing moves when
-  a file of the same name is already there.
+  Its files are moved to `mods/<folder name>/` and registered there in their order and with their
+  types; the old folder and its `<ce>` block are removed. Nothing moves when a file of the same
+  name is already there.
 
 ### Vanilla items
 

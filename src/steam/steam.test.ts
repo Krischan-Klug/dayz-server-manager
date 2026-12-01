@@ -69,20 +69,32 @@ describe('SteamCmd', () => {
 
   function steam(serverDir: string, answer: (args: string[]) => string | Promise<string>, credentials = { username: 'user', password: 'pass' }) {
     const runs: string[][] = [];
+    /** The runs made while the mission was kept */
+    const kept: string[][] = [];
+    let keeping = false;
     const cmd = new SteamCmd(
       {
         dir: serverDir,
         homeDir: serverDir,
         serverDir,
         credentials: () => credentials,
+        keepMission: async (task) => {
+          keeping = true;
+          try {
+            return await task();
+          } finally {
+            keeping = false;
+          }
+        },
         exec: async (args) => {
           runs.push(args);
+          if (keeping) kept.push(args);
           return answer(args);
         },
       },
       new LogBus(),
     );
-    return { cmd, runs };
+    return { cmd, runs, kept };
   }
 
   const installGame = (serverDir: string, build: string) => {
@@ -114,15 +126,16 @@ describe('SteamCmd', () => {
   it('updates the game only when asked or missing, and retries mods', async () => {
     const serverDir = tmp();
     let modRuns = 0;
-    const { cmd, runs } = steam(serverDir, (script) => {
+    const { cmd, runs, kept } = steam(serverDir, (script) => {
       const lines = script.includes('app_update 223350') ? ["Success! App '223350' fully installed."] : [];
       if (script.includes('workshop_download_item 221100 7') && ++modRuns > 1) lines.push('Success. Downloaded item 7 to "..."');
       return lines.join('\n');
     });
 
-    // Not installed: the game comes along even when not asked for.
+    // Not installed: the game comes along even when not asked for, with the mission kept.
     await cmd.update({ game: false, modIds: [] });
     expect(runs.at(-1)).toEqual(['@NoPromptForPassword 1', expect.stringMatching(/^force_install_dir /), 'login user pass', 'app_update 223350', 'quit']);
+    expect(kept).toEqual(runs);
 
     installGame(serverDir, '1');
     runs.length = 0;
@@ -133,6 +146,7 @@ describe('SteamCmd', () => {
     await cmd.update({ game: false, modIds: ['7'] }, (step) => steps.push(step));
     expect(runs).toHaveLength(2);
     expect(runs.some((script) => script.includes('app_update 223350'))).toBe(false);
+    expect(kept).toHaveLength(1);
     expect(steps).toEqual(['Downloading mods (attempt 2/3)']);
   });
 

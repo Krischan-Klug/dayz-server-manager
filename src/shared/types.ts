@@ -485,7 +485,7 @@ export interface PackagePreview {
   mods: ModListChange;
   serverMods: ModListChange;
   settings: SettingChange[];
-  /** Mission files of the content */
+  /** Files of the package's mission folder on the server, without runtime data */
   files: { added: string[]; changed: string[]; removed: string[] };
   /** Files in profiles/ on the server. Never removed. */
   profiles: { added: string[]; changed: string[] };
