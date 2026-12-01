@@ -21,6 +21,10 @@ const EVENT_TONES: Record<EventType, Tone> = {
   backup: 'muted',
   restored: 'info',
   imported: 'info',
+  kicked: 'warn',
+  banned: 'warn',
+  unbanned: 'muted',
+  wiped: 'warn',
 };
 
 /** About eight entries high; more scroll inside the card, and "Show more" loads them into the same list. */

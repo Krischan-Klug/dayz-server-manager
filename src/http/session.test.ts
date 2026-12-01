@@ -7,7 +7,13 @@ import { ConfigStore } from '../config/store.js';
 import { CrashReports } from '../crashes.js';
 import { HttpError } from '../errors.js';
 import { LogBus } from '../logs.js';
+import type { EventLog } from '../events.js';
 import type { Maintenance } from '../maintenance/maintenance.js';
+import { AccessLists } from '../players/access.js';
+import { Announcer } from '../players/announcer.js';
+import { Bans } from '../players/bans.js';
+import { battlEyeGuid } from '../players/ids.js';
+import { KnownPlayers } from '../players/known.js';
 import { SecretStore } from '../secrets.js';
 import type { ServerController } from '../server/controller.js';
 import type { ServerAction, SetupRequest } from '../shared/types.js';
@@ -17,6 +23,9 @@ import { Auth } from './auth.js';
 
 const GOOD_KEY = 'test-key-accepted';
 const PLAYER_GUID = '0123456789abcdef0123456789abcdef';
+const OTHER_GUID = 'fedcba9876543210fedcba9876543210';
+/** A made-up Steam64 ID */
+const STEAM_ID = '76561190000000001';
 
 const SETUP: SetupRequest = {
   steamUsername: 'steam_user',
@@ -39,18 +48,24 @@ function manager(envPassword = '', secureCookies = false) {
   const secrets = new SecretStore(path.join(dir, 'secrets.json'), envPassword);
   const store = new ConfigStore(path.join(dir, 'instance.yaml'), path.join(dir, 'content/content.yaml'));
   const rcon: string[] = [];
+  const events: string[] = [];
   const server = {
     installed: false,
     busy: false,
     state: 'stopped',
     restartNotes: 0,
     markRestartNeeded: () => server.restartNotes++,
-    /** Answers `players` with one player in slot 0 */
+    /** RCon as the player routes see it: connected */
+    status: () => ({ state: 'running' as const, rconConnected: true }),
+    /** Answers `players` with one player in slot 0, `bans` with one ban of each kind */
     command: async (command: string) => {
       rcon.push(command);
-      return command === 'players' ? `0   10.0.0.5:2304    42   ${PLAYER_GUID}(OK) Survivor` : '';
+      if (command === 'players') return `0   10.0.0.5:2304    42   ${PLAYER_GUID}(OK) Survivor`;
+      return command === 'bans' ? `GUID Bans:\n0  ${OTHER_GUID} perm Cheating\n\nIP Bans:\n1  10.0.0.9 120 Spam` : '';
     },
   };
+  const known = new KnownPlayers(path.join(dir, 'players.json'), () => {});
+  known.seen({ slot: 3, name: 'Cheater', guid: OTHER_GUID });
   const steamChecks: string[] = [];
   const actions: ServerAction[] = [];
   const logs = new LogBus();
@@ -89,14 +104,20 @@ function manager(envPassword = '', secureCookies = false) {
     files: new ConfigFiles(path.join(dir, 'content/files'), path.join(dir, 'server'), path.join(dir, 'applied.json'), () => store.load().content.mission),
     economy: {} as never,
     packages: {} as never,
-    events: {} as never,
+    events: { record: (type: string, text: string) => events.push(`${type}: ${text}`) } as unknown as EventLog,
     notifier: {} as never,
     backups: {} as never,
     crashes,
+    players: {
+      announcer: new Announcer({ command: server.command, settings: () => store.load().instance, players: () => 1, nextRestart: () => null }),
+      known,
+      bans: new Bans(path.join(dir, 'server'), server),
+      access: new AccessLists(path.join(dir, 'server')),
+    },
     log: logs,
   });
 
-  const call = async (method: 'GET' | 'POST' | 'PUT', url: string, payload?: object | string, cookie?: string | CallOptions) => {
+  const call = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object | string, cookie?: string | CallOptions) => {
     const options = typeof cookie === 'object' ? cookie : { cookie };
     const headers = { ...(options.cookie ? { cookie: options.cookie } : {}), ...options.headers };
     const response = await app.inject({ method, url, payload, headers, remoteAddress: options.from });
@@ -112,7 +133,7 @@ function manager(envPassword = '', secureCookies = false) {
   };
   const login = async (password: string, from?: string) => (await call('POST', '/api/login', { password }, { from })).cookie;
 
-  return { app, dir, secrets, store, server, rcon, steamChecks, actions, crashes, logs, call, login, failSteam: (message: string | null) => (steamFailure = message) };
+  return { app, dir, secrets, store, server, rcon, events, steamChecks, actions, crashes, logs, call, login, failSteam: (message: string | null) => (steamFailure = message) };
 }
 
 /** A manager that is set up, with a session. */
@@ -364,16 +385,52 @@ describe('config saves', () => {
   });
 });
 
-describe('kick', () => {
-  it('kicks only the player the slot still holds', async () => {
-    const { call, cookie, rcon } = await setUp();
+describe('players', () => {
+  it('kicks and messages only the player the slot still holds', async () => {
+    const { call, cookie, rcon, events } = await setUp();
     expect(await call('POST', '/api/players/0/kick', { guid: 'another-guid', reason: 'x' }, cookie)).toMatchObject({ status: 409 });
     expect(await call('POST', '/api/players/1/kick', { guid: PLAYER_GUID }, cookie)).toMatchObject({ status: 409 });
     expect(rcon).toEqual(['players', 'players']);
 
     expect((await call('POST', '/api/players/0/kick', { guid: PLAYER_GUID, reason: ' Rule 3 ' }, cookie)).status).toBe(200);
     expect(rcon.at(-1)).toBe('kick 0 Rule 3');
+    expect(events).toEqual(['kicked: Kicked Survivor: Rule 3']);
     expect((await call('POST', '/api/players/0/kick', { reason: 'x' }, cookie)).status).toBe(400);
+
+    expect((await call('POST', '/api/players/0/message', { guid: PLAYER_GUID, message: 'Hi\nthere' }, cookie)).status).toBe(200);
+    expect(rcon.at(-1)).toBe('say 0 Hi there');
+    expect((await call('POST', '/api/players/message', { message: 'Welcome to {serverName}' }, cookie)).status).toBe(200);
+    expect(rcon.at(-1)).toBe('say -1 Welcome to Wizard Server');
+  });
+
+  it('bans by GUID or Steam64 ID, online players in their slot, and unbans only the entry still listed', async () => {
+    const { call, cookie, rcon, events } = await setUp();
+    expect((await call('GET', '/api/players/bans', undefined, cookie)).body).toEqual([
+      { index: 0, kind: 'guid', id: OTHER_GUID, minutesLeft: null, reason: 'Cheating', name: 'Cheater' },
+      { index: 1, kind: 'ip', id: '10.0.0.9', minutesLeft: 120, reason: 'Spam', name: null },
+    ]);
+
+    expect((await call('POST', '/api/players/bans', { player: PLAYER_GUID, minutes: 60, reason: 'Spam' }, cookie)).status).toBe(200);
+    expect(rcon.slice(-2)).toEqual(['ban 0 60 Spam', 'writeBans']);
+    expect((await call('POST', '/api/players/bans', { player: STEAM_ID, minutes: 0, reason: '' }, cookie)).status).toBe(200);
+    expect(rcon.slice(-2)).toEqual([`addBan ${battlEyeGuid(STEAM_ID)} 0`, 'writeBans']);
+    expect((await call('POST', '/api/players/bans', { player: 'someone', minutes: 0, reason: '' }, cookie)).status).toBe(400);
+    expect(events).toEqual([`banned: Banned ${PLAYER_GUID} for 1 hour: Spam`,`banned: Banned ${battlEyeGuid(STEAM_ID)} permanently`]);
+
+    expect((await call('DELETE', `/api/players/bans/1?id=${OTHER_GUID}`, undefined, cookie)).status).toBe(409);
+    expect((await call('DELETE', `/api/players/bans/0?id=${OTHER_GUID}`, undefined, cookie)).status).toBe(200);
+    expect(rcon.slice(-2)).toEqual(['removeBan 0', 'writeBans']);
+    expect(events.at(-1)).toBe('unbanned: Unbanned Cheater');
+  });
+
+  it('edits the whitelist and the priority queue', async () => {
+    const { call, cookie } = await setUp();
+    expect((await call('PUT', '/api/players/whitelist', [{ id: STEAM_ID, note: 'Friend' }], cookie)).body).toEqual([
+      { id: expect.stringMatching(/^[\w-]{43}=$/), note: 'Friend', steam64: STEAM_ID },
+    ]);
+    expect((await call('PUT', '/api/players/whitelist', [{ id: 'nope', note: '' }], cookie)).status).toBe(400);
+    expect((await call('PUT', '/api/players/priority', [STEAM_ID, STEAM_ID], cookie)).body).toEqual([STEAM_ID]);
+    expect((await call('GET', '/api/players/priority', undefined, cookie)).body).toEqual([STEAM_ID]);
   });
 });
 

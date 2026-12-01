@@ -19,9 +19,9 @@ import type { DiscordNotifier } from '../notify.js';
 import type { Packages } from '../packages.js';
 import type { SecretStore } from '../secrets.js';
 import type { ServerController } from '../server/controller.js';
-import { parsePlayers } from '../server/rcon.js';
 import {
   BACKUP_PARTS,
+  WIPE_SCOPES,
   type ApplyRequest,
   type Backup,
   type Checks,
@@ -29,7 +29,6 @@ import {
   type ConfigState,
   type CrashReport,
   type FileComparison,
-  type KickRequest,
   type LogEntry,
   type RestoreRequest,
   type ServerAction,
@@ -39,6 +38,7 @@ import {
 import type { SteamCmd } from '../steam/steamcmd.js';
 import type { Workshop } from '../steam/workshop.js';
 import type { Auth } from './auth.js';
+import { playerRoutes, type PlayerOptions } from './players.js';
 import { securityHooks } from './security.js';
 import { sessionRoutes } from './session.js';
 
@@ -62,6 +62,7 @@ export interface AppOptions {
   notifier: DiscordNotifier;
   backups: Backups;
   crashes: CrashReports;
+  players: Omit<PlayerOptions, 'command' | 'record'>;
   log: LogBus;
 }
 
@@ -185,23 +186,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
     return { response: await controller.command(command) };
   });
 
-  app.post('/api/say', async (request) => {
-    const { message } = z.object({ message: text }).parse(request.body);
-    await controller.command(`say -1 ${message}`);
-    return { ok: true };
-  });
-
-  /** Slots are reused as players come and go, so the slot is checked against a fresh player list first. */
-  app.post('/api/players/:id/kick', async (request) => {
-    const { id } = z.object({ id: z.coerce.number().int().min(0) }).parse(request.params);
-    const { guid, reason }: KickRequest = z
-      .object({ guid: z.string().min(1), reason: z.string().trim().max(200).default('') })
-      .parse(request.body);
-    const player = parsePlayers(await controller.command('players')).find((candidate) => candidate.id === id);
-    if (player?.guid !== guid) throw new HttpError(409, 'The player is no longer online in that slot');
-    await controller.command(`kick ${id} ${reason}`.trim());
-    return { ok: true };
-  });
+  playerRoutes(app, { ...options.players, command: (command) => controller.command(command), record: events.record });
 
   app.get('/api/logs', (request, reply) => {
     reply.hijack();
@@ -404,6 +389,13 @@ export function buildApp(options: AppOptions): FastifyInstance {
   app.delete('/api/backups/:name', async (request) => {
     backups.remove(nameParams.parse(request.params).name);
     return { ok: true };
+  });
+
+  /** Long-running: the outcome shows up in the status. */
+  app.post('/api/world/wipe', async (request, reply) => {
+    const { scope } = z.object({ scope: z.enum(WIPE_SCOPES) }).parse(request.body);
+    maintenance.manual(() => backups.wipe(scope, controller)).catch(() => {});
+    return reply.status(202).send({ ok: true });
   });
 
   // --- UI ------------------------------------------------------------------

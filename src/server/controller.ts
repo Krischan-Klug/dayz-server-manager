@@ -9,7 +9,8 @@ import type { Ports } from '../env.js';
 import { HttpError, messageOf } from '../errors.js';
 import type { RecordEvent } from '../events.js';
 import type { LogBus } from '../logs.js';
-import type { Finding, Player, ServerState, Status } from '../shared/types.js';
+import type { PlayerTracker } from '../players/tracker.js';
+import type { Finding, ServerState, Status } from '../shared/types.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 import { launchArgs, writeBattlEyeCfg, writeServerCfg } from './cfg.js';
 import type { HostExit, HostStatus, ProcessHost, StopSignal } from './host.js';
@@ -73,6 +74,8 @@ export interface ControllerOptions {
   crashes: Pick<CrashReports, 'record'>;
   log: LogBus;
   record: RecordEvent;
+  /** Follows who is online, from RCon */
+  tracker: PlayerTracker;
   /** Checks the config files the server is about to start with. */
   checkContent: () => Finding[];
   /** Overrides the timings, for tests. */
@@ -124,7 +127,6 @@ export class ServerController implements Downtime {
   private shutdownPending = false;
   private lastError: string | null = null;
   private restartNeeded = false;
-  private players: Player[] = [];
   private rconPoll?: NodeJS.Timeout;
   private polling = false;
   /** Why RCon did not connect during this run, as last logged */
@@ -140,6 +142,7 @@ export class ServerController implements Downtime {
 
   constructor(private readonly options: ControllerOptions) {
     this.timing = { ...TIMING, ...options.timing };
+    this.rcon.onMessage = (text) => options.tracker.message(text);
   }
 
   get installed(): boolean {
@@ -158,7 +161,7 @@ export class ServerController implements Downtime {
       startedAt: this.run?.startedAt ?? null,
       lastError: this.lastError,
       restartNeeded: this.restartNeeded,
-      players: this.players,
+      players: this.rcon.connected ? this.options.tracker.list() : [],
     };
   }
 
@@ -238,7 +241,7 @@ export class ServerController implements Downtime {
   }
 
   async command(command: string): Promise<string> {
-    if (!this.rcon.connected) throw new HttpError(409, 'RCon is not connected');
+    if (!this.rcon.connected) throw new HttpError(409, this.run ? 'RCon is not connected yet, try again in a moment' : 'The server is not running');
     return this.rcon.command(command);
   }
 
@@ -528,7 +531,7 @@ export class ServerController implements Downtime {
     this.rcon.close();
     run?.end();
     this.run = undefined;
-    this.players = [];
+    this.options.tracker.clear();
     this.restartNeeded = false;
     this.log(`Server exited (${exit.signal ?? `code ${exit.code}`})`);
     this.state = 'stopped';
@@ -558,10 +561,9 @@ export class ServerController implements Downtime {
         this.log('RCon connected');
         this.markReady();
       }
-      this.players = parsePlayers(await this.rcon.command('players'));
+      this.options.tracker.sync(parsePlayers(await this.rcon.command('players')));
     } catch (error) {
       if (!this.rcon.connected) {
-        this.players = [];
         // Once per run, and again when the reason changes: a wrong password shows up in the log.
         const reason = messageOf(error);
         if (this.run && reason !== this.rconError) this.log(`RCon not connected: ${reason}`);

@@ -1,0 +1,78 @@
+import { useState } from 'react';
+import type { Player } from '../../../../src/shared/types';
+import { api } from '../../api';
+import { Button, Card, Empty, formatWhen, Loading } from '../../components';
+import { usePrompt } from '../../confirm';
+import { useAction, useRefreshStatus, useStatusOf } from '../../hooks';
+import { OnlineIcon } from '../../icons';
+import { BanDialog } from './BanDialog';
+
+export function Online() {
+  const server = useStatusOf(({ status }) => status && { players: status.players, rcon: status.rconConnected, stopped: status.state === 'stopped' });
+  const { run, pending } = useAction();
+  const prompt = usePrompt();
+  const refresh = useRefreshStatus();
+  const [banning, setBanning] = useState<Player>();
+
+  // The GUID goes along: the server acts only if the slot still holds this player.
+  const message = async ({ slot, guid, name }: Player) => {
+    const text = await prompt({ title: `Message to ${name}`, label: 'Message', action: 'Send', required: true });
+    if (text !== null) await run(() => api.tell(slot, { guid, message: text }), 'Message sent');
+  };
+
+  const kick = async ({ slot, guid, name }: Player) => {
+    const reason = await prompt({ title: `Kick ${name}?`, label: 'Reason', placeholder: 'Shown to the player', action: 'Kick', danger: true });
+    if (reason === null) return;
+    await run(() => api.kick(slot, { guid, reason }), `${name} kicked`);
+    await refresh();
+  };
+
+  const players = server?.players ?? [];
+  return (
+    <Card title="Online" icon={OnlineIcon} actions={players.length > 0 && <span className="hint">{players.length} online</span>}>
+      {!server ? (
+        <Loading />
+      ) : !server.rcon ? (
+        <Empty>{server.stopped ? 'Server is not running' : 'Waiting for the server'}</Empty>
+      ) : players.length === 0 ? (
+        <Empty>Nobody online</Empty>
+      ) : (
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th className="num">Ping</th>
+                <th>Online since</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {players.map((player) => (
+                <tr key={`${player.slot}-${player.guid}`}>
+                  <td title={player.guid}>
+                    {player.name} {player.lobby && <span className="tag">Lobby</span>}
+                  </td>
+                  <td className="num">{player.ping} ms</td>
+                  <td>{formatWhen(player.since)}</td>
+                  <td className="actions">
+                    <Button variant="ghost" disabled={pending} onClick={() => void message(player)}>
+                      Message
+                    </Button>
+                    <Button variant="ghost-danger" disabled={pending} onClick={() => void kick(player)}>
+                      Kick
+                    </Button>
+                    <Button variant="ghost-danger" disabled={pending} onClick={() => setBanning(player)}>
+                      Ban
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {banning && <BanDialog player={banning} onClose={() => setBanning(undefined)} onBanned={() => void refresh()} />}
+    </Card>
+  );
+}

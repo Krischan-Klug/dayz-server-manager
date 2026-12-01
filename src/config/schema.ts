@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_MESSAGE } from '../shared/messages.js';
 import { EVENT_TYPES } from '../shared/types.js';
 
 const workshopId = z.string().regex(/^\d+$/, 'Workshop id must be numeric');
@@ -54,6 +55,18 @@ export const instanceSchema = z.strictObject({
     mods: z.boolean(),
     /** Countdown of a restart planned for an update */
     restartDelayMinutes: z.number().int().min(0),
+  }),
+  messages: z.strictObject({
+    /** Sent to each player who joins, empty for none; `{name}` is replaced */
+    welcome: z.string().max(MAX_MESSAGE),
+    /** Sent to everyone, counted from the server start */
+    recurring: z.array(
+      z.strictObject({
+        text: z.string().min(1).max(MAX_MESSAGE),
+        everyMinutes: z.number().int().min(1).max(24 * 60),
+        enabled: z.boolean(),
+      }),
+    ),
   }),
   backup: z.strictObject({
     /** Create a backup on every planned restart */

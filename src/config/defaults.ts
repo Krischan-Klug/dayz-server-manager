@@ -11,6 +11,7 @@ export const DEFAULT_INSTANCE: InstanceConfig = {
   keepLogs: 20,
   restart: { times: ['04:00', '10:00', '16:00', '22:00'], warnMinutes: [15, 5, 1], message: 'Server restart in {minutes} min: {reason}.' },
   updates: { checkMinutes: 10, game: true, mods: true, restartDelayMinutes: 5 },
+  messages: { welcome: '', recurring: [] },
   backup: { onRestart: true, keep: 14 },
   notifications: { discordWebhook: '', events: ['crashed', 'start-failed', 'update-failed', 'updated', 'restarted'] },
 };

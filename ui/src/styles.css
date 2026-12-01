@@ -612,7 +612,8 @@ fieldset:disabled .toggle {
 }
 
 /* Restart times, one per row. */
-.time-list {
+.time-list,
+.id-list {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -621,7 +622,8 @@ fieldset:disabled .toggle {
   list-style: none;
 }
 
-.time-list li {
+.time-list li,
+.id-list li {
   display: flex;
   align-items: center;
   gap: var(--space-1);
@@ -629,6 +631,29 @@ fieldset:disabled .toggle {
 
 .time-list input {
   width: 120px;
+}
+
+/* Recurring messages: the text takes the room the other controls leave. */
+.message-list {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.message-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.message-list li > input {
+  flex: 1 1 240px;
+  min-width: 0;
 }
 
 /* A field with its button at the height of the field, not of its label. */
@@ -649,6 +674,32 @@ fieldset:disabled .toggle {
   padding: var(--space-2) var(--space-3);
   background: var(--panel-raised);
   border-radius: var(--radius-small);
+}
+
+/* A card of irreversible actions, set apart from the rest of the page. */
+.danger-zone {
+  margin-top: var(--space-5);
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
+}
+
+.wipe-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wipe-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.wipe-list li:last-child {
+  border-bottom: 0;
 }
 
 /* Keeps a destructive action apart from the others in a row. */
@@ -1331,9 +1382,9 @@ summary {
   justify-content: center;
 }
 
-/* --- Config -------------------------------------------------------------- */
+/* --- Pages of sections: Config, Players ------------------------------------ */
 
-.config {
+.sectioned {
   display: grid;
   grid-template-columns: 180px minmax(0, 1fr);
   align-items: start;
@@ -1654,7 +1705,7 @@ summary {
     padding: var(--space-4) var(--space-4) var(--space-6);
   }
 
-  .config {
+  .sectioned {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
   }

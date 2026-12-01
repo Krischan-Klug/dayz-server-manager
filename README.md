@@ -2,9 +2,10 @@
 
 Runs a DayZ server on Linux in Docker and manages it through a web UI:
 install and update through SteamCMD, start and stop, crash recovery, planned restarts for the
-schedule and for game and mod updates with in-game warnings, RCon, world backups, an event
-history with Discord notifications, crash reports, a config editor, per-mod economy files, config
-checks and config packages to carry a tested setup from one instance to another.
+schedule and for game and mod updates with in-game warnings, RCon, players with bans, whitelist,
+priority queue and scheduled messages, world backups and wipes, an event history with Discord
+notifications, crash reports, a config editor, per-mod economy files, config checks and config
+packages to carry a tested setup from one instance to another.
 
 One instance is two containers that share one data volume; a second volume holds the manager's own
 secrets. The images contain no server content.
@@ -87,8 +88,9 @@ service mounts, so the game process, which runs mods and their scripts, cannot r
 | --- | --- |
 | `/secrets/secrets.json` | Accounts from the setup wizard: Steam account, Steam Web API key, in-game admin password and a salted scrypt hash of the manager password. Never exported, never sent to the browser. Its existence means the setup is done. |
 | `/secrets/session-key` | Signs the login cookies. Replaced when the manager password changes and on "sign out everywhere" (`POST /api/logout/all`), which signs every browser out. |
-| `instance.yaml` | Settings of this installation: name, player limit, join password, restarts, updates, notifications. Never exported. |
-| `events.jsonl` | Event history: starts, stops, restarts, crashes, failed starts, updates, backups, restores, imports. The newest 500. |
+| `instance.yaml` | Settings of this installation: name, player limit, join password, restarts, messages, updates, backups, notifications. Never exported. |
+| `events.jsonl` | Event history: starts, stops, restarts, crashes, failed starts, updates, backups, restores, imports, kicks, bans, unbans, wipes. The newest 500. |
+| `players.json` | Players who have been on the server, see below. |
 | `crashes/` | Crash reports, the newest 10, see below. |
 | `content/content.yaml` | What the server is: mission, mods, `serverDZ.cfg` entries. |
 | `content/files/` | Our versions of mission files (`mpmissions/<mission>/...`). Only what differs from a plain installation. |
@@ -160,6 +162,40 @@ The state is `starting` from launch until RCon answers (players can join then), 
 minutes. When RCon does not connect, the reason is logged once per run, a wrong password for
 instance.
 
+### Players
+
+Everything that talks to players or acts on them is on the Players page; the API is under
+`/api/players/`.
+
+- **Online**: the `players` list over RCon every 15 seconds, kept current in between by the
+  messages BattlEye sends when a player's GUID is verified and when a player leaves. A player
+  counts as online once BattlEye has verified the GUID. Kick, ban and a message to one player check
+  first that the slot still holds that player.
+- **Known players** (`players.json`): every player seen joining or leaving, by BattlEye GUID, with
+  the names used and the first and last time seen; the newest 5000. The manager keeps no IP
+  addresses, there or anywhere else.
+- **Bans** have one source, BattlEye's list in `battleye/bans.txt`. While RCon is connected they go
+  through BattlEye (`bans`, `ban`, `addBan`, `removeBan`, then `writeBans`); while the server is
+  stopped the file is read and written directly. A ban takes a BattlEye GUID or a Steam64 ID, which
+  is converted; a player online is banned in his slot, which kicks him. IP bans are listed and can
+  be removed, not created. An unban names the entry's number and its GUID or address, and is
+  refused when the list has changed in between.
+- **Whitelist** (`whitelist.txt`) and **priority queue** (`priority.txt`) are the game's own files,
+  edited in place. Whitelist entries are the 44-character player ID from the admin log (URL-safe
+  base64 of the SHA-256 of the Steam64 ID); a Steam64 ID is converted and kept at the start of the
+  entry's `//` comment, so the list can show it. Other lines, such as the stock header, stay. The
+  switch "Only whitelisted players can join" is the `enableWhitelist` entry of `serverDZ.cfg`.
+  The priority queue is Steam64 IDs separated by `;`.
+- **Messages** (`messages` in `instance.yaml`, Config → Messages): a welcome sent to each player who
+  joins, to that player alone, and recurring messages to everyone every so many minutes counted
+  from the server start. A recurring message is skipped while nobody is online and while a planned
+  restart is closer than its last warning.
+
+Every in-game text, restart warnings included, goes through one sender: it fills in `{players}`,
+`{maxPlayers}`, `{serverName}` and `{nextRestart}` (HH:MM, `-` without a plan), and cuts the text to
+one line of 200 characters. `{minutes}` and `{reason}` belong to restart warnings, `{name}` to the
+welcome.
+
 ### Crash recovery
 
 While the server is wanted (started and not stopped on purpose), the manager keeps it running:
@@ -174,8 +210,9 @@ While the server is wanted (started and not stopped on purpose), the manager kee
 
 ### Events and notifications
 
-Starts, stops, restarts, crashes, failed starts, updates, failed updates, backups, restores and
-package imports are kept in the event history. With `notifications.discordWebhook` set, the event
+Starts, stops, restarts, crashes, failed starts, updates, failed updates, backups, restores,
+package imports, and the admin actions kick, ban, unban and wipe are kept in the event history.
+Players joining and leaving are not. With `notifications.discordWebhook` set, the event
 types listed in `notifications.events` are also posted to that Discord channel. When the history
 cannot be written, for instance on a full disk, it lives on in memory and the notifications still
 go out; the write failure is logged once.
@@ -201,11 +238,11 @@ profiles/…           mod data and config, without logs and dumps
 access/…             ban.txt, whitelist.txt, priority.txt, battleye/bans.txt, those that exist
 ```
 
-- **Reasons**: `restart` (a planned restart, with `backup.onRestart`), `manual`, `before-restore`
-  and `upload`. `live` marks a backup taken while the game was running, so files may have been
-  mid-write; restart backups are taken with the game stopped.
-- **Retention**: `backup.keep` counts only the automatic ones (`restart`, `before-restore`). Manual
-  and uploaded backups stay until deleted.
+- **Reasons**: `restart` (a planned restart, with `backup.onRestart`), `manual`, `before-restore`,
+  `before-wipe` and `upload`. `live` marks a backup taken while the game was running, so files may
+  have been mid-write; restart backups are taken with the game stopped.
+- **Retention**: `backup.keep` counts only the automatic ones (`restart`, `before-restore`,
+  `before-wipe`). Manual and uploaded backups stay until deleted.
 - **Upload**: the archive is streamed to disk and every entry is checked before anything is
   unpacked: only the layout above, no absolute paths, no `..`, no links or special files, within
   size limits. It is then listed as `upload`, its other fields kept. An archive without a valid
@@ -221,6 +258,10 @@ access/…             ban.txt, whitelist.txt, priority.txt, battleye/bans.txt, 
   - `profiles` replaces each top-level entry of the backup's `profiles/` as a whole and leaves the
     other entries alone.
   - `access` overwrites the lists.
+- **Wipe** (`POST /api/world/wipe`) runs like a restore: a running game is stopped, the current
+  state is saved as a `before-wipe` backup, and the game starts again. Without that backup nothing
+  is deleted. In each `storage_*` folder of the current mission it deletes, by `scope`: `all` the
+  whole folder, `world` everything but `players.db`, `players` only `players.db` (the characters).
 
 ### Config packages
 

@@ -121,7 +121,7 @@ class FakeServer implements MaintainedServer {
       state: this.state,
       startedAt: this.startedAt,
       rconConnected: true,
-      players: Array.from({ length: this.players }, (_, id) => ({ id, name: `p${id}`, guid: '', ip: '', ping: 0, lobby: false })),
+      players: Array.from({ length: this.players }, (_, slot) => ({ slot, name: `p${slot}`, guid: '', ping: 0, lobby: false, since: '' })),
     };
   }
   async start() {}
@@ -131,9 +131,9 @@ class FakeServer implements MaintainedServer {
     this.onRestart();
     this.startedAt = now.toISOString();
   }
-  async command(command: string) {
-    this.said.push(command.replace('say -1 ', ''));
-    return '';
+  /** Stands in for the announcer */
+  async broadcast(text: string) {
+    this.said.push(text);
   }
 }
 
@@ -170,6 +170,7 @@ function setup(settings: Partial<InstanceConfig> = {}, mods: ModRef[] = [{ id: '
   const watcher = new UpdateWatcher({ steam, workshop: steam, mods: () => mods, busy: () => server.busy, log: (text) => logs.push(text), now: clock });
   const maintenance = new Maintenance({
     server,
+    announcer: server,
     watcher,
     settings: () => instance,
     log: (text) => logs.push(text),

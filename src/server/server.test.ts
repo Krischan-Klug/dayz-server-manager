@@ -8,6 +8,7 @@ import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from '../config/defaults.js';
 import { ConfigStore } from '../config/store.js';
 import { HttpError } from '../errors.js';
 import { LogBus } from '../logs.js';
+import { PlayerTracker } from '../players/tracker.js';
 import type { UpdateRequest } from '../steam/steamcmd.js';
 import { ServerController, type ServerSteam, type UpdatePolicy } from './controller.js';
 import type { HostExit, HostListener, HostStatus, ProcessHost, StopSignal } from './host.js';
@@ -31,6 +32,8 @@ function fakeRconServer(password: string, onCommand?: (command: string) => void)
     if (packet.type === 0) {
       expected.set(peer.port, 0);
       reply(0, [packet.payload.toString() === password ? 1 : 0]);
+      // Sent twice, as BattlEye does when the acknowledgement does not arrive.
+      reply(2, [7, ...Buffer.from('hello')]);
       reply(2, [7, ...Buffer.from('hello')]);
     } else if (packet.type === 2) {
       acks.push(packet.payload[0]!);
@@ -53,7 +56,7 @@ describe('RconClient', () => {
   const client = new RconClient();
   afterEach(() => client.close());
 
-  it('logs in, runs commands, joins multi-part responses and acknowledges messages', async () => {
+  it('logs in, runs commands, joins multi-part responses and acknowledges messages once each', async () => {
     const server = await fakeRconServer('pw');
     const messages: string[] = [];
     client.onMessage = (text) => messages.push(text);
@@ -61,10 +64,10 @@ describe('RconClient', () => {
 
     expect(await client.command('say -1 hi')).toBe('ok:say -1 hi');
     expect(parsePlayers(await client.command('players'))).toEqual([
-      { id: 0, ip: '10.0.0.5', ping: 42, guid: '0123456789abcdef', name: 'Survivor', lobby: true },
+      { slot: 0, ping: 42, guid: '0123456789abcdef', verified: true, name: 'Survivor', lobby: true },
     ]);
     expect(messages).toEqual(['hello']);
-    expect(server.acks).toEqual([7]);
+    expect(server.acks).toEqual([7, 7]);
 
     // A new session, as after every server restart, starts counting again.
     await client.connect('127.0.0.1', server.port, 'pw');
@@ -221,6 +224,7 @@ describe('ServerController', () => {
       crashes: { record: (startedAt, exit) => void crashes.push({ startedAt, exit }) },
       log,
       record: (type, text) => events.push(`${type}: ${text}`),
+      tracker: new PlayerTracker(),
       checkContent: () => [],
       timing: { rconPollMs: 10, readyTimeoutMs: options.readyTimeoutMs ?? 60_000, stopStepMs: 50, crashRestartMs: 10 },
     });

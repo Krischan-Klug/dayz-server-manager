@@ -39,6 +39,8 @@ export class RconClient {
   private keepAlive?: NodeJS.Timeout;
   private sequence = 0;
   private failures = 0;
+  /** Number of the last server message, to drop one sent again */
+  private lastMessage: number | null = null;
 
   /** Called for messages the server sends on its own (chat, connects, ...). */
   onMessage?: (text: string) => void;
@@ -74,6 +76,7 @@ export class RconClient {
         this.failures = 0;
         // BattlEye counts per session: it ignores commands unless the numbering starts at 0 again.
         this.sequence = 0;
+        this.lastMessage = null;
         this.keepAlive = setInterval(() => void this.command('').catch(() => {}), KEEPALIVE_MS);
         resolve();
       });
@@ -116,6 +119,9 @@ export class RconClient {
 
     if (type === MESSAGE) {
       this.socket?.send(encodePacket(MESSAGE, Buffer.from([sequence])));
+      // BattlEye sends a message again when the acknowledgement got lost.
+      if (sequence === this.lastMessage) return;
+      this.lastMessage = sequence;
       this.onMessage?.(payload.toString('utf8', 1));
       return;
     }
@@ -137,14 +143,20 @@ export class RconClient {
   }
 }
 
-// `players` output: "0   127.0.0.1:2304    32   0123...cdef(OK) Name (Lobby)"
-const PLAYER_LINE = /^(\d+)\s+(\S+?):\d+\s+(-?\d+)\s+(\S+?)\([^)]*\)\s+(.*?)(\s+\(Lobby\))?$/;
+/** A line of the `players` output. The address is left out: the manager keeps no IP addresses. */
+export interface RconPlayer extends Omit<Player, 'since'> {
+  /** BattlEye has verified the GUID: `(OK)` rather than `(?)` */
+  verified: boolean;
+}
 
-export function parsePlayers(output: string): Player[] {
+// `players` output: "0   127.0.0.1:2304    32   0123...cdef(OK) Name (Lobby)"
+const PLAYER_LINE = /^(\d+)\s+\S+:\d+\s+(-?\d+)\s+(\S+?)\(([^)]*)\)\s+(.*?)(\s+\(Lobby\))?$/;
+
+export function parsePlayers(output: string): RconPlayer[] {
   return output.split('\n').flatMap((line) => {
     const match = PLAYER_LINE.exec(line.trim());
     if (!match) return [];
-    const [, id, ip, ping, guid, name, lobby] = match;
-    return [{ id: Number(id), ip: ip!, ping: Number(ping), guid: guid!, name: name!, lobby: Boolean(lobby) }];
+    const [, slot, ping, guid, check, name, lobby] = match;
+    return [{ slot: Number(slot), ping: Number(ping), guid: guid!, verified: check === 'OK', name: name!, lobby: Boolean(lobby) }];
   });
 }

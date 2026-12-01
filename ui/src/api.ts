@@ -3,6 +3,8 @@ import type {
   AccountsUpdate,
   ApplyRequest,
   Backup,
+  Ban,
+  BanRequest,
   Checks,
   ConfigFile,
   ConfigPackage,
@@ -13,6 +15,7 @@ import type {
   FileComparison,
   InstanceSave,
   KickRequest,
+  KnownPlayer,
   PackagePreview,
   RestartPlan,
   RestoreRequest,
@@ -22,8 +25,12 @@ import type {
   SetupInfo,
   SetupRequest,
   Status,
+  TellRequest,
   UpdateState,
   VanillaReport,
+  WhitelistEntry,
+  WhitelistInput,
+  WipeScope,
   WorkshopItem,
   WorkshopSearch,
 } from '../../src/shared/types';
@@ -93,9 +100,22 @@ export const api = {
   events: (limit: number) => request<ServerEvent[]>('GET', `/events?limit=${limit}`),
   testNotification: () => request<{ ok: boolean; error: string | null }>('POST', '/notifications/test'),
   rcon: (command: string) => request<{ response: string }>('POST', '/rcon', { command }),
-  say: (message: string) => request('POST', '/say', { message }),
+
+  /** To everyone in game */
+  broadcast: (message: string) => request('POST', '/players/message', { message }),
   /** Refused with 409 when the slot no longer holds the player with this GUID */
-  kick: (id: number, kick: KickRequest) => request('POST', `/players/${id}/kick`, kick),
+  tell: (slot: number, tell: TellRequest) => request('POST', `/players/${slot}/message`, tell),
+  /** Refused with 409 when the slot no longer holds the player with this GUID */
+  kick: (slot: number, kick: KickRequest) => request('POST', `/players/${slot}/kick`, kick),
+  knownPlayers: (search: string) => request<KnownPlayer[]>('GET', `/players/known?q=${encodeURIComponent(search)}`),
+  bans: () => request<Ban[]>('GET', '/players/bans'),
+  ban: (ban: BanRequest) => request('POST', '/players/bans', ban),
+  /** Refused with 409 when entry `index` no longer bans `id` */
+  unban: (ban: Ban) => request('DELETE', `/players/bans/${ban.index}?id=${encodeURIComponent(ban.id)}`),
+  whitelist: () => request<WhitelistEntry[]>('GET', '/players/whitelist'),
+  saveWhitelist: (entries: WhitelistInput[]) => request<WhitelistEntry[]>('PUT', '/players/whitelist', entries),
+  priority: () => request<string[]>('GET', '/players/priority'),
+  savePriority: (ids: string[]) => request<string[]>('PUT', '/players/priority', ids),
 
   config: () => request<ConfigState>('GET', '/config'),
   /** Refused with 409 and `stale` when the file changed since `revision` */
@@ -145,4 +165,5 @@ export const api = {
   restoreBackup: (name: string, restore: RestoreRequest) => request('POST', `/backups/${name}/restore`, restore),
   deleteBackup: (name: string) => request('DELETE', `/backups/${name}`),
   backupUrl: (name: string) => `/api/backups/${name}/download`,
+  wipe: (scope: WipeScope) => request('POST', '/world/wipe', { scope }),
 };

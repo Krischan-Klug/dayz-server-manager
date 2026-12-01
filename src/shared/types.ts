@@ -28,6 +28,66 @@ export interface KickRequest {
   reason: string;
 }
 
+/** A message to the player in a slot, only while that slot still holds the player with this GUID. */
+export interface TellRequest {
+  guid: string;
+  message: string;
+}
+
+/** A player who has been on the server, kept in `players.json`. */
+export interface KnownPlayer {
+  /** BattlEye GUID */
+  guid: string;
+  /** The name last used */
+  name: string;
+  /** Every name used, oldest first */
+  names: string[];
+  firstSeen: string;
+  /** The last join or leave */
+  lastSeen: string;
+}
+
+/** An entry of BattlEye's ban list. */
+export interface Ban {
+  /** BattlEye's number of the entry; it changes when an earlier one is removed */
+  index: number;
+  kind: 'guid' | 'ip';
+  /** The GUID or the IP address */
+  id: string;
+  /** Null for a permanent ban */
+  minutesLeft: number | null;
+  reason: string;
+  /** The known player of a GUID ban */
+  name: string | null;
+}
+
+/** Bans a player by BattlEye GUID or Steam64 ID. A player who is online is kicked at once. */
+export interface BanRequest {
+  player: string;
+  /** 0 bans permanently */
+  minutes: number;
+  reason: string;
+}
+
+/** An entry of `whitelist.txt`. */
+export interface WhitelistEntry {
+  /** The 44-character player ID */
+  id: string;
+  note: string;
+  /** Known when the entry was added by Steam64 ID through the manager */
+  steam64: string | null;
+}
+
+/** A whitelist entry to save: `id` is a 44-character player ID or a Steam64 ID. */
+export interface WhitelistInput {
+  id: string;
+  note: string;
+}
+
+export const WIPE_SCOPES = ['all', 'world', 'players'] as const;
+/** `all`: the whole world state; `world`: everything but the characters; `players`: the characters only. */
+export type WipeScope = (typeof WIPE_SCOPES)[number];
+
 export interface Session {
   authenticated: boolean;
   /** The setup wizard has not been finished yet */
@@ -85,13 +145,16 @@ export type ServerState = 'stopped' | 'updating' | 'starting' | 'running' | 'sto
 export type ServerAction = 'start' | 'stop' | 'restart';
 export type LogSource = 'manager' | 'steam' | 'server';
 
+/** A player online, with a verified BattlEye GUID. */
 export interface Player {
-  id: number;
+  /** BattlEye's slot number; reused once the player leaves */
+  slot: number;
   name: string;
   guid: string;
-  ip: string;
   ping: number;
   lobby: boolean;
+  /** When the manager saw the player join, or first saw the player online */
+  since: string;
 }
 
 export interface LogEntry {
@@ -199,6 +262,10 @@ export const EVENT_TYPES = [
   'backup',
   'restored',
   'imported',
+  'kicked',
+  'banned',
+  'unbanned',
+  'wiped',
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
@@ -236,7 +303,8 @@ export interface Origin {
 export const BACKUP_PARTS = ['world', 'profiles', 'access'] as const;
 /** `world`: the mission's storage_* folders; `profiles`: mod data; `access`: ban, whitelist and priority lists. */
 export type BackupPart = (typeof BACKUP_PARTS)[number];
-export type BackupReason = 'restart' | 'manual' | 'before-restore' | 'upload';
+export const BACKUP_REASONS = ['restart', 'manual', 'before-restore', 'before-wipe', 'upload'] as const;
+export type BackupReason = (typeof BACKUP_REASONS)[number];
 
 /** `backup.json`, the first entry of a world backup. */
 export interface BackupManifest extends Origin {

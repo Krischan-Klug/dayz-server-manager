@@ -1,4 +1,5 @@
 // The in-game restart warning, shared so the UI previews exactly what players will read.
+import { fill } from './messages.js';
 import type { RestartReason } from './types.js';
 
 function describe(reason: RestartReason): string {
@@ -18,4 +19,4 @@ export const reasonText = (reasons: RestartReason[]) => reasons.map(describe).jo
 
 /** The warning template with `{minutes}` and `{reason}` replaced. */
 export const restartMessage = (template: string, minutes: number, reasons: RestartReason[]) =>
-  template.replaceAll('{minutes}', String(minutes)).replaceAll('{reason}', reasonText(reasons));
+  fill(template, { minutes: String(minutes), reason: reasonText(reasons) });

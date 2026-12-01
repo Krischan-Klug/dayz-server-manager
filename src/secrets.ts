@@ -1,7 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import { z } from 'zod';
+import { writeAtomic } from './atomic.js';
 import { HttpError } from './errors.js';
 import type { Accounts } from './shared/types.js';
 
@@ -24,16 +24,7 @@ const EMPTY: StoredSecrets = { steamUsername: '', steamPassword: '', steamApiKey
 const KEY_LENGTH = 32;
 
 /** Writes a file only its owner can read, atomically: readers see the old or the new content, never a part. */
-export function writeSecretFile(file: string, content: string): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
-  try {
-    fs.writeFileSync(temp, content, { mode: 0o600 });
-    fs.renameSync(temp, file);
-  } finally {
-    fs.rmSync(temp, { force: true });
-  }
-}
+export const writeSecretFile = (file: string, content: string) => writeAtomic(file, content, 0o600);
 
 const derive = (password: string, salt: Buffer, length: number) =>
   new Promise<Buffer>((resolve, reject) => scrypt(password, salt, length, (error, key) => (error ? reject(error) : resolve(key))));

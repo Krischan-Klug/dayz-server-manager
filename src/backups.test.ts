@@ -228,6 +228,32 @@ describe('Backups', () => {
     expect(text(`${world()}/players.db`)).toBe('players v2');
   });
 
+  it('wipes the world, the players or both after a safety backup, and starts a running game again', async () => {
+    put(`${world()}/backup/000/types.bin`, 'kept by the game');
+    put(`${world()}/spawnpoints.bin`, 'spawns');
+    const server = new FakeServer(true);
+    await backups().wipe('players', server);
+    expect(server.steps).toEqual(['stop', 'Wiping', 'start']);
+    expect(exists(`${world()}/players.db`)).toBe(false);
+    expect(text(`${world()}/data/events.bin`)).toBe('world v1');
+    expect(events.at(-1)).toMatch(/^wiped: Wiped: players, world kept\. The previous state is saved as .+before-wipe/);
+
+    put(`${world()}/players.db`, 'players v2');
+    await backups().wipe('world', new FakeServer(false));
+    expect(fs.readdirSync(at(world()))).toEqual(['players.db']);
+    expect(text('server/mpmissions/empty.sahrani/init.c')).toBe('mission file, not world');
+
+    await backups().wipe('all', new FakeServer(false));
+    expect(exists(world())).toBe(false);
+    expect(text('server/profiles/Mod/config.json')).toBe('mod v1');
+
+    // The safety backups count as automatic ones and hold what was there.
+    const safeties = (await backups().list()).filter((backup) => backup.manifest?.reason === 'before-wipe');
+    expect(safeties).toHaveLength(3);
+    await backups().restore(safeties[0]!.name, ['world'], new FakeServer(false));
+    expect(text(`${world()}/players.db`)).toBe('players v2');
+  });
+
   it('leaves the game stopped and names the safety backup when the restore fails', async () => {
     put(`${world()}/data/big.bin`, randomBytes(400_000));
     const backup = await backups().create('manual', false);

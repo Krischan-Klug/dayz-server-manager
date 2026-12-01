@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { WipeScope } from './shared/types.js';
 
 /**
  * The world state of a mission: its `storage_<instanceId>` folders below
@@ -18,6 +19,27 @@ export function storageDirs(serverDir: string, mission: string): string[] {
     .filter((entry) => entry.isDirectory() && STORAGE_DIR.test(entry.name))
     .map((entry) => entry.name)
     .sort();
+}
+
+/** The characters of the players, in each storage folder. */
+const PLAYERS_DB = 'players.db';
+
+/**
+ * Deletes the world state of a mission: `all` its storage_* folders, `world` everything in them
+ * except the characters, `players` the characters only. The game must be stopped.
+ */
+export function wipeWorld(serverDir: string, mission: string, scope: WipeScope): void {
+  for (const folder of storageDirs(serverDir, mission)) {
+    const dir = path.join(missionDir(serverDir, mission), folder);
+    if (scope === 'all') {
+      fs.rmSync(dir, { recursive: true });
+      continue;
+    }
+    for (const entry of fs.readdirSync(dir)) {
+      const characters = entry === PLAYERS_DB;
+      if (scope === 'players' ? characters : !characters) fs.rmSync(path.join(dir, entry), { recursive: true });
+    }
+  }
 }
 
 /**

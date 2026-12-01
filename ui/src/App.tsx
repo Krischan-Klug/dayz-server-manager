@@ -4,7 +4,7 @@ import { api, UNAUTHORIZED_EVENT } from './api';
 import { Button, ErrorBoundary, Field } from './components';
 import { Dialog, useConfirmDiscard } from './confirm';
 import { ConfigProvider, SignedOutContext, StatusContext, StatusStore, useAction, useConfig } from './hooks';
-import { BackupsIcon, ConfigIcon, ConsoleIcon, ModsIcon, OverviewIcon, TransferIcon, type Icon } from './icons';
+import { BackupsIcon, ConfigIcon, ConsoleIcon, ModsIcon, OverviewIcon, TransferIcon, UsersIcon, type Icon } from './icons';
 import { guardLeaving, hasUnsaved, useRoute } from './navigation';
 import { Backups } from './pages/Backups';
 import { Config } from './pages/Config';
@@ -12,6 +12,7 @@ import { Console } from './pages/Console';
 import { ExportImport } from './pages/ExportImport';
 import { Mods } from './pages/Mods';
 import { Overview } from './pages/Overview';
+import { Players } from './pages/Players';
 import { ServerControls, StatusAnnouncer } from './ServerControls';
 import { Setup } from './Setup';
 
@@ -27,6 +28,7 @@ interface Page {
 const PAGES: Page[] = [
   { id: 'overview', label: 'Overview', icon: OverviewIcon, component: Overview },
   { id: 'console', label: 'Console', icon: ConsoleIcon, component: Console, full: true },
+  { id: 'players', label: 'Players', icon: UsersIcon, component: Players, full: true },
   { id: 'mods', label: 'Mods', icon: ModsIcon, component: Mods },
   { id: 'config', label: 'Config', icon: ConfigIcon, component: Config, full: true },
   { id: 'backups', label: 'Backups', icon: BackupsIcon, component: Backups },

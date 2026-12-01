@@ -92,7 +92,45 @@ export const ChestIcon = icon(
   </>,
 );
 
+/** A speech bubble, for the in-game messages. */
+export const MessageIcon = icon(<path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-5 4V6a1 1 0 0 1 1-1zM8 10h8M8 13h5" />);
+
+// --- Players sections ------------------------------------------------------
+
+/** A dot with waves, for who is online now. */
+export const OnlineIcon = icon(
+  <>
+    <circle cx="12" cy="12" r="2" />
+    <path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14" />
+  </>,
+);
+
+/** A card with a person, for players seen before. */
+export const ContactsIcon = icon(
+  <>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <circle cx="10" cy="10" r="2.5" />
+    <path d="M6 16.5a4 4 0 0 1 8 0M16 9h2M16 13h2" />
+  </>,
+);
+
+export const BanIcon = icon(
+  <>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M5.6 5.6l12.8 12.8" />
+  </>,
+);
+
+/** A shield with a check, for the whitelist. */
+export const ShieldIcon = icon(<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6l8-3zM8.5 12l2.5 2.5 4.5-5" />);
+
+/** A queue with the first place marked, for the priority queue. */
+export const QueueIcon = icon(<path d="M10 6h10M10 12h10M10 18h10M4 7.5l2-2v4M4 12h.01M4 18h.01" />);
+
 // --- Card titles -----------------------------------------------------------
+
+/** An eraser, for wiping the world. */
+export const WipeIcon = icon(<path d="M16 4l5 5-10 10H6l-3-3L16 4zM9.5 8.5l6 6M11 19h10" />);
 
 export const ServerIcon = icon(
   <>
@@ -119,7 +157,7 @@ export const CheckIcon = icon(
 /** A warning triangle, for crashes. */
 export const CrashIcon = icon(<path d="M12 3.5L21.5 20h-19L12 3.5zM12 10v4M12 17h.01" />);
 
-export const HistoryIcon =icon(<path d="M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5M12 7v5l3 2" />);
+export const HistoryIcon = icon(<path d="M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5M12 7v5l3 2" />);
 
 export const SearchIcon = icon(
   <>

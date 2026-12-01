@@ -15,6 +15,12 @@ import { Maintenance } from './maintenance/maintenance.js';
 import { UpdateWatcher } from './maintenance/updates.js';
 import { DiscordNotifier } from './notify.js';
 import { Packages } from './packages.js';
+import { AccessLists } from './players/access.js';
+import { Announcer } from './players/announcer.js';
+import { Bans } from './players/bans.js';
+import { KnownPlayers } from './players/known.js';
+import { ScheduledMessages } from './players/messages.js';
+import { PlayerTracker } from './players/tracker.js';
 import { SecretStore } from './secrets.js';
 import { ServerController } from './server/controller.js';
 import { RunnerClient } from './server/runner.js';
@@ -75,6 +81,10 @@ const backups = new Backups({
 const crashes = new CrashReports({ dir: env.crashesDir, profilesDir: path.join(env.serverDir, 'profiles'), origin, log: logManager });
 const workshop = new Workshop(() => secrets.values.steamApiKey);
 const economy = new Economy(files, () => store.load().content, (id) => steam.modDir(id));
+const tracker = new PlayerTracker();
+const known = new KnownPlayers(env.playersFile, logManager);
+tracker.on('joined', (player) => known.seen(player));
+tracker.on('left', (player) => known.seen(player));
 const controller = new ServerController({
   serverDir: env.serverDir,
   ports: env.ports,
@@ -89,6 +99,7 @@ const controller = new ServerController({
   crashes,
   log,
   record: events.record,
+  tracker,
   checkContent: () => checkContent(files, store.load().content),
 });
 const watcher = new UpdateWatcher({
@@ -101,12 +112,30 @@ const watcher = new UpdateWatcher({
   busy: () => controller.busy,
   log: logManager,
 });
+const announcer = new Announcer({
+  command: (command) => controller.command(command),
+  settings: () => store.load().instance,
+  players: () => controller.status().players.length,
+  nextRestart: () => maintenance.nextRestart(),
+});
 const maintenance = new Maintenance({
   server: controller,
+  announcer,
   watcher,
   settings: () => store.load().instance,
   log: logManager,
   record: events.record,
+});
+const messages = new ScheduledMessages({
+  settings: () => store.load().instance,
+  server: () => {
+    const { startedAt, rconConnected, players } = controller.status();
+    return { startedAt, playersOnline: rconConnected ? players.length : null };
+  },
+  nextRestart: () => maintenance.nextRestart(),
+  announcer,
+  tracker,
+  log: logManager,
 });
 const app = buildApp({
   uiDir: env.uiDir,
@@ -130,6 +159,7 @@ const app = buildApp({
   notifier,
   backups,
   crashes,
+  players: { announcer, known, bans: new Bans(env.serverDir, controller), access: new AccessLists(env.serverDir) },
   log,
 });
 
@@ -139,8 +169,10 @@ async function shutdown(signal: string): Promise<void> {
   shuttingDown = true;
   logManager(`${signal} received, shutting down`);
   maintenance.stop();
+  messages.stop();
   // The game keeps running in the server container; the next manager takes it over.
   controller.detach();
+  known.flush();
   await app.close();
   process.exit(0);
 }
@@ -150,6 +182,7 @@ process.on('SIGINT', () => void shutdown('SIGINT'));
 await app.listen({ host: '0.0.0.0', port: env.port });
 logManager(`Manager ready on port ${env.port}, game port ${env.ports.game}`);
 maintenance.start();
+messages.start();
 
 // Takes over a running server, or starts one per the settings, once the server container answers.
 controller.attach();

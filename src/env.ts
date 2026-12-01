@@ -39,6 +39,8 @@ export interface Env {
   manifestFile: string;
   /** Event history, JSON lines */
   eventsFile: string;
+  /** Players who have been on the server */
+  playersFile: string;
   /** Accounts: Steam, Steam Web API key, admin password, UI password hash. In the manager-only volume. */
   secretsFile: string;
   /** Signing secret of the session cookies. In the manager-only volume. */
@@ -121,6 +123,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     instanceFile: path.join(dataDir, 'instance.yaml'),
     manifestFile: path.join(dataDir, 'applied-files.json'),
     eventsFile: path.join(dataDir, 'events.jsonl'),
+    playersFile: path.join(dataDir, 'players.json'),
     secretsFile: path.join(secretsDir, 'secrets.json'),
     sessionKeyFile: path.join(secretsDir, 'session-key'),
     crashesDir: path.join(dataDir, 'crashes'),

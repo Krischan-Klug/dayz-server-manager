@@ -1,16 +1,17 @@
 import { useRef, useState } from 'react';
 import { mapOf } from '../../../src/shared/missions';
-import type { Backup, BackupManifest, BackupPart, BackupReason, ServerConfig } from '../../../src/shared/types';
+import type { Backup, BackupManifest, BackupPart, BackupReason, ServerConfig, WipeScope } from '../../../src/shared/types';
 import { api } from '../api';
 import { Badge, Button, Card, Check, Empty, formatBytes, formatDateTime, Loading, RetryBanner } from '../components';
 import { Dialog, useConfirm } from '../confirm';
 import { useAction, useConfig, useLoad, useServerOperation, useStatusOf } from '../hooks';
-import { BackupsIcon, DownloadIcon, PlusIcon, UploadIcon } from '../icons';
+import { BackupsIcon, DownloadIcon, PlusIcon, UploadIcon, WipeIcon } from '../icons';
 
 const REASONS: Record<BackupReason, string> = {
   restart: 'Restart',
   manual: 'Manual',
   'before-restore': 'Before restore',
+  'before-wipe': 'Before wipe',
   upload: 'Upload',
 };
 
@@ -52,97 +53,144 @@ export function Backups() {
   };
 
   return (
-    <Card
-      title="Backups"
-      icon={BackupsIcon}
-      actions={
-        <>
-          <a className="button ghost" href="#/config/backups">
-            Settings
-          </a>
-          <Button icon={UploadIcon} disabled={busy} onClick={() => fileInput.current?.click()}>
-            Upload
-          </Button>
-          <Button variant="primary" icon={PlusIcon} disabled={busy} onClick={() => void act(api.createBackup, 'Backup created')}>
-            Create backup
-          </Button>
-        </>
-      }
-    >
-      <input
-        ref={fileInput}
-        type="file"
-        accept=".gz,.tgz,application/gzip"
-        hidden
-        onChange={(event) => {
-          const file = event.target.files?.[0];
-          event.target.value = '';
-          if (file) void act(() => api.uploadBackup(file), 'Backup uploaded');
-        }}
-      />
-      {error && <RetryBanner error={error} onRetry={() => void reload()} />}
-      {!backups ? (
-        !error && <Loading />
-      ) : backups.length === 0 ? (
-        <Empty>No backups</Empty>
-      ) : (
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Created</th>
-                <th>Reason</th>
-                <th>Mission</th>
-                <th>Game build</th>
-                <th className="num">Size</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {backups.map((backup) => (
-                <tr key={backup.name}>
-                  <td>{formatDateTime(backup.createdAt)}</td>
-                  <td>
-                    <BackupBadges manifest={backup.manifest} />
-                  </td>
-                  <td>{backup.manifest?.mission ?? '–'}</td>
-                  <td className="mono">{backup.manifest?.gameBuild ?? '–'}</td>
-                  <td className="num">{formatBytes(backup.size)}</td>
-                  <td className="actions">
-                    {backup.manifest && (
-                      <>
-                        <Button variant="ghost" disabled={busy} onClick={() => setRestoring(backup)}>
-                          Restore
-                        </Button>
-                        <a className="button ghost" href={api.backupUrl(backup.name)}>
-                          <DownloadIcon />
-                          Download
-                        </a>
-                      </>
-                    )}
-                    <Button variant="ghost-danger" disabled={busy} onClick={() => void remove(backup)}>
-                      Delete
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {restoring && config && (
-        <RestoreDialog
-          backup={restoring}
-          config={config}
-          installedBuild={server.installedBuild}
-          running={server.running}
-          onClose={() => setRestoring(undefined)}
-          onRestore={(parts) => {
-            setRestoring(undefined);
-            void operation.start(() => api.restoreBackup(restoring.name, { parts }), 'Backup restored');
+    <div className="stack">
+      <Card
+        title="Backups"
+        icon={BackupsIcon}
+        actions={
+          <>
+            <a className="button ghost" href="#/config/backups">
+              Settings
+            </a>
+            <Button icon={UploadIcon} disabled={busy} onClick={() => fileInput.current?.click()}>
+              Upload
+            </Button>
+            <Button variant="primary" icon={PlusIcon} disabled={busy} onClick={() => void act(api.createBackup, 'Backup created')}>
+              Create backup
+            </Button>
+          </>
+        }
+      >
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".gz,.tgz,application/gzip"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (file) void act(() => api.uploadBackup(file), 'Backup uploaded');
           }}
         />
-      )}
+        {error && <RetryBanner error={error} onRetry={() => void reload()} />}
+        {!backups ? (
+          !error && <Loading />
+        ) : backups.length === 0 ? (
+          <Empty>No backups</Empty>
+        ) : (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Created</th>
+                  <th>Reason</th>
+                  <th>Mission</th>
+                  <th>Game build</th>
+                  <th className="num">Size</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {backups.map((backup) => (
+                  <tr key={backup.name}>
+                    <td>{formatDateTime(backup.createdAt)}</td>
+                    <td>
+                      <BackupBadges manifest={backup.manifest} />
+                    </td>
+                    <td>{backup.manifest?.mission ?? '–'}</td>
+                    <td className="mono">{backup.manifest?.gameBuild ?? '–'}</td>
+                    <td className="num">{formatBytes(backup.size)}</td>
+                    <td className="actions">
+                      {backup.manifest && (
+                        <>
+                          <Button variant="ghost" disabled={busy} onClick={() => setRestoring(backup)}>
+                            Restore
+                          </Button>
+                          <a className="button ghost" href={api.backupUrl(backup.name)}>
+                            <DownloadIcon />
+                            Download
+                          </a>
+                        </>
+                      )}
+                      <Button variant="ghost-danger" disabled={busy} onClick={() => void remove(backup)}>
+                        Delete
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {restoring && config && (
+          <RestoreDialog
+            backup={restoring}
+            config={config}
+            installedBuild={server.installedBuild}
+            running={server.running}
+            onClose={() => setRestoring(undefined)}
+            onRestore={(parts) => {
+              setRestoring(undefined);
+              void operation.start(() => api.restoreBackup(restoring.name, { parts }), 'Backup restored');
+            }}
+          />
+        )}
+      </Card>
+      <WipeCard
+        busy={busy}
+        running={server.running}
+        onWipe={(scope) => void operation.start(() => api.wipe(scope), 'Wiped')}
+      />
+    </div>
+  );
+}
+
+const WIPES: { scope: WipeScope; label: string; deletes: string }[] = [
+  { scope: 'players', label: 'Players', deletes: 'Characters and what they carry. The world stays.' },
+  { scope: 'world', label: 'World', deletes: 'Loot, bases, vehicles and the mods’ world data. Characters stay.' },
+  { scope: 'all', label: 'Everything', deletes: 'The whole world state, characters included.' },
+];
+
+/** Deletes world state of the current mission, after a safety backup. */
+function WipeCard({ busy, running, onWipe }: { busy: boolean; running: boolean; onWipe: (scope: WipeScope) => void }) {
+  const confirm = useConfirm();
+
+  const wipe = async ({ scope, label, deletes }: (typeof WIPES)[number]) => {
+    const confirmed = await confirm({
+      title: `Wipe ${label.toLowerCase()}?`,
+      message: `${deletes}${running ? ' The server stops and starts again.' : ''}`,
+      action: 'Wipe',
+      danger: true,
+    });
+    if (confirmed) onWipe(scope);
+  };
+
+  return (
+    <Card title="Wipe" icon={WipeIcon} className="danger-zone">
+      <ul className="wipe-list">
+        {WIPES.map((choice) => (
+          <li key={choice.scope}>
+            <div className="grow">
+              <strong>{choice.label}</strong>
+              <div className="hint">{choice.deletes}</div>
+            </div>
+            <Button variant="ghost-danger" disabled={busy} onClick={() => void wipe(choice)}>
+              Wipe
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <p className="hint">A backup is made first.</p>
     </Card>
   );
 }

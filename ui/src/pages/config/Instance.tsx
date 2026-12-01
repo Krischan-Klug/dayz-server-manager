@@ -281,9 +281,9 @@ export function BackupsAndLogs() {
         <Toggle label="Back up on every planned restart" checked={draft.onRestart} onChange={(onRestart) => patch({ onRestart })} />
         <Field
           label="Automatic backups to keep"
-          help="Counts the backups of planned restarts and those taken before a restore. Manual and uploaded backups stay until deleted."
+          help="Counts the backups of planned restarts and those taken before a restore or a wipe. Manual and uploaded backups stay until deleted."
           error={problems.keep}
-          width="xs"
+          width="s"
         >
           <NumberInput value={draft.keep} min={1} placeholder={String(DEFAULT_INSTANCE.backup.keep)} onChange={(keep) => patch({ keep })} />
         </Field>
@@ -294,7 +294,7 @@ export function BackupsAndLogs() {
           label="Logs to keep"
           help="Logs and crash dumps of this many server starts, per kind of file. Older ones are deleted before each start."
           error={problems.keepLogs}
-          width="xs"
+          width="s"
         >
           <NumberInput
             value={draft.keepLogs}

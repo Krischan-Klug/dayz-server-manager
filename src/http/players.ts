@@ -1,0 +1,110 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import { HttpError } from '../errors.js';
+import type { RecordEvent } from '../events.js';
+import type { AccessLists } from '../players/access.js';
+import type { Announcer } from '../players/announcer.js';
+import { guidOf, type Bans } from '../players/bans.js';
+import type { KnownPlayers } from '../players/known.js';
+import { parsePlayers } from '../server/rcon.js';
+import { MAX_MESSAGE } from '../shared/messages.js';
+import type { Ban, BanRequest, KickRequest, KnownPlayer, TellRequest, WhitelistEntry, WhitelistInput } from '../shared/types.js';
+
+export interface PlayerOptions {
+  /** Runs an RCon command; 409 while RCon is not connected */
+  command: (command: string) => Promise<string>;
+  announcer: Announcer;
+  known: KnownPlayers;
+  bans: Bans;
+  access: AccessLists;
+  record: RecordEvent;
+}
+
+const slotParams = z.object({ slot: z.coerce.number().int().min(0) });
+const guid = z.string().min(1);
+const message = z.string().trim().min(1).max(MAX_MESSAGE);
+const reason = z.string().trim().max(MAX_MESSAGE).default('');
+/** Bans last at most ten years; 0 is permanent */
+const minutes = z.number().int().min(0).max(10 * 365 * 24 * 60);
+const KNOWN_LIMIT = 100;
+
+/** "1 hour", "7 days", "90 minutes": the duration of a ban for the history. */
+function duration(minutes: number): string {
+  const [count, unit] = minutes % 1440 === 0 ? [minutes / 1440, 'day'] : minutes % 60 === 0 ? [minutes / 60, 'hour'] : [minutes, 'minute'];
+  return `${count} ${unit}${count === 1 ? '' : 's'}`;
+}
+
+/** The players, the ban list, the whitelist and the priority queue: `/api/players/...`. */
+export function playerRoutes(app: FastifyInstance, options: PlayerOptions): void {
+  const { command, announcer, known, bans, access, record } = options;
+  const nameOf = (id: string) => known.get(id)?.name ?? null;
+
+  /** Slots are reused as players come and go: the slot is checked against a fresh player list first. */
+  async function playerIn(slot: number, expected: string) {
+    const player = parsePlayers(await command('players')).find((candidate) => candidate.slot === slot);
+    if (player?.guid !== expected) throw new HttpError(409, 'The player is no longer online in that slot');
+    return player;
+  }
+
+  app.get('/api/players/known', async (request): Promise<KnownPlayer[]> => {
+    const { q } = z.object({ q: z.string().max(100).default('') }).parse(request.query);
+    return known.search(q, KNOWN_LIMIT);
+  });
+
+  app.post('/api/players/message', async (request) => {
+    const body = z.object({ message }).parse(request.body);
+    await announcer.broadcast(body.message);
+    return { ok: true };
+  });
+
+  app.post('/api/players/:slot/message', async (request) => {
+    const { slot } = slotParams.parse(request.params);
+    const body: TellRequest = z.object({ guid, message }).parse(request.body);
+    await playerIn(slot, body.guid);
+    await announcer.tell(slot, body.message);
+    return { ok: true };
+  });
+
+  app.post('/api/players/:slot/kick', async (request) => {
+    const { slot } = slotParams.parse(request.params);
+    const body: KickRequest = z.object({ guid, reason }).parse(request.body);
+    const player = await playerIn(slot, body.guid);
+    await command(`kick ${slot} ${body.reason}`.trim());
+    record('kicked', `Kicked ${player.name}${body.reason ? `: ${body.reason}` : ''}`);
+    return { ok: true };
+  });
+
+  app.get('/api/players/bans', async (): Promise<Ban[]> => (await bans.list()).map((ban) => ({ ...ban, name: nameOf(ban.id) })));
+
+  /** By GUID or Steam64 ID; a player online is kicked at once. */
+  app.post('/api/players/bans', async (request) => {
+    const body: BanRequest = z.object({ player: z.string(), minutes, reason }).parse(request.body);
+    const id = guidOf(body.player);
+    await bans.add(id, body.minutes, body.reason);
+    const how = body.minutes === 0 ? 'permanently' : `for ${duration(body.minutes)}`;
+    record('banned', `Banned ${nameOf(id) ?? id} ${how}${body.reason ? `: ${body.reason}` : ''}`);
+    return { ok: true };
+  });
+
+  /** `id` is the GUID or IP address the entry must still hold. */
+  app.delete('/api/players/bans/:index', async (request) => {
+    const { index } = z.object({ index: z.coerce.number().int().min(0) }).parse(request.params);
+    const { id } = z.object({ id: z.string().min(1) }).parse(request.query);
+    const removed = await bans.remove(index, id);
+    record('unbanned', `Unbanned ${nameOf(removed.id) ?? removed.id}`);
+    return { ok: true };
+  });
+
+  app.get('/api/players/whitelist', async (): Promise<WhitelistEntry[]> => access.whitelist());
+
+  app.put('/api/players/whitelist', async (request): Promise<WhitelistEntry[]> => {
+    const entries: WhitelistInput[] = z.array(z.object({ id: z.string(), note: z.string().max(MAX_MESSAGE) })).max(10_000).parse(request.body);
+    return access.setWhitelist(entries);
+  });
+
+  app.get('/api/players/priority', async (): Promise<string[]> => access.priority());
+
+  app.put('/api/players/priority', async (request): Promise<string[]> =>
+    access.setPriority(z.array(z.string().trim()).max(10_000).parse(request.body)),
+  );
+}

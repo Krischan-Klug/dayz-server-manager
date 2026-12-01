@@ -8,21 +8,31 @@ import type { RecordEvent } from './events.js';
 import type { Downtime } from './server/controller.js';
 import { RUNTIME_EXTENSIONS } from './server/housekeeping.js';
 import { mapOf } from './shared/missions.js';
-import { BACKUP_PARTS, type Backup, type BackupManifest, type BackupPart, type BackupReason, type Origin } from './shared/types.js';
-import { missionDir, STORAGE_DIR, storageDirs } from './world.js';
+import {
+  BACKUP_PARTS,
+  BACKUP_REASONS,
+  type Backup,
+  type BackupManifest,
+  type BackupPart,
+  type BackupReason,
+  type Origin,
+  type WipeScope,
+} from './shared/types.js';
+import { missionDir, STORAGE_DIR, storageDirs, wipeWorld } from './world.js';
 
 const MANIFEST = 'backup.json';
 /** Access lists in the server folder, as far as they exist */
 const ACCESS_FILES = ['ban.txt', 'whitelist.txt', 'priority.txt', 'battleye/bans.txt'];
 /** Only these count against `backup.keep`; manual and uploaded backups stay until deleted. */
-const AUTOMATIC: BackupReason[] = ['restart', 'before-restore'];
+const AUTOMATIC: BackupReason[] = ['restart', 'before-restore', 'before-wipe'];
+const WIPED: Record<WipeScope, string> = { all: 'world and players', world: 'world, players kept', players: 'players, world kept' };
 const MAX_UPLOAD_BYTES = 8 * 1024 ** 3;
 const MAX_UNPACKED_BYTES = 32 * 1024 ** 3;
 
 const manifestSchema = z.object({
   format: z.literal(1),
   createdAt: z.iso.datetime(),
-  reason: z.enum(['restart', 'manual', 'before-restore', 'upload']),
+  reason: z.enum(BACKUP_REASONS),
   live: z.boolean(),
   ...originFields,
   parts: z.array(z.enum(BACKUP_PARTS)).min(1),
@@ -143,6 +153,21 @@ export class Backups {
         await this.prune();
       }
       this.options.record('restored', `Backup restored: ${name} (${parts.join(', ')}).${saved}`);
+    });
+  }
+
+  /**
+   * Wipes the world state of the current mission as one operation, like a restore: the game is
+   * stopped when it runs, the current state is saved as a `before-wipe` backup first, and the game
+   * starts again when it ran. Without that backup nothing is deleted.
+   */
+  wipe(scope: WipeScope, server: Downtime): Promise<void> {
+    return server.whileStopped('Wiping', async () => {
+      const safety = await this.take('before-wipe', false);
+      await this.prune();
+      const saved = safety ? ` The previous state is saved as ${safety.name}.` : '';
+      wipeWorld(this.options.serverDir, this.options.origin().mission, scope);
+      this.options.record('wiped', `Wiped: ${WIPED[scope]}.${saved}`);
     });
   }
 

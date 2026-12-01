@@ -1,6 +1,7 @@
 import type { InstanceConfig } from '../config/schema.js';
 import { HttpError, messageOf } from '../errors.js';
 import type { RecordEvent } from '../events.js';
+import type { Announcer } from '../players/announcer.js';
 import type { RestartOptions } from '../server/controller.js';
 import { reasonText } from '../shared/restart.js';
 import type { RestartPlan, RestartReason, ServerAction, Status, UpdateState } from '../shared/types.js';
@@ -17,11 +18,12 @@ export interface MaintainedServer {
   start(): Promise<void>;
   stop(): Promise<void>;
   restart(options: RestartOptions): Promise<void>;
-  command(command: string): Promise<string>;
 }
 
 export interface MaintenanceOptions {
   server: MaintainedServer;
+  /** Sends the in-game warnings */
+  announcer: Pick<Announcer, 'broadcast'>;
   watcher: UpdateWatcher;
   settings: () => InstanceConfig;
   log: (text: string) => void;
@@ -60,6 +62,12 @@ export class Maintenance {
 
   status(): Pick<Status, 'restart' | 'updates'> {
     return { restart: this.plan(), updates: this.updates() };
+  }
+
+  /** When the planned restart is, null without one. */
+  nextRestart(): Date | null {
+    const plan = this.plan();
+    return plan && new Date(plan.at);
   }
 
   async tick(): Promise<void> {
@@ -264,6 +272,6 @@ export class Maintenance {
   }
 
   private async say(text: string): Promise<void> {
-    await this.options.server.command(`say -1 ${text}`).catch(() => {});
+    await this.options.announcer.broadcast(text).catch(() => {});
   }
 }
