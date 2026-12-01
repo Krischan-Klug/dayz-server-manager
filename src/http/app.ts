@@ -57,9 +57,9 @@ export interface AppOptions {
   uiDir: string;
   auth: Auth;
   users: UserStore;
-  /** TRUST_PROXY, see the README */
+  /** TRUST_PROXY, see docs/deploying.md */
   trustProxy: boolean | number | string;
-  /** COOKIE_SECURE, see the README */
+  /** COOKIE_SECURE, see docs/deploying.md */
   secureCookies: boolean;
   secrets: SecretStore;
   store: ConfigStore;
