@@ -4,7 +4,8 @@ import { HttpError } from '../errors.js';
 import { RUNTIME_FILE } from '../logfiles.js';
 import type { ConfigFile, FileComparison, PackagePreview } from '../shared/types.js';
 
-const TEXT_EXTENSIONS = new Set(['.xml', '.json', '.c', '.cfg', '.txt', '.yaml', '.yml', '.ini', '.csv', '.md']);
+/** `.map` is the object and trader placement format of mods such as Expansion; the game's own binary `areaflags.map` is far above the size limit */
+const TEXT_EXTENSIONS = new Set(['.xml', '.json', '.c', '.cfg', '.txt', '.yaml', '.yml', '.ini', '.csv', '.md', '.map']);
 export const MAX_EDIT_BYTES = 6 * 1024 * 1024;
 /** Runtime data the game writes, never config: world state folders and logs and dumps. */
 const RUNTIME_FOLDER = /^storage_/;
