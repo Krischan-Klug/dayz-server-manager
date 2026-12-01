@@ -152,7 +152,7 @@ export class Backups {
       } finally {
         await this.prune();
       }
-      this.options.record('restored', `Backup restored: ${name} (${parts.join(', ')}).${saved}`);
+      this.options.record('restored', `Backup restored: ${name} (${parts.join(', ')}).${saved}`, { backup: name, parts });
     });
   }
 
@@ -167,7 +167,7 @@ export class Backups {
       await this.prune();
       const saved = safety ? ` The previous state is saved as ${safety.name}.` : '';
       wipeWorld(this.options.serverDir, this.options.origin().mission, scope);
-      this.options.record('wiped', `Wiped: ${WIPED[scope]}.${saved}`);
+      this.options.record('wiped', `Wiped: ${WIPED[scope]}.${saved}`, { scope });
     });
   }
 

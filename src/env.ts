@@ -49,6 +49,8 @@ export interface Env {
   secretsFile: string;
   /** Signing secret of the session cookies. In the manager-only volume. */
   sessionKeyFile: string;
+  /** Outgoing hooks; their URLs carry tokens. In the manager-only volume. */
+  hooksFile: string;
   /** Crash reports, Markdown */
   crashesDir: string;
   uiDir: string;
@@ -132,6 +134,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     metricsFile: path.join(dataDir, 'metrics.jsonl'),
     secretsFile: path.join(secretsDir, 'secrets.json'),
     sessionKeyFile: path.join(secretsDir, 'session-key'),
+    hooksFile: path.join(secretsDir, 'hooks.json'),
     crashesDir: path.join(dataDir, 'crashes'),
     uiDir: path.join(import.meta.dirname, 'ui'),
     secrets: {

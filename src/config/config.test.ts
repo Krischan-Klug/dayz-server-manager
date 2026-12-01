@@ -41,6 +41,15 @@ describe('ConfigStore', () => {
     expect(content.mods).toEqual([{ id: '123', name: 'sahrani' }]);
   });
 
+  it('drops settings of instance.yaml it does not know when reading, and from the file with the next save', () => {
+    put('instance.yaml', 'name: Old\nretired: { url: "" }\n');
+    const { instance } = store().load();
+    expect(instance).toEqual({ ...DEFAULT_INSTANCE, name: 'Old' });
+    store().saveInstance(instance);
+    expect(text('instance.yaml')).not.toContain('retired');
+    expect(() => store().saveInstance({ ...instance, retired: {} })).toThrow();
+  });
+
   it('rejects invalid values', () => {
     expect(() => store().saveInstance({ ...DEFAULT_INSTANCE, restart: { ...DEFAULT_INSTANCE.restart, times: ['25:00'] } })).toThrow();
     expect(() => store().saveContent({ ...DEFAULT_CONTENT, mods: [{ id: 'abc', name: 'x' }] })).toThrow();

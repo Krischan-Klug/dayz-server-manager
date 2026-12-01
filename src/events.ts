@@ -1,14 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { messageOf } from './errors.js';
-import type { EventType, ServerEvent } from './shared/types.js';
+import type { EventData, EventType, ServerEvent } from './shared/types.js';
 
 const CAPACITY = 500;
 
-/** Records an event: one sentence for the event history and the manager log alike. Never throws. */
-export type RecordEvent = (type: EventType, text: string) => void;
+/**
+ * Records an event: one sentence for the event history and the manager log alike. `data` goes to
+ * the listeners only and is not kept. Never throws.
+ */
+export type RecordEvent = (type: EventType, text: string, data?: EventData) => void;
 
-type Listener = (event: ServerEvent) => void;
+type Listener = (event: ServerEvent, data: EventData) => void;
 
 /**
  * Append-only history of what happened to the server, kept as JSON lines and capped to the
@@ -44,7 +47,7 @@ export class EventLog {
       : [];
   }
 
-  readonly record: RecordEvent = (type, text) => {
+  readonly record: RecordEvent = (type, text, data = {}) => {
     const event: ServerEvent = { at: this.now().toISOString(), type, text };
     this.log(text);
     this.entries.push(event);
@@ -53,7 +56,7 @@ export class EventLog {
     this.write(event, trimmed);
     for (const listener of this.listeners) {
       try {
-        listener(event);
+        listener(event, data);
       } catch (error) {
         this.log(`Event listener failed: ${messageOf(error)}`);
       }

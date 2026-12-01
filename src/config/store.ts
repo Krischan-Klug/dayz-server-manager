@@ -2,11 +2,18 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { HttpError } from '../errors.js';
 import type { ConfigState } from '../shared/types.js';
 import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from './defaults.js';
 import { contentSchema, instanceSchema, type ContentConfig, type InstanceConfig } from './schema.js';
+
+/**
+ * instance.yaml as read from disk: top-level keys this version does not know, such as a setting a
+ * newer or older version had, are dropped instead of stopping the manager, and are gone from the
+ * file with the next save. Saves stay strict.
+ */
+const storedInstance = z.object(instanceSchema.shape);
 
 function write(file: string, value: object): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -41,7 +48,7 @@ export class ConfigStore {
   ) {}
 
   load(): ConfigState {
-    const instance = read(this.instanceFile, instanceSchema, DEFAULT_INSTANCE);
+    const instance = read(this.instanceFile, storedInstance, DEFAULT_INSTANCE);
     const content = read(this.contentFile, contentSchema, DEFAULT_CONTENT);
     return { instance: instance.value, content: content.value, revisions: { instance: instance.revision, content: content.revision } };
   }

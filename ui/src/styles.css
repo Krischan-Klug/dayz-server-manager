@@ -454,6 +454,13 @@ fieldset.checks legend {
   padding: 0;
 }
 
+/* The events of a hook, one group of checkboxes under another. */
+.hook-events {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
 /* A fieldset only for disabling a group of fields together. */
 fieldset.plain {
   display: flex;
@@ -786,6 +793,11 @@ fieldset:disabled .toggle {
 
 .help-popover .hints {
   color: inherit;
+}
+
+.help-popover pre {
+  margin: var(--space-1) 0;
+  white-space: pre-wrap;
 }
 
 .hints li + li {

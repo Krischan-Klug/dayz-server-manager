@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { MAX_MESSAGE } from '../shared/messages.js';
-import { EVENT_TYPES } from '../shared/types.js';
 
 const workshopId = z.string().regex(/^\d+$/, 'Workshop id must be numeric');
 
@@ -73,12 +72,6 @@ export const instanceSchema = z.strictObject({
     onRestart: z.boolean(),
     /** Automatic backups to keep; manual and uploaded ones stay until deleted */
     keep: z.number().int().min(1),
-  }),
-  notifications: z.strictObject({
-    /** Discord webhook URL, empty turns notifications off */
-    discordWebhook: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]),
-    /** Event types to send */
-    events: z.array(z.enum(EVENT_TYPES)),
   }),
 });
 

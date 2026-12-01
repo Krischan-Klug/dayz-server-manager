@@ -223,7 +223,7 @@ export class ServerController implements Downtime {
         // A failed backup must not keep the server down.
         await this.options.backups
           .create('restart', false)
-          .then((backup) => this.options.record('backup', `Backup created: ${backup.name}`))
+          .then((backup) => this.options.record('backup', `Backup created: ${backup.name}`, { backup: backup.name }))
           .catch((error) => this.log(`Backup skipped: ${messageOf(error)}`));
       }
       await this.startAgain(options.update);
@@ -471,12 +471,14 @@ export class ServerController implements Downtime {
     }
 
     const build = steam.installedBuild();
-    if (build && build !== buildBefore) this.options.record('updated', buildBefore ? `Game updated to build ${build}` : `Game installed: build ${build}`);
+    if (build && build !== buildBefore) {
+      this.options.record('updated', buildBefore ? `Game updated to build ${build}` : `Game installed: build ${build}`, { build });
+    }
     const modsAfter = steam.installedMods();
     const changed = updated.filter((mod) => modsAfter.has(mod.id) && modsAfter.get(mod.id) !== modsBefore.get(mod.id));
     if (changed.length > 0) {
       const titles = changed.map((mod) => mod.title ?? mod.name).join(', ');
-      this.options.record('updated', `${changed.length === 1 ? 'Mod' : 'Mods'} updated: ${titles}`);
+      this.options.record('updated', `${changed.length === 1 ? 'Mod' : 'Mods'} updated: ${titles}`, { mods: changed.map((mod) => mod.id) });
     }
   }
 

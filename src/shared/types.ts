@@ -339,6 +339,9 @@ export interface ServerEvent {
   text: string;
 }
 
+/** Structured fields of an event for hooks, such as the player's name and GUID. Never an IP address. */
+export type EventData = Record<string, string | number | string[]>;
+
 /** A file of the server's configuration, path relative to the server folder. */
 export interface ConfigFile {
   path: string;

@@ -9,6 +9,9 @@ import { HttpError } from '../errors.js';
 import { LogFiles } from '../logfiles.js';
 import { LogBus } from '../logs.js';
 import type { EventLog } from '../events.js';
+import type { ServerSnapshot } from '../hooks/format.js';
+import { Hooks } from '../hooks/hooks.js';
+import { HookStore } from '../hooks/store.js';
 import type { Maintenance } from '../maintenance/maintenance.js';
 import { Metrics } from '../metrics.js';
 import { AccessLists } from '../players/access.js';
@@ -19,7 +22,7 @@ import { KnownPlayers } from '../players/known.js';
 import { SecretStore } from '../secrets.js';
 import type { ServerController } from '../server/controller.js';
 import type { ServerAction, SetupRequest } from '../shared/types.js';
-import type { Workshop } from '../steam/workshop.js';
+import type { Fetch, Workshop } from '../steam/workshop.js';
 import { buildApp } from './app.js';
 import { Auth } from './auth.js';
 
@@ -28,6 +31,7 @@ const PLAYER_GUID = '0123456789abcdef0123456789abcdef';
 const OTHER_GUID = 'fedcba9876543210fedcba9876543210';
 /** A made-up Steam64 ID */
 const STEAM_ID = '76561190000000001';
+const SNAPSHOT: ServerSnapshot = { name: 'Test', state: 'running', players: 0, maxPlayers: 40, restart: null, build: null };
 
 const SETUP: SetupRequest = {
   steamUsername: 'steam_user',
@@ -78,6 +82,11 @@ function manager(envPassword = '', secureCookies = false) {
     origin: () => ({ instance: 'Test', mission: 'empty.sahrani', gameBuild: '100', mods: [{ id: '1559212036', name: 'cf', title: 'CF' }] }),
     log: () => {},
   });
+  const hookRequests: { url: string; body: string }[] = [];
+  const hookFetch: Fetch = async (url, init) => {
+    hookRequests.push({ url, body: String(init.body) });
+    return new Response(null, { status: 204 });
+  };
   fs.mkdirSync(path.join(dir, 'ui/assets'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'ui/index.html'), '<div id="root"></div>');
   fs.writeFileSync(path.join(dir, 'ui/assets/app.js'), 'run()');
@@ -107,7 +116,7 @@ function manager(envPassword = '', secureCookies = false) {
     economy: {} as never,
     packages: {} as never,
     events: { record: (type: string, text: string) => events.push(`${type}: ${text}`) } as unknown as EventLog,
-    notifier: {} as never,
+    hooks: new Hooks({ store: new HookStore(path.join(dir, 'hooks.json')), instance: () => 'Test', server: () => SNAPSHOT, log: () => {}, fetch: hookFetch }),
     backups: {} as never,
     crashes,
     players: {
@@ -144,7 +153,7 @@ function manager(envPassword = '', secureCookies = false) {
   };
   const login = async (password: string, from?: string) => (await call('POST', '/api/login', { password }, { from })).cookie;
 
-  return { app, dir, secrets, store, server, rcon, events, steamChecks, actions, crashes, logs, call, login, failSteam: (message: string | null) => (steamFailure = message) };
+  return { app, dir, secrets, store, server, rcon, events, hookRequests, steamChecks, actions, crashes, logs, call, login, failSteam: (message: string | null) => (steamFailure = message) };
 }
 
 /** A manager that is set up, with a session. */
@@ -393,6 +402,41 @@ describe('config saves', () => {
     fs.appendFileSync(path.join(dir, 'content/content.yaml'), '# edited by hand\n');
     expect((await call('PUT', '/api/config/content', { revision: revisions.content, content }, cookie)).status).toBe(409);
     expect((await call('PUT', '/api/config/content', { revision: store.load().revisions.content, content }, cookie)).status).toBe(200);
+  });
+});
+
+describe('hooks', () => {
+  const HOOK_URL = 'https://hooks.test/api/webhooks/1/token-part';
+
+  it('takes URLs and secrets in but never sends them out', async () => {
+    const { call, cookie, dir, hookRequests } = await setUp();
+    const input = { name: 'Team', kind: 'webhook', url: HOOK_URL, events: ['player-killed', 'crashed', 'crashed'], enabled: true, secret: 'shh' };
+    expect((await call('POST', '/api/hooks', { ...input, url: 'ftp://hooks.test/x' }, cookie)).status).toBe(400);
+    expect((await call('POST', '/api/hooks', { ...input, events: ['nope'] }, cookie)).status).toBe(400);
+
+    const created = await call('POST', '/api/hooks', input, cookie);
+    const id = (created.body as { id: string }).id;
+    const view = { id, name: 'Team', kind: 'webhook', host: 'hooks.test', events: ['crashed', 'player-killed'], enabled: true, secretSet: true, status: false, last: null };
+    expect(created.body).toEqual(view);
+
+    // Left-out fields stay as they are.
+    expect((await call('PUT', `/api/hooks/${id}`, { name: 'Renamed', enabled: false }, cookie)).body).toEqual({ ...view, name: 'Renamed', enabled: false });
+    const stored = fs.readFileSync(path.join(dir, 'hooks.json'), 'utf8');
+    expect(stored).toContain(HOOK_URL);
+    expect(stored).toContain('shh');
+
+    const tested = await call('POST', `/api/hooks/${id}/test`, undefined, cookie);
+    expect(tested.body).toEqual({ at: expect.any(String), ok: true, detail: 'HTTP 204' });
+    expect(hookRequests.map((request) => request.url)).toEqual([HOOK_URL]);
+    expect(JSON.parse(hookRequests[0]!.body)).toMatchObject({ event: 'test', instance: 'Test' });
+
+    const listed = await call('GET', '/api/hooks', undefined, cookie);
+    expect(listed.body).toEqual([{ ...view, name: 'Renamed', enabled: false, last: tested.body }]);
+    expect(JSON.stringify(listed.body)).not.toMatch(/token-part|shh/);
+
+    expect((await call('DELETE', `/api/hooks/${id}`, undefined, cookie)).status).toBe(200);
+    expect((await call('DELETE', `/api/hooks/${id}`, undefined, cookie)).status).toBe(404);
+    expect((await call('GET', '/api/hooks', undefined, cookie)).body).toEqual([]);
   });
 });
 

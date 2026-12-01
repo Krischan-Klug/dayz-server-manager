@@ -13,11 +13,11 @@ import type { CrashReports } from '../crashes.js';
 import type { Economy } from '../economy/economy.js';
 import { HttpError, messageOf } from '../errors.js';
 import type { EventLog } from '../events.js';
+import type { Hooks } from '../hooks/hooks.js';
 import type { LogFiles } from '../logfiles.js';
 import type { LogBus } from '../logs.js';
 import type { Maintenance } from '../maintenance/maintenance.js';
 import type { Metrics } from '../metrics.js';
-import type { DiscordNotifier } from '../notify.js';
 import type { Packages } from '../packages.js';
 import type { SecretStore } from '../secrets.js';
 import type { ServerController } from '../server/controller.js';
@@ -45,6 +45,7 @@ import {
 import type { SteamCmd } from '../steam/steamcmd.js';
 import type { Workshop } from '../steam/workshop.js';
 import type { Auth } from './auth.js';
+import { hookRoutes } from './hooks.js';
 import { playerRoutes, type PlayerOptions } from './players.js';
 import { securityHooks } from './security.js';
 import { sessionRoutes } from './session.js';
@@ -66,7 +67,7 @@ export interface AppOptions {
   steam: Pick<SteamCmd, 'checkLogin' | 'installed'>;
   workshop: Workshop;
   events: EventLog;
-  notifier: DiscordNotifier;
+  hooks: Hooks;
   backups: Backups;
   crashes: CrashReports;
   players: Omit<PlayerOptions, 'command' | 'record'>;
@@ -110,7 +111,7 @@ function uploaded(request: FastifyRequest): Readable {
 }
 
 export function buildApp(options: AppOptions): FastifyInstance {
-  const { store, files, economy, packages, controller, maintenance, workshop, events, notifier, backups, crashes, log, logFiles, metrics } = options;
+  const { store, files, economy, packages, controller, maintenance, workshop, events, backups, crashes, log, logFiles, metrics } = options;
   const { trustProxy } = options;
   const app = Fastify({
     bodyLimit: BODY_LIMIT,
@@ -187,14 +188,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
     return events.list(limit);
   });
 
-  app.post('/api/notifications/test', async () => {
-    try {
-      await notifier.test();
-      return { ok: true, error: null };
-    } catch (error) {
-      return { ok: false, error: messageOf(error) };
-    }
-  });
+  hookRoutes(app, options.hooks);
 
   app.post('/api/rcon', async (request) => {
     const { command } = z.object({ command: text }).parse(request.body);

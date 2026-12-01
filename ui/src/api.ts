@@ -39,6 +39,7 @@ import type {
   WorkshopItem,
   WorkshopSearch,
 } from '../../src/shared/types';
+import type { Delivery, Hook, HookInput, HookUpdate } from '../../src/shared/hooks';
 
 export const UNAUTHORIZED_EVENT = 'dzm:unauthorized';
 
@@ -103,7 +104,6 @@ export const api = {
   checkUpdates: () => request<UpdateState>('POST', '/updates/check'),
   applyUpdates: () => request<{ restart: RestartPlan | null }>('POST', '/updates/apply'),
   events: (limit: number) => request<ServerEvent[]>('GET', `/events?limit=${limit}`),
-  testNotification: () => request<{ ok: boolean; error: string | null }>('POST', '/notifications/test'),
   rcon: (command: string) => request<{ response: string }>('POST', '/rcon', { command }),
   metrics: (range: MetricRange) => request<Metrics>('GET', `/metrics?range=${range}`),
 
@@ -131,6 +131,13 @@ export const api = {
   saveWhitelist: (entries: WhitelistInput[]) => request<WhitelistEntry[]>('PUT', '/players/whitelist', entries),
   priority: () => request<string[]>('GET', '/players/priority'),
   savePriority: (ids: string[]) => request<string[]>('PUT', '/players/priority', ids),
+
+  hooks: () => request<Hook[]>('GET', '/hooks'),
+  createHook: (input: HookInput) => request<Hook>('POST', '/hooks', input),
+  /** Left-out fields stay as they are */
+  updateHook: (id: string, update: HookUpdate) => request<Hook>('PUT', `/hooks/${id}`, update),
+  deleteHook: (id: string) => request('DELETE', `/hooks/${id}`),
+  testHook: (id: string) => request<Delivery>('POST', `/hooks/${id}/test`),
 
   config: () => request<ConfigState>('GET', '/config'),
   /** Refused with 409 and `stale` when the file changed since `revision` */

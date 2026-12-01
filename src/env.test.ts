@@ -10,7 +10,9 @@ describe('loadEnv', () => {
   it('keeps the manager-only secrets apart from the shared data volume', () => {
     const data = dataDir();
     const env = loadEnv({ DATA_DIR: data, SECRETS_DIR: '/secrets' });
-    expect([env.secretsFile, env.sessionKeyFile]).toEqual([path.join('/secrets', 'secrets.json'), path.join('/secrets', 'session-key')]);
+    expect([env.secretsFile, env.sessionKeyFile, env.hooksFile]).toEqual(
+      ['secrets.json', 'session-key', 'hooks.json'].map((file) => path.join('/secrets', file)),
+    );
     // Shared with the runner by design
     expect(fs.readdirSync(data).sort()).toEqual(['rcon-password', 'runner-token']);
   });

@@ -70,7 +70,11 @@ export function playerRoutes(app: FastifyInstance, options: PlayerOptions): void
     const body: KickRequest = z.object({ guid, reason }).parse(request.body);
     const player = await playerIn(slot, body.guid);
     await command(`kick ${slot} ${body.reason}`.trim());
-    record('kicked', `Kicked ${player.name}${body.reason ? `: ${body.reason}` : ''}`);
+    record('kicked', `Kicked ${player.name}${body.reason ? `: ${body.reason}` : ''}`, {
+      name: player.name,
+      guid: player.guid,
+      ...(body.reason && { reason: body.reason }),
+    });
     return { ok: true };
   });
 
@@ -82,7 +86,13 @@ export function playerRoutes(app: FastifyInstance, options: PlayerOptions): void
     const id = guidOf(body.player);
     await bans.add(id, body.minutes, body.reason);
     const how = body.minutes === 0 ? 'permanently' : `for ${duration(body.minutes)}`;
-    record('banned', `Banned ${nameOf(id) ?? id} ${how}${body.reason ? `: ${body.reason}` : ''}`);
+    const name = nameOf(id);
+    record('banned', `Banned ${name ?? id} ${how}${body.reason ? `: ${body.reason}` : ''}`, {
+      ...(name && { name }),
+      guid: id,
+      minutes: body.minutes,
+      ...(body.reason && { reason: body.reason }),
+    });
     return { ok: true };
   });
 
@@ -91,7 +101,9 @@ export function playerRoutes(app: FastifyInstance, options: PlayerOptions): void
     const { index } = z.object({ index: z.coerce.number().int().min(0) }).parse(request.params);
     const { id } = z.object({ id: z.string().min(1) }).parse(request.query);
     const removed = await bans.remove(index, id);
-    record('unbanned', `Unbanned ${nameOf(removed.id) ?? removed.id}`);
+    const name = nameOf(removed.id);
+    // An IP address never goes into the structured fields.
+    record('unbanned', `Unbanned ${name ?? removed.id}`, removed.kind === 'guid' ? { ...(name && { name }), guid: removed.id } : {});
     return { ok: true };
   });
 

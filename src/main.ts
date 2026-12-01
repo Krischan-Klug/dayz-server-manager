@@ -14,10 +14,12 @@ import { LogFiles } from './logfiles.js';
 import { LogBus } from './logs.js';
 import { Maintenance } from './maintenance/maintenance.js';
 import { UpdateWatcher } from './maintenance/updates.js';
+import { Hooks } from './hooks/hooks.js';
+import { HookStore } from './hooks/store.js';
 import { Metrics } from './metrics.js';
-import { DiscordNotifier } from './notify.js';
 import { Packages } from './packages.js';
 import { AccessLists } from './players/access.js';
+import { AdminLog } from './players/adminlog.js';
 import { Announcer } from './players/announcer.js';
 import { Bans } from './players/bans.js';
 import { KnownPlayers } from './players/known.js';
@@ -38,8 +40,6 @@ const logManager = (text: string) => log.push('manager', text);
 
 const store = new ConfigStore(env.instanceFile, path.join(env.contentDir, 'content.yaml'));
 const events = new EventLog(env.eventsFile, logManager);
-const notifier = new DiscordNotifier({ settings: () => store.load().instance, log: logManager });
-events.subscribe((event) => void notifier.notify(event));
 
 const files = new ConfigFiles(path.join(env.contentDir, 'files'), env.serverDir, env.manifestFile, () => store.load().content.mission);
 const steam = new SteamCmd(
@@ -137,6 +137,26 @@ const maintenance = new Maintenance({
   log: logManager,
   record: events.record,
 });
+const hooks = new Hooks({
+  store: new HookStore(env.hooksFile),
+  instance: () => store.load().instance.name,
+  server: () => {
+    const { name, maxPlayers } = store.load().instance;
+    const { state, rconConnected, players } = controller.status();
+    return { name, state, players: rconConnected ? players.length : null, maxPlayers, restart: maintenance.status().restart, build: steam.installedBuild() };
+  },
+  log: logManager,
+});
+events.subscribe((event, data) => hooks.emit(event.type, event.text, data));
+tracker.on('joined', ({ name, guid }) => hooks.emit('player-joined', `${name} joined`, { name, guid }));
+tracker.on('left', ({ name, guid }) => hooks.emit('player-left', `${name} left`, { name, guid }));
+const adminLog = new AdminLog({
+  profilesDir: path.join(env.serverDir, 'profiles'),
+  startedAt: () => controller.status().startedAt,
+  wanted: () => hooks.subscribes('player-killed'),
+  onKill: ({ text, data }) => hooks.emit('player-killed', text, data),
+  log: logManager,
+});
 const messages = new ScheduledMessages({
   settings: () => store.load().instance,
   server: () => {
@@ -167,7 +187,7 @@ const app = buildApp({
   steam,
   workshop,
   events,
-  notifier,
+  hooks,
   backups,
   crashes,
   players: { announcer, known, bans: new Bans(env.serverDir, controller), access: new AccessLists(env.serverDir) },
@@ -184,6 +204,8 @@ async function shutdown(signal: string): Promise<void> {
   maintenance.stop();
   messages.stop();
   metrics.stop();
+  hooks.stop();
+  adminLog.stop();
   // The game keeps running in the server container; the next manager takes it over.
   controller.detach();
   known.flush();
@@ -198,6 +220,8 @@ logManager(`Manager ready on port ${env.port}, game port ${env.ports.game}`);
 maintenance.start();
 messages.start();
 metrics.start();
+hooks.start();
+adminLog.start();
 
 // Takes over a running server, or starts one per the settings, once the server container answers.
 controller.attach();

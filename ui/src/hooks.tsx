@@ -48,7 +48,7 @@ export function useNow(intervalMs = 1000): number {
   return now;
 }
 
-// --- Notifications ---------------------------------------------------------
+// --- Toasts ----------------------------------------------------------------
 
 type Notify = (text: string, kind?: 'ok' | 'error') => void;
 const NotifyContext = createContext<Notify>(() => {});
@@ -76,7 +76,7 @@ export function NotifyProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** Runs an async action with a pending flag and reports the outcome as a notification. */
+/** Runs an async action with a pending flag and reports the outcome as a toast. */
 export function useAction() {
   const notify = useNotify();
   const [pending, setPending] = useState(false);
@@ -208,7 +208,7 @@ export const useRefreshStatus = () => useStatusStore().poll;
 
 /**
  * Starts a server operation that runs on in the background, such as a restore. Once the server is
- * idle again, its outcome shows as a notification and `done` runs.
+ * idle again, its outcome shows as a toast and `done` runs.
  */
 export function useServerOperation(done: () => void) {
   const outcome = useStatusOf(({ status }) => status && { busy: status.busy, lastError: status.lastError });

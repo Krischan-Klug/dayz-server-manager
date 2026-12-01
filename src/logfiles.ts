@@ -24,9 +24,9 @@ const MAX_HITS = 500;
 /** A hit shows this much of its line */
 const HIT_CHARS = 1000;
 /** Refuses to follow a link planted in a log's place; Windows has no such flag. */
-const READ_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+export const READ_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
 /** Slack for file systems that round modification times */
-const CLOCK_SLACK_MS = 1000;
+export const CLOCK_SLACK_MS = 1000;
 
 /**
  * What a file is, by its path relative to the server folder (with `/`): a log of one of the kinds

@@ -59,7 +59,15 @@ export const TransferIcon = icon(<path d="M7 20V4M3 8l4-4 4 4M17 4v16M13 16l4 4 
 
 // --- Config sections -------------------------------------------------------
 
-export const BellIcon = icon(<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4l2-2zM10 21h4" />);
+/** Three linked nodes, for the outgoing hooks. */
+export const HookIcon = icon(
+  <>
+    <circle cx="6" cy="18" r="2.5" />
+    <circle cx="18" cy="18" r="2.5" />
+    <circle cx="12" cy="6" r="2.5" />
+    <path d="M10.8 8.2L7.2 15.8M13.2 8.2l3.6 7.6M8.5 18h7" />
+  </>,
+);
 
 export const KeyIcon = icon(
   <>

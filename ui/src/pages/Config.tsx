@@ -1,10 +1,11 @@
-import { BackupsIcon, BellIcon, ChestIcon, DownloadIcon, FileTreeIcon, GamepadIcon, KeyIcon, MessageIcon, RestartIcon } from '../icons';
+import { BackupsIcon, ChestIcon, DownloadIcon, FileTreeIcon, GamepadIcon, HookIcon, KeyIcon, MessageIcon, RestartIcon } from '../icons';
 import { Sections, type SectionGroup } from '../sections';
 import { Accounts } from './config/Accounts';
 import { Economy } from './config/Economy';
 import { Files } from './config/Files';
 import { GameSettings } from './config/GameSettings';
-import { BackupsAndLogs, Notifications, Restarts, Updates } from './config/Instance';
+import { Hooks } from './config/Hooks';
+import { BackupsAndLogs, Restarts, Updates } from './config/Instance';
 import { Messages } from './config/Messages';
 
 /** How the server runs first, then the files of the content that config packages carry. */
@@ -17,7 +18,7 @@ const GROUPS: SectionGroup[] = [
       { id: 'messages', label: 'Messages', icon: MessageIcon, component: Messages },
       { id: 'updates', label: 'Updates', icon: DownloadIcon, component: Updates },
       { id: 'backups', label: 'Backups and logs', icon: BackupsIcon, component: BackupsAndLogs },
-      { id: 'notifications', label: 'Notifications', icon: BellIcon, component: Notifications },
+      { id: 'hooks', label: 'Hooks', icon: HookIcon, component: Hooks },
       { id: 'accounts', label: 'Accounts', icon: KeyIcon, component: Accounts },
     ],
   },

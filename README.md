@@ -3,8 +3,8 @@
 Runs a DayZ server on Linux in Docker and manages it through a web UI:
 install and update through SteamCMD, start and stop, crash recovery, planned restarts for the
 schedule and for game and mod updates with in-game warnings, RCon, players with bans, whitelist,
-priority queue and scheduled messages, world backups and wipes, an event history with Discord
-notifications, crash reports, a log file viewer, performance charts, a config editor, per-mod economy files, config checks and config
+priority queue and scheduled messages, world backups and wipes, an event history, hooks to Discord
+and other web services with a kill feed and a live status message, crash reports, a log file viewer, performance charts, a config editor, per-mod economy files, config checks and config
 packages to carry a tested setup from one instance to another.
 
 One instance is two containers that share one data volume; a second volume holds the manager's own
@@ -90,7 +90,8 @@ service mounts, so the game process, which runs mods and their scripts, cannot r
 | --- | --- |
 | `/secrets/secrets.json` | Accounts from the setup wizard: Steam account, Steam Web API key, in-game admin password and a salted scrypt hash of the manager password. Never exported, never sent to the browser. Its existence means the setup is done. |
 | `/secrets/session-key` | Signs the login cookies. Replaced when the manager password changes and on "sign out everywhere" (`POST /api/logout/all`), which signs every browser out. |
-| `instance.yaml` | Settings of this installation: name, player limit, join password, restarts, messages, updates, backups, notifications. Never exported. |
+| `/secrets/hooks.json` | The hooks, see below. Here because their URLs carry tokens. Never exported, URLs and secrets never sent to the browser. |
+| `instance.yaml` | Settings of this installation: name, player limit, join password, restarts, messages, updates, backups. Never exported. Keys this version does not know are dropped when it is read and are gone from the file with the next save. |
 | `events.jsonl` | Event history: starts, stops, restarts, crashes, failed starts, updates, backups, restores, imports, kicks, bans, unbans, wipes, low disk space. The newest 500. |
 | `metrics.jsonl` | One sample a minute of players, CPU load and memory, seven days, see below. |
 | `players.json` | Players who have been on the server, see below. |
@@ -212,15 +213,54 @@ While the server is wanted (started and not stopped on purpose), the manager kee
 - A stop that fails while the game still runs leaves everything as it was: the game stays
   supervised and wanted.
 
-### Events and notifications
+### Events
 
 Starts, stops, restarts, crashes, failed starts, updates, failed updates, backups, restores,
 package imports, low disk space (`disk-low`, once until the space has recovered), and the admin
 actions kick, ban, unban and wipe are kept in the event history.
-Players joining and leaving are not. With `notifications.discordWebhook` set, the event
-types listed in `notifications.events` are also posted to that Discord channel. When the history
-cannot be written, for instance on a full disk, it lives on in memory and the notifications still
-go out; the write failure is logged once.
+Players joining, leaving and dying are not. When the history cannot be written, for instance on a
+full disk, it lives on in memory and the hooks still get every event; the write failure is logged
+once.
+
+### Hooks
+
+Config → Hooks sends events to other services as they happen, through any number of hooks, each
+with its own events. A hook can subscribe to every event type of the history and to
+`player-joined`, `player-left` (from RCon) and `player-killed` (from the admin log, see below).
+
+- **Discord** posts an embed to a Discord webhook: the event as title, its text, a colour by
+  severity (green good, amber warning, red failure, grey otherwise), the server name and the time.
+  It never mentions anyone.
+- **Webhook** posts JSON to any `http`/`https` URL, with `User-Agent: dayz-server-manager`:
+
+  ```json
+  { "event": "player-killed", "text": "Ann was killed by Bob with M4-A1 from 120 m",
+    "at": "2026-12-01T12:00:00.000Z", "instance": "My Server",
+    "data": { "victim": "Ann", "killer": "Bob", "weapon": "M4-A1", "distance": 120.46 } }
+  ```
+
+  `data` holds structured fields where there are any: `name` and `guid` of the player for joins,
+  leaves, kicks and bans, `scope` for a wipe, `backup` and `parts` for a restore, `build` or `mods`
+  for an update. Never an IP address. With a secret set, `X-Signature-256: sha256=<hex>` is the
+  HMAC-SHA256 of the raw body with the secret.
+- **Delivery**: each hook has its own queue (the oldest of more than 100 waiting requests is
+  dropped) and sends one request at a time, with a 10 s timeout and up to three attempts: again
+  after no answer, a 5xx, or a 429 after the time it asks for. Redirects are not followed. The
+  list shows each hook's last delivery since the manager started, and "Send test" sends a test
+  event (`"event": "test"`) through the normal path.
+- **Live status message** (Discord): one message the manager creates and then edits, at most once
+  a minute and only when it changed: the server name, state, players, game build and the next
+  planned restart with its reasons. When the message was deleted in Discord, a new one is created.
+  Its id is kept with the hook; a new URL starts a new message. Stopping the manager sends nothing.
+- **Kill feed**: while a hook subscribes to `player-killed`, the manager follows the newest
+  admin log (`profiles/*.ADM`, written with `-adminlog`) of the running server every 5 seconds for
+  player deaths: killed by a player (with weapon and distance), killed by infected or animals,
+  died otherwise, suicide. Positions and IDs are never sent. This is the only game log the manager
+  parses.
+
+API: `GET /api/hooks`, `POST /api/hooks`, `PUT /api/hooks/<id>` (left-out fields stay, an empty
+`secret` removes it), `DELETE /api/hooks/<id>`, `POST /api/hooks/<id>/test`. A hook is returned
+with the host of its URL and `secretSet`, never with the URL or the secret.
 
 ### Crash reports
 
@@ -408,7 +448,8 @@ npm run dev      # UI with hot reload against the running manager container
 Backend: TypeScript on Node 24 with Fastify, in `src/`. UI: React with Vite, in `ui/`.
 Runner: one dependency-free JavaScript file with JSDoc types, `runner/runner.mjs`, with its own
 Dockerfile; `npm test` and `npm run typecheck` cover it.
-The API contract is `src/shared/types.ts`, the config schema `src/config/schema.ts`.
+The API contract is `src/shared/types.ts` and, for hooks, `src/shared/hooks.ts`; the config schema
+is `src/config/schema.ts`.
 
 Linux specifics the manager takes care of: mod files must be lowercase, and the BattlEye
 config is `beserver_x64.cfg` in lowercase. Archives are written and unpacked with GNU tar, which

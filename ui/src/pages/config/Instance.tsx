@@ -1,27 +1,8 @@
 import { useState } from 'react';
 import { DEFAULT_INSTANCE } from '../../../../src/config/defaults';
 import { restartMessage } from '../../../../src/shared/restart';
-import { EVENT_TYPES, type EventType } from '../../../../src/shared/types';
-import { api } from '../../api';
-import {
-  Badge,
-  Banner,
-  Button,
-  Card,
-  Check,
-  Chip,
-  Field,
-  Fields,
-  FormSection,
-  IconButton,
-  Loading,
-  NumberInput,
-  numberError,
-  SettingsForm,
-  Toggle,
-} from '../../components';
-import { useAction, useConfig } from '../../hooks';
-import { BackupsIcon, BellIcon, DownloadIcon, PlusIcon, RestartIcon, TrashIcon } from '../../icons';
+import { Button, Card, Chip, Field, Fields, FormSection, IconButton, Loading, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
+import { BackupsIcon, DownloadIcon, PlusIcon, RestartIcon, TrashIcon } from '../../icons';
 import { useInstanceForm, type FormSpec } from './form';
 
 const LOADING = (
@@ -306,102 +287,5 @@ export function BackupsAndLogs() {
         </Field>
       </FormSection>
     </SettingsForm>
-  );
-}
-
-// --- Notifications -------------------------------------------------------------
-
-interface NotificationForm {
-  discordWebhook: string;
-  events: EventType[];
-}
-
-function webhookProblem(url: string): string | undefined {
-  if (!url) return undefined;
-  return URL.canParse(url) && /^https?:$/.test(new URL(url).protocol) ? undefined : 'Expected a web address starting with https://';
-}
-
-const NOTIFICATIONS: FormSpec<NotificationForm> = {
-  read: ({ notifications }) => ({ discordWebhook: notifications.discordWebhook, events: notifications.events }),
-  write: (form, instance) => ({ ...instance, notifications: { discordWebhook: form.discordWebhook.trim(), events: form.events } }),
-  problems: (form) => ({ discordWebhook: webhookProblem(form.discordWebhook.trim()) }),
-};
-
-export function Notifications() {
-  const form = useInstanceForm(NOTIFICATIONS);
-  const { config } = useConfig();
-  const { draft, problems, patch } = form;
-  if (!draft || !config) return LOADING;
-  const saved = config.instance.notifications.discordWebhook;
-
-  return (
-    <SettingsForm
-      title="Notifications"
-      icon={BellIcon}
-      className="settings"
-      dirty={form.dirty}
-      invalid={form.invalid}
-      pending={form.pending}
-      onSave={form.save}
-      onDiscard={form.discard}
-    >
-      <FormSection title="Discord">
-        <Field
-          label="Webhook URL"
-          help="Empty turns notifications off. Discord creates one under the channel's settings → Integrations → Webhooks."
-          error={problems.discordWebhook}
-          width="l"
-        >
-          <input
-            type="url"
-            placeholder="https://discord.com/api/webhooks/…"
-            value={draft.discordWebhook}
-            onChange={(event) => patch({ discordWebhook: event.target.value })}
-          />
-        </Field>
-        <NotificationTest webhook={saved} changed={draft.discordWebhook.trim() !== saved} />
-      </FormSection>
-
-      <FormSection title="Events">
-        <fieldset className="checks" aria-label="Events to send">
-          {EVENT_TYPES.map((type) => (
-            <Check
-              key={type}
-              label={type}
-              checked={draft.events.includes(type)}
-              onChange={(checked) =>
-                patch({
-                  events: checked
-                    ? EVENT_TYPES.filter((other) => other === type || draft.events.includes(other))
-                    : draft.events.filter((other) => other !== type),
-                })
-              }
-            />
-          ))}
-        </fieldset>
-      </FormSection>
-    </SettingsForm>
-  );
-}
-
-/** Sends a test message through the saved webhook. */
-function NotificationTest({ webhook, changed }: { webhook: string; changed: boolean }) {
-  const [result, setResult] = useState<{ ok: boolean; error: string | null }>();
-  const { run, pending } = useAction();
-
-  return (
-    <>
-      <div className="row">
-        <Button
-          disabled={pending || changed || !webhook}
-          title={changed ? 'Save the webhook first' : undefined}
-          onClick={() => void run(async () => setResult(await api.testNotification()))}
-        >
-          Send test
-        </Button>
-        {!changed && result?.ok && <Badge tone="ok">Sent</Badge>}
-      </div>
-      {!changed && result?.error && <Banner kind="error">{result.error}</Banner>}
-    </>
   );
 }
