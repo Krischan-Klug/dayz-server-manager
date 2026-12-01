@@ -3,7 +3,7 @@ import { EVENT_TYPES, type InstanceConfig } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { Badge, Banner, Button, Card, Check, Field, Help, IconButton, Loading, SettingsForm } from '../../components';
 import { useAction, useLoad } from '../../hooks';
-import { PlusIcon, TrashIcon } from '../../icons';
+import { BackupsIcon, BellIcon, DownloadIcon, PlusIcon, RestartIcon, ServerIcon, TrashIcon } from '../../icons';
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -35,7 +35,7 @@ export function General() {
   if (!draft) return LOADING;
 
   return (
-    <SettingsForm title="General" className="settings" dirty={dirty} pending={pending} onSave={() => void save(draft)}>
+    <SettingsForm title="General" icon={ServerIcon} className="settings" dirty={dirty} pending={pending} onSave={() => void save(draft)}>
       <div className="form-grid">
         <Field label="Server name">
           <input value={draft.name} onChange={(event) => patch({ name: event.target.value })} />
@@ -45,6 +45,9 @@ export function General() {
         </Field>
         <Field label="Join password" help="Empty means anyone can join.">
           <input autoComplete="off" value={draft.password} onChange={(event) => patch({ password: event.target.value })} />
+        </Field>
+        <Field label="Logs to keep" help="Logs and crash dumps of this many server starts are kept. Older ones are deleted before each start.">
+          <input type="number" min={1} value={draft.keepLogs} onChange={(event) => patch({ keepLogs: event.target.valueAsNumber })} />
         </Field>
       </div>
       <Check
@@ -81,6 +84,7 @@ export function Restarts() {
   return (
     <SettingsForm
       title="Restarts"
+      icon={RestartIcon}
       className="settings"
       dirty={dirty || warnText !== minutesText(saved.restart.warnMinutes)}
       pending={pending}
@@ -131,7 +135,7 @@ export function Updates() {
   const patchUpdates = (changes: Partial<InstanceConfig['updates']>) => patch({ updates: { ...updates, ...changes } });
 
   return (
-    <SettingsForm title="Updates" className="settings" dirty={dirty} pending={pending} onSave={() => void save(draft)}>
+    <SettingsForm title="Updates" icon={DownloadIcon} className="settings" dirty={dirty} pending={pending} onSave={() => void save(draft)}>
       <div className="form-grid">
         <Field label="Check every (minutes)">
           <input type="number" min={2} value={updates.checkMinutes} onChange={(event) => patchUpdates({ checkMinutes: event.target.valueAsNumber })} />
@@ -163,9 +167,9 @@ export function Backups() {
   const { backup } = draft;
 
   return (
-    <SettingsForm title="Backups" className="settings" dirty={dirty} pending={pending} onSave={() => void save(draft)}>
+    <SettingsForm title="Backups" icon={BackupsIcon} className="settings" dirty={dirty} pending={pending} onSave={() => void save(draft)}>
       <div className="form-grid">
-        <Field label="Backups to keep">
+        <Field label="Automatic backups to keep" help="Counts the backups of planned restarts and those taken before a restore. Manual and uploaded backups stay until deleted.">
           <input type="number" min={1} value={backup.keep} onChange={(event) => patch({ backup: { ...backup, keep: event.target.valueAsNumber } })} />
         </Field>
       </div>
@@ -186,7 +190,7 @@ export function Notifications() {
     patch({ notifications: { ...notifications, ...changes } });
 
   return (
-    <SettingsForm title="Notifications" className="settings" dirty={dirty} pending={pending} onSave={() => void save(draft)}>
+    <SettingsForm title="Notifications" icon={BellIcon} className="settings" dirty={dirty} pending={pending} onSave={() => void save(draft)}>
       <Field
         label="Discord webhook URL"
         help="Empty turns notifications off. Discord creates one under the channel's settings → Integrations → Webhooks."

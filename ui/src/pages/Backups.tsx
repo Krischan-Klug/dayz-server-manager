@@ -1,20 +1,50 @@
+import { useRef, useState } from 'react';
+import { mapOf } from '../../../src/shared/missions';
+import type { Backup, BackupManifest, BackupPart, BackupReason, ServerConfig } from '../../../src/shared/types';
 import { api } from '../api';
-import { Button, Card, Empty, formatBytes, formatDateTime, Loading } from '../components';
-import { useConfirm, type ConfirmRequest } from '../confirm';
-import { useAction, useLoad, useStatus } from '../hooks';
-import { BackupsIcon, DownloadIcon, PlusIcon } from '../icons';
+import { Badge, Button, Card, Check, Empty, formatBytes, formatDateTime, Loading } from '../components';
+import { Dialog, useConfirm } from '../confirm';
+import { useAction, useLoad, useServerOperation, useStatus } from '../hooks';
+import { BackupsIcon, DownloadIcon, PlusIcon, UploadIcon } from '../icons';
+
+const REASONS: Record<BackupReason, string> = {
+  restart: 'Restart',
+  manual: 'Manual',
+  'before-restore': 'Before restore',
+  upload: 'Upload',
+};
+
+const PARTS: Record<BackupPart, string> = {
+  world: 'World and players',
+  profiles: 'Mod data',
+  access: 'Bans and whitelist',
+};
+
+const modIds = (mods: { id: string }[]) => mods.map((mod) => mod.id).join();
 
 export function Backups() {
   const status = useStatus();
   const { data: backups, reload } = useLoad(api.backups);
+  const { data: config } = useLoad(api.config);
   const { run, pending } = useAction();
+  const operation = useServerOperation(() => void reload());
   const confirm = useConfirm();
-  const stopped = status?.state === 'stopped' && !status.busy;
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [restoring, setRestoring] = useState<Backup>();
+  const busy = pending || operation.running || Boolean(status?.busy);
 
-  const act = async (action: () => Promise<unknown>, message: string, question?: ConfirmRequest) => {
-    if (question && !(await confirm(question))) return;
-    await run(action, message);
-    await reload();
+  const act = async (action: () => Promise<unknown>, message: string) => {
+    if (await run(action, message)) await reload();
+  };
+
+  const remove = async (backup: Backup) => {
+    const confirmed = await confirm({
+      title: 'Delete this backup?',
+      message: <code>{backup.name}</code>,
+      action: 'Delete',
+      danger: true,
+    });
+    if (confirmed) await act(() => api.deleteBackup(backup.name), 'Backup deleted');
   };
 
   return (
@@ -26,12 +56,26 @@ export function Backups() {
           <a className="button ghost" href="#/config/backups">
             Settings
           </a>
-          <Button variant="primary" icon={PlusIcon} disabled={pending} onClick={() => void act(api.createBackup, 'Backup created')}>
+          <Button icon={UploadIcon} disabled={busy} onClick={() => fileInput.current?.click()}>
+            Upload
+          </Button>
+          <Button variant="primary" icon={PlusIcon} disabled={busy} onClick={() => void act(api.createBackup, 'Backup created')}>
             Create backup
           </Button>
         </>
       }
     >
+      <input
+        ref={fileInput}
+        type="file"
+        accept=".gz,.tgz,application/gzip"
+        hidden
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (file) void act(() => api.uploadBackup(file), 'Backup uploaded');
+        }}
+      />
       {!backups ? (
         <Loading />
       ) : backups.length === 0 ? (
@@ -42,6 +86,9 @@ export function Backups() {
             <thead>
               <tr>
                 <th>Created</th>
+                <th>Reason</th>
+                <th>Mission</th>
+                <th>Game build</th>
                 <th className="num">Size</th>
                 <th />
               </tr>
@@ -50,39 +97,25 @@ export function Backups() {
               {backups.map((backup) => (
                 <tr key={backup.name}>
                   <td>{formatDateTime(backup.createdAt)}</td>
+                  <td>
+                    <BackupBadges manifest={backup.manifest} />
+                  </td>
+                  <td>{backup.manifest?.mission ?? '–'}</td>
+                  <td className="mono">{backup.manifest?.gameBuild ?? '–'}</td>
                   <td className="num">{formatBytes(backup.size)}</td>
                   <td className="actions">
-                    <a className="button ghost" href={api.backupUrl(backup.name)}>
-                      <DownloadIcon />
-                      Download
-                    </a>
-                    <Button
-                      variant="ghost"
-                      disabled={pending || !stopped}
-                      title={stopped ? undefined : 'The server must be stopped for this'}
-                      onClick={() =>
-                        void act(() => api.restoreBackup(backup.name), 'Backup restored', {
-                          title: 'Restore this backup?',
-                          message: `The world state is replaced with the backup from ${formatDateTime(backup.createdAt)}. The current state is lost.`,
-                          action: 'Restore',
-                          danger: true,
-                        })
-                      }
-                    >
-                      Restore
-                    </Button>
-                    <Button
-                      variant="ghost-danger"
-                      disabled={pending}
-                      onClick={() =>
-                        void act(() => api.deleteBackup(backup.name), 'Backup deleted', {
-                          title: 'Delete this backup?',
-                          message: `The backup from ${formatDateTime(backup.createdAt)} is deleted permanently.`,
-                          action: 'Delete',
-                          danger: true,
-                        })
-                      }
-                    >
+                    {backup.manifest && (
+                      <>
+                        <Button variant="ghost" disabled={busy} onClick={() => setRestoring(backup)}>
+                          Restore
+                        </Button>
+                        <a className="button ghost" href={api.backupUrl(backup.name)}>
+                          <DownloadIcon />
+                          Download
+                        </a>
+                      </>
+                    )}
+                    <Button variant="ghost-danger" disabled={busy} onClick={() => void remove(backup)}>
                       Delete
                     </Button>
                   </td>
@@ -92,6 +125,91 @@ export function Backups() {
           </table>
         </div>
       )}
+      {restoring && config && (
+        <RestoreDialog
+          backup={restoring}
+          config={config}
+          installedBuild={status?.updates.game.installed ?? null}
+          running={status?.state !== 'stopped'}
+          onClose={() => setRestoring(undefined)}
+          onRestore={(parts) => {
+            setRestoring(undefined);
+            void operation.start(() => api.restoreBackup(restoring.name, { parts }), 'Backup restored');
+          }}
+        />
+      )}
     </Card>
+  );
+}
+
+function BackupBadges({ manifest }: { manifest: BackupManifest | null }) {
+  if (!manifest) {
+    return (
+      <Badge tone="error" title="No valid backup.json; it can only be deleted">
+        Invalid
+      </Badge>
+    );
+  }
+  return (
+    <span className="row">
+      <Badge tone="muted">{REASONS[manifest.reason]}</Badge>
+      {manifest.live && (
+        <Badge tone="warn" title="Taken while the game was running">
+          Live
+        </Badge>
+      )}
+    </span>
+  );
+}
+
+interface RestoreDialogProps {
+  backup: Backup;
+  config: ServerConfig;
+  installedBuild: string | null;
+  running: boolean;
+  onClose: () => void;
+  onRestore: (parts: BackupPart[]) => void;
+}
+
+function RestoreDialog({ backup, config, installedBuild, running, onClose, onRestore }: RestoreDialogProps) {
+  const manifest = backup.manifest!;
+  const { content } = config;
+  const otherMap = mapOf(manifest.mission) !== mapOf(content.mission);
+  const [parts, setParts] = useState(manifest.parts.filter((part) => !(part === 'world' && otherMap)));
+  const toggle = (part: BackupPart, on: boolean) => setParts(manifest.parts.filter((other) => (other === part ? on : parts.includes(other))));
+
+  const differs = [
+    manifest.gameBuild !== installedBuild && 'game build',
+    modIds(manifest.mods) !== modIds([...content.mods, ...content.serverMods]) && 'mod list',
+  ].filter(Boolean);
+
+  return (
+    <Dialog title="Restore backup" onClose={onClose}>
+      <p className="dialog-message">
+        {formatDateTime(backup.createdAt)}, {manifest.mission}
+      </p>
+      <fieldset className="checks single">
+        {manifest.parts.map((part) => (
+          <Check
+            key={part}
+            label={PARTS[part]}
+            checked={parts.includes(part)}
+            disabled={part === 'world' && otherMap}
+            onChange={(on) => toggle(part, on)}
+          />
+        ))}
+      </fieldset>
+      {otherMap && <p className="hint">The world is from another map and cannot be restored here.</p>}
+      {differs.length > 0 && <p className="warn-text">Made with a different {differs.join(' and ')}.</p>}
+      <p className="hint">{running ? 'Stops the server, saves the current state as a backup, restores, starts again.' : 'Saves the current state as a backup, then restores.'}</p>
+      <div className="row right">
+        <Button data-autofocus onClick={onClose}>
+          Cancel
+        </Button>
+        <Button variant="danger" disabled={parts.length === 0} onClick={() => onRestore(parts)}>
+          Restore
+        </Button>
+      </div>
+    </Dialog>
   );
 }

@@ -139,6 +139,37 @@ export const useStatus = () => useContext(StatusContext).status;
 /** Fetches the status right away, e.g. after an action changed it. */
 export const useRefreshStatus = () => useContext(StatusContext).refresh;
 
+/**
+ * Starts a server operation that runs on in the background, such as a restore. Once the server is
+ * idle again, its outcome shows as a notification and `done` runs.
+ */
+export function useServerOperation(done: () => void) {
+  const status = useStatus();
+  const refresh = useRefreshStatus();
+  const notify = useNotify();
+  const { run, pending } = useAction();
+  /** The success message of the operation that runs */
+  const [running, setRunning] = useState<string>();
+  const doneRef = useRef(done);
+  doneRef.current = done;
+
+  useEffect(() => {
+    if (!running || !status || status.busy) return;
+    setRunning(undefined);
+    notify(status.lastError ?? running, status.lastError ? 'error' : 'ok');
+    doneRef.current();
+  }, [running, status, notify]);
+
+  const start = async (action: () => Promise<unknown>, success: string) => {
+    if (!(await run(action))) return;
+    // The operation has started once the request returns; the next status shows it busy or done.
+    await refresh();
+    setRunning(success);
+  };
+
+  return { start, running: pending || running !== undefined };
+}
+
 // --- Live log --------------------------------------------------------------
 
 /** Keeps the newest `limit` entries of each source, like the server does. */

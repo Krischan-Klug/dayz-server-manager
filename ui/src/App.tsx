@@ -78,7 +78,7 @@ function Login({ onLogin }: { onLogin: () => void }) {
   return (
     <div className="center">
       <form className="card login" onSubmit={submit}>
-        <h1>DayZ Manager</h1>
+        <h1>DayZ Server Manager</h1>
         <Field label="Password">
           <input
             type="password"
@@ -109,7 +109,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
       <div className="shell">
         <aside className="sidebar">
           <div className="brand">
-            <strong>DayZ Manager</strong>
+            <strong>DayZ Server Manager</strong>
             <span>{config?.instance.name ?? ' '}</span>
           </div>
           <nav aria-label="Main">

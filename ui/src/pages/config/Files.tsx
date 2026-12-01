@@ -4,7 +4,7 @@ import { api } from '../../api';
 import { Button, Card, Empty, formatBytes, IconButton, Loading } from '../../components';
 import { useConfirm } from '../../confirm';
 import { useAction, useLoad, useRouteQuery } from '../../hooks';
-import { PlusIcon, SaveIcon } from '../../icons';
+import { FileTreeIcon, PlusIcon, SaveIcon } from '../../icons';
 
 // The editor is by far the largest part of the UI, so it loads only when a file is opened.
 const CodeEditor = lazy(() => import('../../CodeEditor'));
@@ -60,7 +60,7 @@ export function Files() {
 
   return (
     <div className="files">
-      <Card title="Files" actions={<IconButton icon={PlusIcon} label="Create file" onClick={() => void create()} />}>
+      <Card title="Files" icon={FileTreeIcon} actions={<IconButton icon={PlusIcon} label="Create file" onClick={() => void create()} />}>
         <input type="search" aria-label="Filter files" placeholder="Filter" value={filter} onChange={(event) => setFilter(event.target.value)} />
         <div className="file-list">
           {!shown ? (

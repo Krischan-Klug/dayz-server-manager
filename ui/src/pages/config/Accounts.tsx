@@ -3,7 +3,7 @@ import type { Accounts as AccountsSummary, AccountsUpdate } from '../../../../sr
 import { api } from '../../api';
 import { Badge, Banner, Button, Card, CardHeader, Field, Help, Loading } from '../../components';
 import { messageOf, useLoad, useNotify } from '../../hooks';
-import { ExternalIcon } from '../../icons';
+import { ExternalIcon, KeyIcon } from '../../icons';
 
 export const MIN_PASSWORD_LENGTH = 8;
 
@@ -105,6 +105,7 @@ function AccountForm({ title, help, set, error, actions, onSubmit, children }: A
   return (
     <form className="card" onSubmit={submit}>
       <CardHeader
+        icon={KeyIcon}
         title={
           <>
             {title}

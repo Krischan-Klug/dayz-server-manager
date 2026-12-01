@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Backups } from '../backups.js';
 import { ConfigFiles } from '../config/files.js';
 import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from '../config/schema.js';
 import { ConfigStore } from '../config/store.js';
@@ -196,7 +195,7 @@ describe('ServerController', () => {
       store,
       files: new ConfigFiles(path.join(root, 'content/files'), serverDir, path.join(root, 'applied.json'), () => store.load().content.mission),
       steam,
-      backups: new Backups(path.join(root, 'backups'), serverDir),
+      backups: { create: async () => Promise.reject(new Error('no backups in these tests')) },
       log,
       record: (type, text) => events.push(`${type}: ${text}`),
       checkContent: () => [],
@@ -375,6 +374,41 @@ describe('ServerController', () => {
     expect(events.filter((event) => event.startsWith('crashed'))).toEqual([]);
     await controller.stop();
     rcon.close();
+  });
+
+  it('runs work with the server stopped and starts it again only when the work succeeded', async () => {
+    const { controller, host, events } = setup();
+    host.connect();
+    await controller.start();
+    const seen: string[] = [];
+    await controller.whileStopped('Restoring backup', async () => {
+      seen.push(`${controller.state} ${controller.status().activity} busy=${controller.busy}`);
+    });
+    expect(seen).toEqual(['stopped Restoring backup busy=true']);
+    expect(host.starts).toHaveLength(2);
+    expect(controller.state).toBe('starting');
+
+    await expect(controller.whileStopped('Restoring backup', async () => Promise.reject(new Error('broken')))).rejects.toThrow('broken');
+    expect(host.starts).toHaveLength(2);
+    expect(controller.status()).toMatchObject({ state: 'stopped', lastError: 'broken' });
+
+    // A stopped server stays stopped.
+    await controller.whileStopped('Applying config package', async () => {});
+    expect(host.starts).toHaveLength(2);
+    expect(events).toEqual(['started: Server started']);
+  });
+
+  it('deletes old logs before each start', async () => {
+    const { controller, host, serverDir } = setup();
+    for (let index = 1; index <= 25; index++) {
+      const file = path.join(serverDir, `error_${index}.log`);
+      fs.writeFileSync(file, '');
+      fs.utimesSync(file, index, index);
+    }
+    host.connect();
+    await controller.start();
+    expect(fs.readdirSync(serverDir).filter((name) => name.startsWith('error_'))).toHaveLength(DEFAULT_INSTANCE.keepLogs);
+    await controller.stop();
   });
 
   it('fails clearly while the server container is unreachable', async () => {

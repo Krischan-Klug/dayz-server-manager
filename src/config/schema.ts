@@ -36,6 +36,8 @@ export const instanceSchema = z.strictObject({
   password: z.string(),
   autoStart: z.boolean(),
   launchArgs: z.array(z.string()),
+  /** Logs and dumps of this many server starts are kept, per kind of file */
+  keepLogs: z.number().int().min(1),
   restart: z.strictObject({
     /** Local times, HH:MM */
     times: z.array(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Expected HH:MM')),
@@ -56,6 +58,7 @@ export const instanceSchema = z.strictObject({
   backup: z.strictObject({
     /** Create a backup on every planned restart */
     onRestart: z.boolean(),
+    /** Automatic backups to keep; manual and uploaded ones stay until deleted */
     keep: z.number().int().min(1),
   }),
   notifications: z.strictObject({
@@ -95,6 +98,7 @@ export const DEFAULT_INSTANCE: InstanceConfig = {
   password: '',
   autoStart: true,
   launchArgs: ['-adminlog', '-dologs', '-freezecheck'],
+  keepLogs: 20,
   restart: { times: ['04:00', '10:00', '16:00', '22:00'], warnMinutes: [15, 5, 1], message: 'Server restart in {minutes} min: {reason}.' },
   updates: { checkMinutes: 10, game: true, mods: true, restartDelayMinutes: 5 },
   backup: { onRestart: true, keep: 14 },

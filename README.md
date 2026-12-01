@@ -77,12 +77,12 @@ Everything an instance owns lives in its data volume (`/data`):
 | `instance.yaml` | Settings of this installation: name, player limit, join password, restarts, updates, notifications. Never exported. |
 | `secrets.json` | Accounts from the setup wizard: Steam account, Steam Web API key, in-game admin password and a salted scrypt hash of the manager password. Only the manager can read it; never exported, never sent to the browser. Its existence means the setup is done. |
 | `session-key` | Signs the login cookies. Replaced when the manager password changes, which signs every browser out. |
-| `events.jsonl` | Event history: starts, stops, restarts, crashes, updates, backups, imports. The newest 500. |
+| `events.jsonl` | Event history: starts, stops, restarts, crashes, updates, backups, restores, imports. The newest 500. |
 | `content/content.yaml` | What the server is: mission, mods, `serverDZ.cfg` entries. |
 | `content/files/` | Our versions of mission files (`mpmissions/<mission>/...`). Only what differs from a plain installation. |
 | `applied-files.json` | The mission files the last start copied onto the server. |
 | `packages/` | Config packages: the history of the configuration, and the exports. |
-| `backups/` | World backups (`storage_*` and `profiles/`). |
+| `backups/` | World backups: world state, mod data and access lists, see below. |
 | `server/` | The DayZ server installation, including Workshop downloads and `profiles/`. |
 | `runner-token`, `rcon-password` | Secrets the two containers share, created on first start. `RCON_PASSWORD` replaces the second. |
 
@@ -143,23 +143,79 @@ minutes.
 
 ### Events and notifications
 
-Starts, stops, restarts, crashes, updates, failed updates, backups and package imports are kept in
-the event history. With `notifications.discordWebhook` set, the event types listed in
+Starts, stops, restarts, crashes, updates, failed updates, backups, restores and package imports
+are kept in the event history. With `notifications.discordWebhook` set, the event types listed in
 `notifications.events` are also posted to that Discord channel.
+
+### World backups
+
+A backup is one `.tar.gz`, independent of the mission folder's name:
+
+```
+backup.json          manifest, first entry: format, createdAt, reason, live, instance,
+                     mission, gameBuild, mods, parts
+world/storage_<n>/…  every storage_* folder of the current mission: world, players, mod data
+profiles/…           mod data and config, without logs and dumps
+access/…             ban.txt, whitelist.txt, priority.txt, battleye/bans.txt, those that exist
+```
+
+- **Reasons**: `restart` (a planned restart, with `backup.onRestart`), `manual`, `before-restore`
+  and `upload`. `live` marks a backup taken while the game was running, so files may have been
+  mid-write; restart backups are taken with the game stopped.
+- **Retention**: `backup.keep` counts only the automatic ones (`restart`, `before-restore`). Manual
+  and uploaded backups stay until deleted.
+- **Upload**: the archive is streamed to disk and every entry is checked before anything is
+  unpacked: only the layout above, no absolute paths, no `..`, no links or special files, within
+  size limits. It is then listed as `upload`, its other fields kept. An archive without a valid
+  `backup.json` is listed as invalid and can only be deleted.
+- **Restore** is one operation with a choice of the parts the backup contains: `world` (world and
+  players), `profiles` (mod data), `access` (bans and whitelist). A running game is stopped
+  cleanly, the current state is saved as a `before-restore` backup, the parts are restored, and the
+  game starts again only if it ran and the restore succeeded. After a failure the safety backup
+  holds the previous state.
+  - `world` replaces the current mission's `storage_*` folders. It is refused when the backup is
+    from another map (the part of the mission name after the last dot); another mission folder on
+    the same map is fine.
+  - `profiles` replaces each top-level entry of the backup's `profiles/` as a whole and leaves the
+    other entries alone.
+  - `access` overwrites the lists.
 
 ### Config packages
 
-A package carries the whole configuration: `content.yaml`, and below `files/` the content's
-mission files and a snapshot of the `profiles/` config files as they are on the server. On the
-Export / Import page, export one on a dev instance and import it on production: the manager shows
-what would be added, changed and removed, and applies it only after confirmation. The previous
-configuration is saved to the history first.
+A package carries the whole configuration:
 
-Applying replaces `content.yaml` and the content's mission files, and writes the package's
-`profiles/` files onto the server. Files in `profiles/` that the package does not contain stay, as
-the target server's mods and admins created them; for `profiles/` the preview therefore lists only
-added and changed files. Keys of `content.yaml` this version does not know are ignored, so packages
-of older and newer versions stay importable.
+```
+manifest.json   first entry: format, createdAt, label, instance, managerVersion, gameBuild,
+                mission, mods. Missing in packages of older versions, whose origin is unknown.
+content.yaml    mission, mods, serverDZ.cfg entries
+files/…         laid out like the server folder: the content's mission files and a snapshot of
+                the profiles/ config files as they are on the server
+```
+
+On the Export / Import page, export one on a dev instance and import it on production. Uploads
+are checked entry by entry like backups. The preview shows what applying would change: the
+mission, added and removed mods and a changed load order, each serverDZ.cfg entry with its old and
+new value, the mission files added, changed and removed, and the `profiles/` files added and
+changed; a changed text file can be compared side by side. A different game build is pointed out.
+
+`profiles/` mixes configuration with data that belongs to the instance, such as player files,
+admin lists and mod databases. Of its files only the chosen ones are taken over, by default the
+added ones; files the package does not contain are never removed. Mission files and settings are
+always applied as a whole.
+
+Applying is one operation: a running game is stopped cleanly, the current configuration is saved
+to the history as `before-import`, the package applied and the game started again. When the
+mission changes to another folder on the same map, "Keep the current world" moves the `storage_*`
+folders to the new mission folder if it has none; on another map the world stays where it is.
+Keys of `content.yaml` this version does not know are ignored, so packages of older and newer
+versions stay importable.
+
+### Logs
+
+The game and mods write logs and dumps on every start: `.RPT`, `.ADM`, `.log` and `.mdmp` in
+`profiles/`, and an `error_*.log` in the server folder. Before each start the manager deletes the
+older ones: of every kind of file (the same name with other numbers), the newest `keepLogs`
+(Config → General, default 20) stay, by modification time.
 
 ### Economy files
 
@@ -222,7 +278,8 @@ Dockerfile; `npm test` and `npm run typecheck` cover it.
 The API contract is `src/shared/types.ts`, the config schema `src/config/schema.ts`.
 
 Linux specifics the manager takes care of: mod files must be lowercase, and the BattlEye
-config is `beserver_x64.cfg` in lowercase.
+config is `beserver_x64.cfg` in lowercase. Archives are written and unpacked with GNU tar, which
+the manager image contains; the manager checks every entry itself before unpacking.
 
 ## License
 

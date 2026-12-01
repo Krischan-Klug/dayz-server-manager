@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
 import { useRoute } from '../hooks';
+import { BackupsIcon, BellIcon, ChestIcon, DownloadIcon, FileTreeIcon, GamepadIcon, KeyIcon, RestartIcon, ServerIcon, type Icon } from '../icons';
 import { Accounts } from './config/Accounts';
 import { Economy } from './config/Economy';
 import { Files } from './config/Files';
@@ -9,6 +10,8 @@ import { Backups, General, Notifications, Restarts, Updates } from './config/Ins
 interface Section {
   id: string;
   label: string;
+  /** The same icon heads the section's cards */
+  icon: Icon;
   component: ComponentType;
 }
 
@@ -17,20 +20,20 @@ const GROUPS: { label: string; sections: Section[] }[] = [
   {
     label: 'Instance',
     sections: [
-      { id: 'general', label: 'General', component: General },
-      { id: 'restarts', label: 'Restarts', component: Restarts },
-      { id: 'updates', label: 'Updates', component: Updates },
-      { id: 'backups', label: 'Backups', component: Backups },
-      { id: 'notifications', label: 'Notifications', component: Notifications },
-      { id: 'accounts', label: 'Accounts', component: Accounts },
+      { id: 'general', label: 'General', icon: ServerIcon, component: General },
+      { id: 'restarts', label: 'Restarts', icon: RestartIcon, component: Restarts },
+      { id: 'updates', label: 'Updates', icon: DownloadIcon, component: Updates },
+      { id: 'backups', label: 'Backups', icon: BackupsIcon, component: Backups },
+      { id: 'notifications', label: 'Notifications', icon: BellIcon, component: Notifications },
+      { id: 'accounts', label: 'Accounts', icon: KeyIcon, component: Accounts },
     ],
   },
   {
     label: 'Content',
     sections: [
-      { id: 'game', label: 'Game settings', component: GameSettings },
-      { id: 'files', label: 'Files', component: Files },
-      { id: 'economy', label: 'Economy', component: Economy },
+      { id: 'game', label: 'Game settings', icon: GamepadIcon, component: GameSettings },
+      { id: 'files', label: 'Files', icon: FileTreeIcon, component: Files },
+      { id: 'economy', label: 'Economy', icon: ChestIcon, component: Economy },
     ],
   },
 ];
@@ -55,6 +58,7 @@ export function Config() {
                 className={candidate === section ? 'active' : ''}
                 aria-current={candidate === section ? 'page' : undefined}
               >
+                <candidate.icon />
                 {candidate.label}
               </a>
             ))}

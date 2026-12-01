@@ -122,6 +122,13 @@ code,
   padding: var(--space-1) var(--space-2) 0;
 }
 
+/* The name stays on one line; it fits the sidebar at body size. */
+.brand strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .brand span {
   min-height: 1.45em;
   color: var(--muted);
@@ -147,7 +154,8 @@ code,
   text-decoration: none;
 }
 
-.sidebar nav .icon {
+.sidebar nav .icon,
+.subnav .icon {
   font-size: 16px;
 }
 
@@ -435,6 +443,10 @@ fieldset.checks {
   padding: 0;
   border: 0;
   min-width: 0;
+}
+
+fieldset.checks.single {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 fieldset.checks legend {
@@ -910,16 +922,72 @@ summary {
   color: var(--tone);
 }
 
-.diff.added {
+.diff .added {
   --tone: var(--ok);
 }
 
-.diff.changed {
+.diff .changed {
   --tone: var(--warn);
 }
 
-.diff.removed {
+.diff .removed {
   --tone: var(--danger);
+}
+
+.diff-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.diff-group h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-label);
+}
+
+/* Row actions inside lists stay as low as the text. */
+.diff .button,
+.profile-folder .button {
+  height: 22px;
+  padding: 0 var(--space-2);
+}
+
+.profile-folders {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.profile-folder ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding-left: 26px;
+  list-style: none;
+}
+
+.profile-folder li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.compare {
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+}
+
+.compare-labels {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  color: var(--muted);
+  font-size: var(--fs-label);
 }
 
 /* --- Overview ------------------------------------------------------------ */
@@ -1272,6 +1340,10 @@ details.check-row[open] > summary::before {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: 0 16px 48px rgb(0 0 0 / 55%);
+}
+
+.dialog.wide {
+  width: min(1200px, calc(100vw - 32px));
 }
 
 .dialog[open] {

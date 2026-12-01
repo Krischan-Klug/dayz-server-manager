@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { scanTar, tar } from '../archives.js';
 import { Packages } from '../packages.js';
 import { renderServerCfg } from '../server/cfg.js';
+import type { Downtime } from '../server/controller.js';
 import { ConfigFiles } from './files.js';
 import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from './schema.js';
 import { ConfigStore, readContent } from './store.js';
@@ -164,54 +167,166 @@ describe('ConfigFiles', () => {
 describe('Packages', () => {
   const store = () => new ConfigStore(at('instance.yaml'), at('content/content.yaml'));
   const files = () => new ConfigFiles(at('content/files'), at('install'), at('applied.json'), () => store().load().content.mission);
-  const packages = () => new Packages(at('content'), files(), at('packages'), at('staging'));
+  let events: string[];
+  const packages = () =>
+    new Packages({
+      contentDir: at('content'),
+      serverDir: at('install'),
+      files: files(),
+      dir: at('packages'),
+      stagingDir: at('staging'),
+      origin: () => ({ instance: 'Dev', mission: store().load().content.mission, gameBuild: '100', mods: [{ id: '1', name: 'cf', title: 'CF' }] }),
+      managerVersion: '1.2.3',
+      record: (type, line) => events.push(`${type}: ${line}`),
+    });
   const mission = 'content/files/mpmissions/m';
+  const stageLatest = async () => packages().stage(packages().fileOf((await packages().list())[0]!.name));
 
-  it('carries the configuration to another state: stage shows the difference, apply takes it over and keeps history', async () => {
-    // A hand-written, partial content.yaml is valid: missing keys come from the defaults.
+  /** Runs the task like the controller: stops a running game, starts it again only after success. */
+  const fakeServer = (running: boolean) => {
+    const steps: string[] = [];
+    const server: Downtime = {
+      async whileStopped(activity, task) {
+        if (running) steps.push('stop');
+        steps.push(activity);
+        await task();
+        if (running) steps.push('start');
+      },
+    };
+    return { server, steps };
+  };
+
+  beforeEach(() => {
+    events = [];
+  });
+
+  it('writes a manifest as the first entry and lists packages with it', async () => {
     put('content/content.yaml', 'mission: m');
+    const created = await packages().create('export');
+    expect(created.manifest).toMatchObject({ format: 1, label: 'export', instance: 'Dev', managerVersion: '1.2.3', mission: 'm', gameBuild: '100' });
+    const entries: string[] = [];
+    await scanTar(packages().fileOf(created.name), (entry) => void entries.push(entry.path));
+    expect(entries[0]).toBe('manifest.json');
+    expect((await packages().list()).map((item) => item.manifest?.label)).toEqual(['export']);
+  });
+
+  it('shows in detail what applying would change, and takes only the chosen profiles/ files', async () => {
+    // A hand-written, partial content.yaml is valid: missing keys come from the defaults.
+    put('content/content.yaml', 'mission: m\nmods: [{ id: "1", name: a }, { id: "2", name: b }]\nsettings: { disableVoN: 0, motd: [hi] }');
     put(`${mission}/a.xml`, 'same');
     put(`${mission}/b.xml`, 'old');
     put(`${mission}/c.xml`, 'only in package');
     put('install/profiles/Mod/roles.json', 'v1');
     put('install/profiles/Mod/kept.json', 'kept');
+    put('install/profiles/Other/new.json', 'new');
     put('install/profiles/server.log', 'not exported');
-    const exported = await packages().create('export');
+    await packages().create('export');
 
     // The "other instance": different settings and files.
-    store().saveContent({ ...DEFAULT_CONTENT, mission: 'm', mods: [{ id: '1', name: 'x' }] });
+    store().saveContent({
+      ...DEFAULT_CONTENT,
+      mission: 'm',
+      mods: [{ id: '2', name: 'b' }, { id: '1', name: 'a' }, { id: '3', name: 'c', title: 'C' }],
+      settings: { disableVoN: 1, instanceId: 1 },
+    });
     put(`${mission}/b.xml`, 'new');
     fs.rmSync(at(`${mission}/c.xml`));
     put(`${mission}/d.xml`, 'only here');
     put('install/profiles/Mod/roles.json', 'v2');
     fs.rmSync(at('install/profiles/Mod/kept.json'));
+    fs.rmSync(at('install/profiles/Other'), { recursive: true });
     put('install/profiles/Mod/created-here.json', 'stays');
-    fs.rmSync(at('install/profiles/server.log'));
 
-    const diff = await packages().stage(packages().archives.fileOf(exported.name));
-    expect(diff).toEqual({
-      added: ['mpmissions/m/c.xml', 'profiles/Mod/kept.json'],
-      changed: ['mpmissions/m/b.xml', 'profiles/Mod/roles.json'],
-      removed: ['mpmissions/m/d.xml'],
-      settingsChanged: true,
+    const preview = await stageLatest();
+    expect(preview).toEqual({
+      manifest: expect.objectContaining({ label: 'export', instance: 'Dev' }),
+      installedBuild: '100',
+      mission: null,
+      mods: { added: [], removed: [{ id: '3', name: 'c', title: 'C' }], reordered: true },
+      serverMods: { added: [], removed: [], reordered: false },
+      settings: [
+        { key: 'disableVoN', from: 1, to: 0 },
+        { key: 'instanceId', from: 1, to: null },
+        { key: 'motd', from: null, to: ['hi'] },
+      ],
+      files: { added: ['mpmissions/m/c.xml'], changed: ['mpmissions/m/b.xml'], removed: ['mpmissions/m/d.xml'] },
+      profiles: { added: ['profiles/Mod/kept.json', 'profiles/Other/new.json'], changed: ['profiles/Mod/roles.json'] },
     });
+    expect(packages().compare('mpmissions/m/b.xml')).toEqual({ current: 'new', package: 'old' });
+    expect(packages().compare('profiles/Mod/roles.json')).toEqual({ current: 'v2', package: 'v1' });
+    expect(() => packages().compare('../instance.yaml')).toThrow('Invalid path');
+    expect(() => packages().apply({ profiles: ['profiles/server.log'], keepWorld: false }, fakeServer(false).server)).toThrow('not a profiles/ file');
 
-    await packages().apply();
+    const { server, steps } = fakeServer(false);
+    await packages().apply({ profiles: ['profiles/Mod/kept.json'], keepWorld: false }, server);
+    expect(steps).toEqual(['Applying config package']);
     expect(text(`${mission}/b.xml`)).toBe('old');
     expect(fs.existsSync(at(`${mission}/d.xml`))).toBe(false);
-    expect(text('install/profiles/Mod/roles.json')).toBe('v1');
+    expect(text('install/profiles/Mod/roles.json')).toBe('v2');
     expect(text('install/profiles/Mod/kept.json')).toBe('kept');
+    expect(fs.existsSync(at('install/profiles/Other'))).toBe(false);
     expect(text('install/profiles/Mod/created-here.json')).toBe('stays');
-    expect(fs.existsSync(at('install/profiles/server.log'))).toBe(false);
     expect(fs.existsSync(at('content/files/profiles'))).toBe(false);
-    expect(store().load().content.mods).toEqual([]);
-    expect(packages().staged()).toBeNull();
-    expect(packages().archives.list().some((archive) => archive.name.includes('before-import'))).toBe(true);
+    expect(store().load().content.mods.map((mod) => mod.id)).toEqual(['1', '2']);
+    expect(packages().preview()).toBeNull();
+    expect(events).toEqual(['imported: Config package "export" from Dev imported']);
   });
 
-  it('rejects archives that are not a config package', async () => {
+  it('applies while the game runs as one operation: stop, save the current configuration, apply, start', async () => {
+    put('content/content.yaml', 'mission: m');
+    put(`${mission}/a.xml`, 'v1');
+    await packages().create('export');
+    put(`${mission}/a.xml`, 'v2');
+    await stageLatest();
+
+    const { server, steps } = fakeServer(true);
+    await packages().apply({ profiles: [], keepWorld: true }, server);
+    expect(steps).toEqual(['stop', 'Applying config package', 'start']);
+    expect(text(`${mission}/a.xml`)).toBe('v1');
+    const history = await packages().list();
+    expect(history[0]!.manifest?.label).toBe('before-import');
+  });
+
+  it('moves the world to a renamed mission on the same map, and leaves it on another map', async () => {
+    put('content/content.yaml', 'mission: custom.sahrani');
+    await packages().create('renamed');
+    put('content/content.yaml', 'mission: dayzOffline.enoch');
+    await packages().create('other map');
+
+    put('content/content.yaml', 'mission: empty.sahrani');
+    put('install/mpmissions/empty.sahrani/storage_1/players.db', 'world');
+    put('install/mpmissions/dayzOffline.enoch/init.c', '');
+    const history = await packages().list();
+    const [renamed, otherMap] = ['renamed', 'other map'].map((label) => history.find((item) => item.manifest?.label === label));
+
+    expect((await packages().stage(packages().fileOf(otherMap!.name))).mission).toEqual({ from: 'empty.sahrani', to: 'dayzOffline.enoch', sameMap: false });
+    expect((await packages().stage(packages().fileOf(renamed!.name))).mission).toEqual({ from: 'empty.sahrani', to: 'custom.sahrani', sameMap: true });
+    await packages().apply({ profiles: [], keepWorld: true }, fakeServer(false).server);
+    expect(text('install/mpmissions/custom.sahrani/storage_1/players.db')).toBe('world');
+    expect(fs.existsSync(at('install/mpmissions/empty.sahrani/storage_1'))).toBe(false);
+    expect(events.at(-1)).toBe('imported: Config package "renamed" from Dev imported, world moved to custom.sahrani');
+
+    await packages().stage(packages().fileOf(otherMap!.name));
+    await packages().apply({ profiles: [], keepWorld: true }, fakeServer(false).server);
+    expect(store().load().content.mission).toBe('dayzOffline.enoch');
+    expect(fs.existsSync(at('install/mpmissions/dayzOffline.enoch/storage_1'))).toBe(false);
+  });
+
+  it('accepts packages of older versions without a manifest, and rejects anything else', async () => {
     store().load();
-    await expect(packages().stageUpload(Buffer.from('not an archive'))).rejects.toThrow('not a valid config package');
-    expect(packages().staged()).toBeNull();
+    put('old/content.yaml', 'mission: m');
+    put('old/files/mpmissions/m/a.xml', 'old');
+    fs.mkdirSync(at('packages'), { recursive: true });
+    await tar('-czf', at('packages/2020-01-01_00-00-00.tar.gz'), ['-C', at('old'), 'content.yaml', 'files']);
+    const preview = await packages().stage(packages().fileOf('2020-01-01_00-00-00.tar.gz'));
+    expect(preview.manifest).toBeNull();
+    expect(preview.files.added).toEqual(['mpmissions/m/a.xml']);
+
+    await expect(packages().stageUpload(Readable.from([Buffer.from('not an archive')]))).rejects.toThrow('Not a valid config package');
+    put('bad/content.yaml', 'mission: m');
+    put('bad/serverDZ.cfg', 'not part of a package');
+    await tar('-czf', at('bad.tar.gz'), ['-C', at('bad'), 'content.yaml', 'serverDZ.cfg']);
+    await expect(packages().stage(at('bad.tar.gz'))).rejects.toThrow('serverDZ.cfg: not expected here');
+    expect(packages().preview()).toBeNull();
   });
 });

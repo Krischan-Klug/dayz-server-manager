@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { HttpError } from '../errors.js';
-import type { ConfigFile, ContentDiff } from '../shared/types.js';
+import { RUNTIME_FILE } from '../server/housekeeping.js';
+import type { ConfigFile, FileComparison, PackagePreview } from '../shared/types.js';
 
 const TEXT_EXTENSIONS = new Set(['.xml', '.json', '.c', '.cfg', '.txt', '.yaml', '.yml', '.ini', '.csv', '.md']);
 export const MAX_EDIT_BYTES = 6 * 1024 * 1024;
 /** Runtime data the game writes, never config: world state folders and logs and dumps. */
 const RUNTIME_FOLDER = /^storage_/;
-const RUNTIME_FILE = /\.(log|rpt|adm|mdmp)$/i;
 const MISSIONS = 'mpmissions';
 const PROFILES = 'profiles';
 
@@ -225,29 +225,49 @@ export class ConfigFiles {
   }
 
   /** What `restore(source)` would change. profiles/ files are only ever added or changed. */
-  diff(source: string): Omit<ContentDiff, 'settingsChanged'> {
+  diff(source: string): Pick<PackagePreview, 'files' | 'profiles'> {
     const current = new Set(filesIn(this.dir, MISSIONS));
     const next = filesIn(source, MISSIONS);
     const profiles = this.profileFiles(source);
     const onServer = (relative: string) => fs.existsSync(path.join(this.serverDir, relative));
     return {
-      added: [...next.filter((file) => !current.has(file)), ...profiles.filter((file) => !onServer(file))],
-      changed: [
-        ...next.filter((file) => current.has(file) && !sameContent(path.join(source, file), path.join(this.dir, file))),
-        ...profiles.filter((file) => onServer(file) && !sameContent(path.join(source, file), path.join(this.serverDir, file))),
-      ],
-      removed: [...current].filter((file) => !next.includes(file)),
+      files: {
+        added: next.filter((file) => !current.has(file)),
+        changed: next.filter((file) => current.has(file) && !sameContent(path.join(source, file), path.join(this.dir, file))),
+        removed: [...current].filter((file) => !next.includes(file)),
+      },
+      profiles: {
+        added: profiles.filter((file) => !onServer(file)),
+        changed: profiles.filter((file) => onServer(file) && !sameContent(path.join(source, file), path.join(this.serverDir, file))),
+      },
     };
+  }
+
+  /** The current and the `source` version of a text file that both have, for a side-by-side view. */
+  compare(source: string, relative: string): FileComparison {
+    const clean = path.posix.normalize(relative.replaceAll('\\', '/'));
+    if (!(clean.startsWith(`${MISSIONS}/`) || clean.startsWith(`${PROFILES}/`)) || isHidden(clean)) throw new HttpError(400, 'Invalid path');
+    const current = resolveInside(clean.startsWith(`${MISSIONS}/`) ? this.dir : this.serverDir, clean);
+    const next = resolveInside(source, clean);
+    const text = (file: string) => {
+      if (!fs.existsSync(file)) throw new HttpError(404, 'File not found');
+      if (!isEditable(file, fs.statSync(file).size)) throw new HttpError(400, 'File is too large or not text');
+      return fs.readFileSync(file, 'utf8');
+    };
+    return { current: text(current), package: text(next) };
   }
 
   /**
    * Takes over a configuration laid out like the server folder: its mission files replace the
-   * content's, its profiles/ files are written onto the server. Other profiles/ files stay, since
-   * the server's mods and admins created them.
+   * content's; of its profiles/ files, those listed are written onto the server. Other profiles/
+   * files stay, since the server's mods and admins created them.
    */
-  restore(source: string): void {
+  restore(source: string, profiles: string[]): void {
+    const available = new Set(this.profileFiles(source));
+    const missing = profiles.find((relative) => !available.has(relative));
+    if (missing) throw new HttpError(400, `${missing}: not in the package`);
     fs.rmSync(path.join(this.dir, MISSIONS), { recursive: true, force: true });
     for (const relative of filesIn(source, MISSIONS)) copyFile(path.join(source, relative), path.join(this.dir, relative));
-    for (const relative of this.profileFiles(source)) copyFile(path.join(source, relative), path.join(this.serverDir, relative));
+    for (const relative of profiles) copyFile(path.join(source, relative), path.join(this.serverDir, relative));
   }
 }

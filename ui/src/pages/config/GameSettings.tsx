@@ -3,6 +3,7 @@ import { parseSettings, renderSettings } from '../../../../src/shared/settings';
 import { api } from '../../api';
 import { Card, Field, Help, Loading, SettingsForm } from '../../components';
 import { useAction, useLoad } from '../../hooks';
+import { GamepadIcon } from '../../icons';
 
 // The editor is by far the largest part of the UI, so it loads only when needed.
 const CodeEditor = lazy(() => import('../../CodeEditor'));
@@ -39,7 +40,7 @@ export function GameSettings() {
   };
 
   return (
-    <SettingsForm title="Game settings" dirty={dirty} pending={pending} onSave={save}>
+    <SettingsForm title="Game settings" icon={GamepadIcon} dirty={dirty} pending={pending} onSave={save}>
       <div className="form-grid">
         <Field label="Mission">
           <select className="mono" value={mission} onChange={(event) => setMission(event.target.value)}>

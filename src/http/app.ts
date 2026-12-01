@@ -1,8 +1,9 @@
 import fs from 'node:fs';
+import path from 'node:path';
+import { Readable } from 'node:stream';
 import fastifyStatic from '@fastify/static';
-import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z, ZodError } from 'zod';
-import type { ArchiveDir } from '../archives.js';
 import type { Backups } from '../backups.js';
 import { checkContent } from '../checks/content.js';
 import { latestLogReport } from '../checks/log.js';
@@ -17,7 +18,19 @@ import type { DiscordNotifier } from '../notify.js';
 import type { Packages } from '../packages.js';
 import type { SecretStore } from '../secrets.js';
 import type { ServerController } from '../server/controller.js';
-import type { Checks, LogEntry, ServerAction, Status, WorkshopItem } from '../shared/types.js';
+import {
+  BACKUP_PARTS,
+  type ApplyRequest,
+  type Backup,
+  type Checks,
+  type ConfigPackage,
+  type FileComparison,
+  type LogEntry,
+  type RestoreRequest,
+  type ServerAction,
+  type Status,
+  type WorkshopItem,
+} from '../shared/types.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 import type { Workshop } from '../steam/workshop.js';
 import type { Auth } from './auth.js';
@@ -44,7 +57,6 @@ export interface AppOptions {
 }
 
 const SSE_HEARTBEAT_MS = 25_000;
-const MAX_PACKAGE_BYTES = 512 * 1024 * 1024;
 
 const pathQuery = z.object({ path: z.string().min(1) });
 const nameParams = z.object({ name: z.string() });
@@ -54,19 +66,25 @@ const text = z.string().trim().min(1).max(500);
 const START_SETTINGS = ['name', 'maxPlayers', 'password', 'launchArgs'] as const;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-const download = (reply: FastifyReply, archives: ArchiveDir, name: string) =>
+const download = (reply: FastifyReply, file: string) =>
   reply
     .header('content-type', 'application/gzip')
-    .header('content-disposition', `attachment; filename="${name}"`)
-    .send(fs.createReadStream(archives.fileOf(name)));
+    .header('content-disposition', `attachment; filename="${path.basename(file)}"`)
+    .send(fs.createReadStream(file));
+
+/** The body of an archive upload, as a stream. */
+function uploaded(request: FastifyRequest): Readable {
+  if (!(request.body instanceof Readable)) throw new HttpError(400, 'Expected a .tar.gz file');
+  return request.body;
+}
 
 export function buildApp(options: AppOptions): FastifyInstance {
   const { store, files, economy, packages, controller, maintenance, workshop, events, notifier, backups, log } = options;
   // Room for the largest editable file once it is JSON-encoded.
   const app = Fastify({ bodyLimit: 16 * 1024 * 1024 });
 
-  // Uploaded config packages arrive as the raw archive.
-  app.addContentTypeParser('application/gzip', { parseAs: 'buffer' }, (_request, body, done) => done(null, body));
+  // Uploaded archives arrive as the raw file and are streamed to disk by their route.
+  app.addContentTypeParser('application/gzip', (_request, payload, done) => done(null, payload));
 
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof HttpError) return reply.status(error.status).send({ error: error.message });
@@ -77,10 +95,6 @@ export function buildApp(options: AppOptions): FastifyInstance {
     log.push('manager', `HTTP error: ${messageOf(error)}`);
     return reply.status(500).send({ error: messageOf(error) });
   });
-
-  const requireStopped = () => {
-    if (controller.busy || controller.state !== 'stopped') throw new HttpError(409, 'The server must be stopped for this');
-  };
 
   /** Every write the next start applies goes through here. */
   const restartNeeded = () => controller.markRestartNeeded();
@@ -278,40 +292,37 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   // --- Config packages -----------------------------------------------------
 
-  app.get('/api/packages', async () => packages.archives.list());
+  app.get('/api/packages', async (): Promise<ConfigPackage[]> => packages.list());
 
-  app.post('/api/packages', async (request) => {
+  app.post('/api/packages', async (request): Promise<ConfigPackage> => {
     const { label } = z.object({ label: z.string().max(40).optional() }).parse(request.body ?? {});
     return packages.create(label);
   });
 
-  app.get('/api/packages/:name/download', async (request, reply) =>
-    download(reply, packages.archives, nameParams.parse(request.params).name),
-  );
+  app.get('/api/packages/:name/download', async (request, reply) => download(reply, packages.fileOf(nameParams.parse(request.params).name)));
 
   app.delete('/api/packages/:name', async (request) => {
-    packages.archives.remove(nameParams.parse(request.params).name);
+    packages.remove(nameParams.parse(request.params).name);
     return { ok: true };
   });
 
-  app.get('/api/packages/staged', async () => ({ diff: packages.staged() }));
+  app.get('/api/packages/staged', async () => ({ preview: packages.preview() }));
 
-  /** Stage an uploaded package (raw archive body). */
-  app.post('/api/packages/staged', { bodyLimit: MAX_PACKAGE_BYTES }, async (request) => {
-    if (!Buffer.isBuffer(request.body)) throw new HttpError(400, 'Package is missing');
-    return { diff: await packages.stageUpload(request.body) };
-  });
+  /** Stages an uploaded package (raw archive body). */
+  app.post('/api/packages/staged', async (request) => ({ preview: await packages.stageUpload(uploaded(request)) }));
 
-  /** Stage a package from the local history. */
+  /** Stages a package from the local history. */
   app.post('/api/packages/:name/stage', async (request) => ({
-    diff: await packages.stage(packages.archives.fileOf(nameParams.parse(request.params).name)),
+    preview: await packages.stage(packages.fileOf(nameParams.parse(request.params).name)),
   }));
 
-  app.post('/api/packages/staged/apply', async () => {
-    await packages.apply();
-    restartNeeded();
-    events.record('imported', 'Config package imported, effective from the next start');
-    return { ok: true };
+  app.get('/api/packages/staged/compare', async (request): Promise<FileComparison> => packages.compare(pathQuery.parse(request.query).path));
+
+  /** Long-running when the game has to be restarted: the outcome shows up in the status. */
+  app.post('/api/packages/staged/apply', async (request, reply) => {
+    const selection: ApplyRequest = z.object({ profiles: z.array(z.string()), keepWorld: z.boolean() }).parse(request.body);
+    maintenance.manual(() => packages.apply(selection, controller)).catch(() => {});
+    return reply.status(202).send({ ok: true });
   });
 
   app.delete('/api/packages/staged', async () => {
@@ -321,27 +332,28 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   // --- World backups -------------------------------------------------------
 
-  app.get('/api/backups', async () => backups.archives.list());
+  app.get('/api/backups', async (): Promise<Backup[]> => backups.list());
 
-  app.post('/api/backups', async () => {
-    const { instance, content } = store.load();
-    return backups.create(content.mission, instance.backup.keep);
+  app.post('/api/backups', async (): Promise<Backup> => {
+    if (controller.busy) throw new HttpError(409, 'Another operation is in progress');
+    return backups.create('manual', controller.state !== 'stopped');
   });
 
-  app.get('/api/backups/:name/download', async (request, reply) =>
-    download(reply, backups.archives, nameParams.parse(request.params).name),
-  );
+  app.post('/api/backups/upload', async (request): Promise<Backup> => backups.upload(uploaded(request)));
 
-  app.post('/api/backups/:name/restore', async (request) => {
+  app.get('/api/backups/:name/download', async (request, reply) => download(reply, backups.fileOf(nameParams.parse(request.params).name)));
+
+  /** Long-running: the outcome shows up in the status. */
+  app.post('/api/backups/:name/restore', async (request, reply) => {
     const { name } = nameParams.parse(request.params);
-    requireStopped();
-    await backups.restore(name, store.load().content.mission);
-    log.push('manager', `Backup restored: ${name}`);
-    return { ok: true };
+    const { parts }: RestoreRequest = z.object({ parts: z.array(z.enum(BACKUP_PARTS)).min(1) }).parse(request.body);
+    await backups.check(name, parts);
+    maintenance.manual(() => backups.restore(name, parts, controller)).catch(() => {});
+    return reply.status(202).send({ ok: true });
   });
 
   app.delete('/api/backups/:name', async (request) => {
-    backups.archives.remove(nameParams.parse(request.params).name);
+    backups.remove(nameParams.parse(request.params).name);
     return { ok: true };
   });
 

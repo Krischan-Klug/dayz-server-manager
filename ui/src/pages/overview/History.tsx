@@ -18,6 +18,7 @@ const EVENT_TONES: Record<EventType, Tone> = {
   updated: 'info',
   'update-failed': 'error',
   backup: 'muted',
+  restored: 'info',
   imported: 'info',
 };
 

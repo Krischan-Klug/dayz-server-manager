@@ -4,7 +4,7 @@ import { api } from '../../api';
 import { Badge, Banner, Button, Card, Empty, Loading, plural } from '../../components';
 import { useConfirm } from '../../confirm';
 import { replaceRouteQuery, useAction, useLoad, useRouteQuery } from '../../hooks';
-import { PlusIcon, UploadIcon } from '../../icons';
+import { ChestIcon, PlusIcon, UploadIcon } from '../../icons';
 
 type Reload = () => Promise<void>;
 
@@ -68,7 +68,7 @@ export function Economy() {
 
   return (
     <div className="stack">
-      <Card title="Economy files">
+      <Card title="Economy files" icon={ChestIcon}>
         <div className="filters">
           <span className="field-label">Group</span>
           <div className="chips">
@@ -403,7 +403,7 @@ function Vanilla({ report, onAdded }: { report: VanillaReport; onAdded: Reload }
   );
 
   return (
-    <Card title="Vanilla items" actions={actions}>
+    <Card title="Vanilla items" icon={ChestIcon} actions={actions}>
       {references.length === 0 ? (
         <Empty>No stock mission installed</Empty>
       ) : (

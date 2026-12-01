@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { Backups } from './backups.js';
 import { checkContent } from './checks/content.js';
@@ -17,6 +18,7 @@ import { Packages } from './packages.js';
 import { SecretStore } from './secrets.js';
 import { ServerController } from './server/controller.js';
 import { RunnerClient } from './server/runner.js';
+import type { Origin } from './shared/types.js';
 import { SteamCmd } from './steam/steamcmd.js';
 import { Workshop } from './steam/workshop.js';
 
@@ -32,8 +34,6 @@ const notifier = new DiscordNotifier({ settings: () => store.load().instance, lo
 events.subscribe((event) => void notifier.notify(event));
 
 const files = new ConfigFiles(path.join(env.contentDir, 'files'), env.serverDir, env.manifestFile, () => store.load().content.mission);
-const packages = new Packages(env.contentDir, files, env.packagesDir, env.stagingDir);
-const backups = new Backups(env.backupsDir, env.serverDir);
 const steam = new SteamCmd(
   {
     dir: env.steamcmdDir,
@@ -43,6 +43,35 @@ const steam = new SteamCmd(
   },
   log,
 );
+
+/** What archives record about where they come from. */
+const origin = (): Origin => {
+  const { instance, content } = store.load();
+  return {
+    instance: instance.name,
+    mission: content.mission,
+    gameBuild: steam.installedBuild(),
+    mods: [...content.mods, ...content.serverMods].map(({ id, name, title }) => ({ id, name, title: title ?? name })),
+  };
+};
+const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
+const packages = new Packages({
+  contentDir: env.contentDir,
+  serverDir: env.serverDir,
+  files,
+  dir: env.packagesDir,
+  stagingDir: env.stagingDir,
+  origin,
+  managerVersion: version,
+  record: events.record,
+});
+const backups = new Backups({
+  dir: env.backupsDir,
+  serverDir: env.serverDir,
+  origin,
+  keep: () => store.load().instance.backup.keep,
+  record: events.record,
+});
 const workshop = new Workshop(() => secrets.values.steamApiKey);
 const economy = new Economy(files, () => store.load().content, (id) => steam.modDir(id));
 const controller = new ServerController({

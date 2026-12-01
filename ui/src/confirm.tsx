@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from './components';
 
 export interface ConfirmRequest {
@@ -46,40 +46,59 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   );
 }
 
-/** A native modal dialog: the page behind it is inert, Escape cancels, focus returns afterwards. */
-function ConfirmDialog({ request, onClose }: { request: ConfirmRequest; onClose: (answer: boolean) => void }) {
+interface DialogProps {
+  title: ReactNode;
+  /** Room for side-by-side content */
+  wide?: boolean;
+  onClose: () => void;
+  children: ReactNode;
+}
+
+/**
+ * A native modal dialog: the page behind it is inert, Escape or a click outside closes it, focus
+ * returns afterwards. The element marked `data-autofocus` gets the focus.
+ */
+export function Dialog({ title, wide, onClose, children }: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
 
   useLayoutEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
     dialog.current?.showModal();
-    // The safe choice has the focus.
-    cancel.current?.focus();
+    dialog.current?.querySelector<HTMLElement>('[data-autofocus]')?.focus();
     return () => opener?.focus();
   }, []);
 
   return (
     <dialog
       ref={dialog}
-      className="dialog"
-      aria-labelledby="confirm-title"
+      className={`dialog ${wide ? 'wide' : ''}`}
+      aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
-        onClose(false);
+        onClose();
       }}
-      onClick={(event) => event.target === dialog.current && onClose(false)}
+      onClick={(event) => event.target === dialog.current && onClose()}
     >
-      <h2 id="confirm-title">{request.title}</h2>
+      <h2 id={titleId}>{title}</h2>
+      {children}
+    </dialog>
+  );
+}
+
+function ConfirmDialog({ request, onClose }: { request: ConfirmRequest; onClose: (answer: boolean) => void }) {
+  return (
+    <Dialog title={request.title} onClose={() => onClose(false)}>
       {request.message && <div className="dialog-message">{request.message}</div>}
       <div className="row right">
-        <Button ref={cancel} onClick={() => onClose(false)}>
+        {/* The safe choice has the focus. */}
+        <Button data-autofocus onClick={() => onClose(false)}>
           Cancel
         </Button>
         <Button variant={request.danger ? 'danger' : 'primary'} onClick={() => onClose(true)}>
           {request.action}
         </Button>
       </div>
-    </dialog>
+    </Dialog>
   );
 }

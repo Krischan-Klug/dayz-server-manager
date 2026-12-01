@@ -1,14 +1,18 @@
 import type {
   Accounts,
   AccountsUpdate,
-  Archive,
+  ApplyRequest,
+  Backup,
   Checks,
   ConfigFile,
+  ConfigPackage,
   ContentConfig,
-  ContentDiff,
   EconomyOverview,
+  FileComparison,
   InstanceConfig,
+  PackagePreview,
   RestartPlan,
+  RestoreRequest,
   ServerAction,
   ServerConfig,
   ServerEvent,
@@ -44,9 +48,12 @@ async function send<T>(method: string, url: string, init: RequestInit = {}): Pro
 const request = <T = unknown>(method: string, url: string, body?: unknown) =>
   send<T>(method, url, body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
+/** Sends a .tar.gz as the raw body. */
+const upload = <T>(url: string, file: File) => send<T>('POST', url, { headers: { 'content-type': 'application/gzip' }, body: file });
+
 const query = (path: string) => `?path=${encodeURIComponent(path)}`;
 
-type Staged = { diff: ContentDiff | null };
+type Staged = { preview: PackagePreview | null };
 
 export const api = {
   session: () => request<Session>('GET', '/session'),
@@ -97,19 +104,21 @@ export const api = {
   addVanilla: () => request<{ file: string; count: number }>('POST', '/economy/vanilla'),
   checks: () => request<Checks>('GET', '/checks'),
 
-  packages: () => request<Archive[]>('GET', '/packages'),
-  createPackage: (label?: string) => request<Archive>('POST', '/packages', { label }),
+  packages: () => request<ConfigPackage[]>('GET', '/packages'),
+  createPackage: (label?: string) => request<ConfigPackage>('POST', '/packages', { label }),
   deletePackage: (name: string) => request('DELETE', `/packages/${name}`),
   packageUrl: (name: string) => `/api/packages/${name}/download`,
   staged: () => request<Staged>('GET', '/packages/staged'),
-  stageUpload: (file: File) => send<Staged>('POST', '/packages/staged', { headers: { 'content-type': 'application/gzip' }, body: file }),
+  stageUpload: (file: File) => upload<Staged>('/packages/staged', file),
   stagePackage: (name: string) => request<Staged>('POST', `/packages/${name}/stage`),
-  applyStaged: () => request('POST', '/packages/staged/apply'),
+  compareStaged: (path: string) => request<FileComparison>('GET', `/packages/staged/compare${query(path)}`),
+  applyStaged: (selection: ApplyRequest) => request('POST', '/packages/staged/apply', selection),
   discardStaged: () => request('DELETE', '/packages/staged'),
 
-  backups: () => request<Archive[]>('GET', '/backups'),
-  createBackup: () => request<Archive>('POST', '/backups'),
-  restoreBackup: (name: string) => request('POST', `/backups/${name}/restore`),
+  backups: () => request<Backup[]>('GET', '/backups'),
+  createBackup: () => request<Backup>('POST', '/backups'),
+  uploadBackup: (file: File) => upload<Backup>('/backups/upload', file),
+  restoreBackup: (name: string, restore: RestoreRequest) => request('POST', `/backups/${name}/restore`, restore),
   deleteBackup: (name: string) => request('DELETE', `/backups/${name}`),
   backupUrl: (name: string) => `/api/backups/${name}/download`,
 };

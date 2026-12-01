@@ -8,7 +8,6 @@ import {
   type ButtonHTMLAttributes,
   type ReactElement,
   type ReactNode,
-  type Ref,
 } from 'react';
 import type { Status } from '../../src/shared/types';
 import { HelpIcon, SaveIcon, type Icon } from './icons';
@@ -48,6 +47,7 @@ export function CardHeader({ title, icon: Icon, actions }: Pick<CardProps, 'titl
 
 interface SettingsFormProps {
   title: ReactNode;
+  icon?: Icon;
   /** Save is enabled only when something changed */
   dirty: boolean;
   pending: boolean;
@@ -57,7 +57,7 @@ interface SettingsFormProps {
 }
 
 /** A card of settings with its own Save in the header; Enter in a field saves too. */
-export function SettingsForm({ title, dirty, pending, onSave, className = '', children }: SettingsFormProps) {
+export function SettingsForm({ title, icon, dirty, pending, onSave, className = '', children }: SettingsFormProps) {
   return (
     <form
       className={`card ${className}`}
@@ -68,6 +68,7 @@ export function SettingsForm({ title, dirty, pending, onSave, className = '', ch
     >
       <CardHeader
         title={title}
+        icon={icon}
         actions={
           <Button type="submit" variant="primary" icon={SaveIcon} disabled={!dirty || pending}>
             Save
@@ -83,7 +84,6 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   /** `ghost` for quiet row actions, `ghost-danger` for quiet destructive ones */
   variant?: 'primary' | 'danger' | 'ghost' | 'ghost-danger';
   icon?: Icon;
-  ref?: Ref<HTMLButtonElement>;
 };
 
 export function Button({ variant, icon: Icon, className = '', children, ...props }: ButtonProps) {
@@ -171,10 +171,31 @@ export function Field({ label, help, error, children }: FieldProps) {
 }
 
 /** A checkbox with its label to the right. */
-export function Check({ label, checked, onChange }: { label: ReactNode; checked: boolean; onChange: (checked: boolean) => void }) {
+export function Check({
+  label,
+  checked,
+  disabled,
+  indeterminate = false,
+  onChange,
+}: {
+  label: ReactNode;
+  checked: boolean;
+  disabled?: boolean;
+  /** Shown as partly checked, for a group of which some are checked */
+  indeterminate?: boolean;
+  onChange: (checked: boolean) => void;
+}) {
   return (
     <label className="check">
-      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <input
+        type="checkbox"
+        ref={(input) => {
+          if (input) input.indeterminate = indeterminate;
+        }}
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+      />
       {label}
     </label>
   );

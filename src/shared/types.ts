@@ -162,7 +162,7 @@ export interface WorkshopSearch {
   items: WorkshopSearchItem[];
 }
 
-export const EVENT_TYPES = ['started', 'stopped', 'restarted', 'crashed', 'updated', 'update-failed', 'backup', 'imported'] as const;
+export const EVENT_TYPES = ['started', 'stopped', 'restarted', 'crashed', 'updated', 'update-failed', 'backup', 'restored', 'imported'] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
 /** Something that happened to the server. */
@@ -179,19 +179,105 @@ export interface ConfigFile {
   editable: boolean;
 }
 
-/** A world backup or a config package. */
-export interface Archive {
+/** A mod as archives record it. */
+export interface ModInfo {
+  id: string;
   name: string;
-  size: number;
-  createdAt: string;
+  title: string;
 }
 
-/** What applying a staged config package would change. */
-export interface ContentDiff {
-  added: string[];
-  changed: string[];
-  removed: string[];
-  settingsChanged: boolean;
+/** Where an archive comes from: the instance and what it ran at the time. */
+export interface Origin {
+  instance: string;
+  mission: string;
+  /** Installed server build, null when not installed */
+  gameBuild: string | null;
+  /** Mods, then server mods, in load order */
+  mods: ModInfo[];
+}
+
+export const BACKUP_PARTS = ['world', 'profiles', 'access'] as const;
+/** `world`: the mission's storage_* folders; `profiles`: mod data; `access`: ban, whitelist and priority lists. */
+export type BackupPart = (typeof BACKUP_PARTS)[number];
+export type BackupReason = 'restart' | 'manual' | 'before-restore' | 'upload';
+
+/** `backup.json`, the first entry of a world backup. */
+export interface BackupManifest extends Origin {
+  format: 1;
+  createdAt: string;
+  reason: BackupReason;
+  /** The game was running while the backup was taken, so files may have been mid-write */
+  live: boolean;
+  /** What the archive contains */
+  parts: BackupPart[];
+}
+
+/** `manifest.json`, the first entry of a config package. Older packages have none. */
+export interface PackageManifest extends Origin {
+  format: 1;
+  createdAt: string;
+  label: string;
+  managerVersion: string;
+}
+
+/** A world backup or a config package. `manifest` is null for an archive without a valid one. */
+export interface Archive<M> {
+  name: string;
+  size: number;
+  /** From the manifest, else the file's modification time */
+  createdAt: string;
+  manifest: M | null;
+}
+
+export type Backup = Archive<BackupManifest>;
+export type ConfigPackage = Archive<PackageManifest>;
+
+export interface RestoreRequest {
+  parts: BackupPart[];
+}
+
+/** How a list of mods changes. */
+export interface ModListChange {
+  added: ModInfo[];
+  removed: ModInfo[];
+  /** Mods in both lists load in another order */
+  reordered: boolean;
+}
+
+/** A serverDZ.cfg entry that changes; null where it is missing. */
+export interface SettingChange {
+  key: string;
+  from: string | number | string[] | null;
+  to: string | number | string[] | null;
+}
+
+/** What applying the staged config package would change. */
+export interface PackagePreview {
+  manifest: PackageManifest | null;
+  /** The installed server build, to compare with the package's */
+  installedBuild: string | null;
+  /** Set when the mission changes; `sameMap` when both are on the same map */
+  mission: { from: string; to: string; sameMap: boolean } | null;
+  mods: ModListChange;
+  serverMods: ModListChange;
+  settings: SettingChange[];
+  /** Mission files of the content */
+  files: { added: string[]; changed: string[]; removed: string[] };
+  /** Files in profiles/ on the server. Never removed. */
+  profiles: { added: string[]; changed: string[] };
+}
+
+export interface ApplyRequest {
+  /** The profiles/ files to take over */
+  profiles: string[];
+  /** On a mission change on the same map: move the storage_* folders to the new mission */
+  keepWorld: boolean;
+}
+
+/** Current and package version of a changed text file. */
+export interface FileComparison {
+  current: string;
+  package: string;
 }
 
 /** A problem found in the config files or reported by the game in its log. */

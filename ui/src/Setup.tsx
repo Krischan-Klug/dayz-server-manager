@@ -137,7 +137,7 @@ export function Setup({ askPassword, onDone }: { askPassword: boolean; onDone: (
 
   return (
     <div className="setup">
-      <h1>DayZ Manager</h1>
+      <h1>DayZ Server Manager</h1>
 
       <ol className="stepper">
         {steps.map((candidate, at) => (

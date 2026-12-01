@@ -57,6 +57,41 @@ export const BackupsIcon = icon(
 
 export const TransferIcon = icon(<path d="M7 20V4M3 8l4-4 4 4M17 4v16M13 16l4 4 4-4" />);
 
+// --- Config sections -------------------------------------------------------
+
+export const BellIcon = icon(<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4l2-2zM10 21h4" />);
+
+export const KeyIcon = icon(
+  <>
+    <circle cx="8" cy="16" r="4" />
+    <path d="M11 13l9-9M16 8l3 3M18 6l2 2" />
+  </>,
+);
+
+export const GamepadIcon = icon(
+  <>
+    <path d="M7 7h10a5 5 0 0 1 0 10c-1.5 0-2.5-.8-3-2h-4c-.5 1.2-1.5 2-3 2A5 5 0 0 1 7 7z" />
+    <path d="M7 10v4M5 12h4M16 11h.01M18 13h.01" />
+  </>,
+);
+
+export const FileTreeIcon = icon(
+  <>
+    <rect x="3" y="3" width="6" height="5" rx="1" />
+    <rect x="14" y="10" width="7" height="5" rx="1" />
+    <rect x="14" y="17" width="7" height="5" rx="1" />
+    <path d="M6 8v11.5h8M6 12.5h8" />
+  </>,
+);
+
+/** A loot chest, for the economy files. */
+export const ChestIcon = icon(
+  <>
+    <rect x="3" y="10" width="18" height="10" rx="1" />
+    <path d="M3 10V8a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v2M10 10v3h4v-3" />
+  </>,
+);
+
 // --- Card titles -----------------------------------------------------------
 
 export const ServerIcon = icon(

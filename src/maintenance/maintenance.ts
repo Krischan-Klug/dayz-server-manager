@@ -80,11 +80,21 @@ export class Maintenance {
 
   /** Start, stop or restart right away. Whatever was planned is dropped. */
   async act(action: ServerAction): Promise<void> {
+    await this.manual(async () => {
+      if (action !== 'restart') return this.options.server[action]();
+      await this.options.server.restart({ backup: false });
+      this.options.record('restarted', 'Restarted: manual restart');
+    });
+  }
+
+  /**
+   * Starts a manual server operation, such as a restore; whatever was planned is dropped. Throws
+   * at once when the server is busy or the operation refuses to start.
+   */
+  manual(operation: () => Promise<void>): Promise<void> {
     if (this.options.server.busy) throw new HttpError(409, 'Another operation is in progress');
     this.planner.reset(this.now());
-    if (action !== 'restart') return this.options.server[action]();
-    await this.options.server.restart({ backup: false });
-    this.options.record('restarted', 'Restarted: manual restart');
+    return operation();
   }
 
   /** A manual restart with countdown. */

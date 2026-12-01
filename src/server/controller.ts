@@ -12,6 +12,7 @@ import type { Finding, Player, ServerState, Status } from '../shared/types.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 import { launchArgs, writeBattlEyeCfg, writeServerCfg } from './cfg.js';
 import type { HostExit, HostStatus, ProcessHost, StopSignal } from './host.js';
+import { pruneLogs } from './housekeeping.js';
 import { installMods } from './mods.js';
 import { parsePlayers, RconClient } from './rcon.js';
 
@@ -40,6 +41,15 @@ export interface RestartOptions {
 
 export type ServerSteam = Pick<SteamCmd, 'configured' | 'modDir' | 'update' | 'installedBuild' | 'installedMods'>;
 
+/** Runs work that needs the game stopped. */
+export interface Downtime {
+  /**
+   * One exclusive operation: stops the game cleanly when it runs, runs `task`, and starts the
+   * game again when it ran and `task` succeeded.
+   */
+  whileStopped(activity: string, task: () => Promise<void>): Promise<void>;
+}
+
 export interface ControllerOptions {
   serverDir: string;
   ports: Ports;
@@ -53,7 +63,7 @@ export interface ControllerOptions {
   store: ConfigStore;
   files: ConfigFiles;
   steam: ServerSteam;
-  backups: Backups;
+  backups: Pick<Backups, 'create'>;
   log: LogBus;
   record: RecordEvent;
   /** Checks the config files the server is about to start with. */
@@ -87,7 +97,7 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
  * itself runs in the process host, so it outlives the manager; a new manager takes it over.
  * Operations never overlap; a second one is rejected while one is running.
  */
-export class ServerController {
+export class ServerController implements Downtime {
   state: ServerState = 'stopped';
   busy = false;
   activity: string | null = null;
@@ -186,14 +196,23 @@ export class ServerController {
       await this.doStop();
       if (options.backup) {
         this.activity = 'Creating backup';
-        const { instance, content } = this.options.store.load();
         // A failed backup must not keep the server down.
         await this.options.backups
-          .create(content.mission, instance.backup.keep)
+          .create('restart', false)
           .then((backup) => this.options.record('backup', `Backup created: ${backup.name}`))
           .catch((error) => this.log(`Backup skipped: ${messageOf(error)}`));
       }
       await this.doStart(options.update);
+    });
+  }
+
+  whileStopped(activity: string, task: () => Promise<void>): Promise<void> {
+    return this.exclusive(async () => {
+      const wasRunning = Boolean(this.run);
+      await this.doStop();
+      this.activity = activity;
+      await task();
+      if (wasRunning) await this.doStart();
     });
   }
 
@@ -286,6 +305,12 @@ export class ServerController {
     if (problems.length > 0) this.log(`Config check: ${errors} errors, ${problems.length - errors} warnings. Details on the Overview.`);
     writeServerCfg(serverDir, config, ports.query, this.options.adminPassword());
     writeBattlEyeCfg(serverDir, ports.rcon, this.options.rconPassword);
+    try {
+      const deleted = pruneLogs(serverDir, instance.keepLogs);
+      if (deleted > 0) this.log(`Old logs deleted: ${deleted}`);
+    } catch (error) {
+      this.log(`Old logs not deleted: ${messageOf(error)}`);
+    }
 
     const split = content.mods.length;
     const args = launchArgs(ports.game, folders.slice(0, split), folders.slice(split), instance.launchArgs);
