@@ -499,7 +499,7 @@ describe('roles', () => {
       ['GET', '/api/config'],
       ['GET', '/api/hooks'],
       ['GET', '/api/files'],
-      ['GET', '/api/crashes'],
+      ['GET', '/api/crashes/x.md'],
       ['GET', '/api/backups'],
       ['POST', '/api/world/wipe'],
       ['GET', '/api/packages'],
@@ -515,7 +515,7 @@ describe('roles', () => {
     expect(await as(admin, 'POST', '/api/rcon', { command: 'players' })).toBe(200);
     expect(await as(admin, 'GET', '/api/config')).toBe(200);
     expect(await as(admin, 'GET', '/api/hooks')).toBe(200);
-    expect(await as(admin, 'GET', '/api/crashes')).toBe(200);
+    expect(await as(admin, 'GET', '/api/crashes/x.md')).toBe(404);
     for (const [method, url] of [
       ['GET', '/api/accounts'],
       ['PUT', '/api/accounts'],
@@ -769,7 +769,7 @@ describe('config file syntax on save', () => {
 });
 
 describe('crash reports', () => {
-  it('lists, shows and downloads the reports', async () => {
+  it('shows and downloads a report', async () => {
     const { call, cookie, crashes, dir } = await setUp();
     const profiles = path.join(dir, 'server/profiles');
     fs.mkdirSync(profiles, { recursive: true });
@@ -780,16 +780,12 @@ describe('crash reports', () => {
     fs.writeFileSync(path.join(profiles, 'DayZServer_x64_now.RPT'), Array.from({ length: 400 }, (_, index) => `line ${index}`).join('\n'));
     fs.writeFileSync(path.join(profiles, 'crash_2026-12-01_10-00-00.log'), 'Access violation ```');
     fs.writeFileSync(path.join(profiles, 'DayZServer_x64.mdmp'), 'dump');
-    crashes.record(startedAt.toISOString(), { code: null, signal: 'SIGSEGV', at: new Date().toISOString() });
-
-    const list = await call('GET', '/api/crashes', undefined, cookie);
-    expect(list.body).toEqual([{ name: expect.stringMatching(/\.md$/), at: expect.any(String), uptime: '1 h 0 min', exit: 'signal SIGSEGV' }]);
-    const { name } = (list.body as { name: string }[])[0]!;
+    const name = crashes.record(startedAt.toISOString(), { code: null, signal: 'SIGSEGV', at: new Date().toISOString() })!;
 
     const report = await call('GET', `/api/crashes/${name}`, undefined, cookie);
     expect(report.headers['content-type']).toContain('text/markdown');
     const text = String(report.body);
-    for (const part of ['- Game build: 100', '- Mission: empty.sahrani', 'CF (@cf, 1559212036)', 'line 100\n', 'line 399', 'Access violation', '- DayZServer_x64.mdmp']) {
+    for (const part of ['- Uptime: 1 h 0 min', '- Exit: signal SIGSEGV', '- Game build: 100', '- Mission: empty.sahrani', 'CF (@cf, 1559212036)', 'line 100\n', 'line 399', 'Access violation', '- DayZServer_x64.mdmp']) {
       expect(text).toContain(part);
     }
     expect(text).not.toContain('line 99\n');

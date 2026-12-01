@@ -63,7 +63,7 @@ Set `UI_PASSWORD`, recreate the manager container (`docker compose up -d`) and s
 
 ## Audit
 
-Every event a request causes names its user: in the history on the Overview as "· by name", and
+Every event a request causes names its user: in the Activity card on the Overview as "· by name", and
 in the [hooks](hooks.md) as `data.by` and as a "By" field in Discord. What the manager does on its
 own, such as scheduled restarts, crash recovery and update checks, names nobody. A restart
 planned with a countdown is carried out by the restart coordinator and also names nobody.

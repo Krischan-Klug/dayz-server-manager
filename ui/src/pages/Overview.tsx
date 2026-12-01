@@ -1,10 +1,7 @@
 import { Banner, Card, Loading } from '../components';
 import { useCan, useStatusOf } from '../hooks';
-import { ChecksCard } from './overview/Checks';
-import { CrashesCard } from './overview/Crashes';
-import { HistoryCard } from './overview/History';
+import { ActivityCard } from './overview/Activity';
 import { PerformanceCard } from './overview/Performance';
-import { PlayersCard } from './overview/Players';
 import { RestartCard } from './overview/Restart';
 import { ServerCard } from './overview/Server';
 import { UpdatesCard } from './overview/Updates';
@@ -16,7 +13,6 @@ export function Overview() {
   );
   const control = useCan('server');
   const accounts = useCan('accounts');
-  const crashes = useCan('data');
   if (!summary) {
     return (
       <Card>
@@ -41,14 +37,7 @@ export function Overview() {
         <UpdatesCard />
       </div>
       <PerformanceCard />
-      <div className="grid-2">
-        <PlayersCard />
-        <ChecksCard startedAt={summary.startedAt} />
-      </div>
-      <div className="grid-2">
-        <HistoryCard />
-        {crashes && <CrashesCard startedAt={summary.startedAt} />}
-      </div>
+      <ActivityCard startedAt={summary.startedAt} />
     </div>
   );
 }

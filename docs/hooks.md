@@ -111,6 +111,7 @@ contains an IP address.
 | `kicked` | `name`, `guid`, `reason` if given |
 | `banned` | `guid`, `name` if known, `minutes` (`0` is permanent), `reason` if given |
 | `unbanned` | `guid` and `name` if known; nothing for an IP ban |
+| `crashed` | `report`: the file name of the crash report, if one was written |
 | `backup` | `backup`: the file name |
 | `restored` | `backup`, `parts` |
 | `wiped` | `scope`: `players`, `world` or `all` |

@@ -223,9 +223,9 @@ describe('ServerController', () => {
       store,
       steam,
       backups: { create: async () => Promise.reject(new Error('no backups in these tests')) },
-      crashes: { record: (startedAt, exit) => void crashes.push({ startedAt, exit }) },
+      crashes: { record: (startedAt, exit) => `crash-${crashes.push({ startedAt, exit })}.md` },
       log,
-      record: (type, text) => events.push(`${type}: ${text}`),
+      record: (type, text, data) => events.push(`${type}: ${text}${data?.report ? ` (${data.report})` : ''}`),
       tracker: new PlayerTracker(),
       checkContent: () => [],
       timing: { rconPollMs: 10, readyTimeoutMs: options.readyTimeoutMs ?? 60_000, stopStepMs: 50, crashRestartMs: 10 },
@@ -368,7 +368,7 @@ describe('ServerController', () => {
     // A crash of the adopted server is reported and restarted like any other.
     host.exit({ code: 1 });
     await vi.waitFor(() => expect(host.starts).toHaveLength(1));
-    expect(events).toEqual(['crashed: Crashed, restarting in 0.01 s', 'started: Server started']);
+    expect(events).toEqual(['crashed: Crashed, restarting in 0.01 s (crash-1.md)', 'started: Server started']);
     expect(crashes).toEqual([{ startedAt, exit: expect.objectContaining({ code: 1 }) }]);
   });
 
@@ -572,7 +572,7 @@ describe('ServerController', () => {
     host.connect();
     host.exit({ code: 1 });
     await vi.waitFor(() => expect(events.at(-1)).toBe('started: Server started'));
-    expect(events).toEqual(['started: Server started', 'crashed: Crashed, restarting in 0.01 s', 'started: Server started']);
+    expect(events).toEqual(['started: Server started', 'crashed: Crashed, restarting in 0.01 s (crash-1.md)', 'started: Server started']);
     await controller.stop();
   });
 });

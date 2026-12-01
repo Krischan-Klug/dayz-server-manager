@@ -8,17 +8,19 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-'));
 const origin = () => ({ instance: 'Test', mission: 'empty.sahrani', gameBuild: null, mods: [] });
 
 describe('CrashReports', () => {
-  it('keeps the newest ten', () => {
+  it('returns the name of each report and keeps the newest ten', () => {
     const root = tmp();
     const crashes = new CrashReports({ dir: path.join(root, 'crashes'), profilesDir: path.join(root, 'profiles'), origin, log: () => {} });
+    const names: (string | undefined)[] = [];
     for (let minute = 0; minute < 12; minute++) {
-      crashes.record('2026-12-01T09:00:00.000Z', { code: 1, signal: null, at: new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString() });
+      names.push(crashes.record('2026-12-01T09:00:00.000Z', { code: 1, signal: null, at: new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString() }));
     }
-    const list = crashes.list();
-    expect(list).toHaveLength(10);
-    expect(list[0]).toMatchObject({ at: '2026-12-01T10:11:00.000Z', uptime: '1 h 11 min', exit: 'code 1' });
-    expect(list.at(-1)?.at).toBe('2026-12-01T10:02:00.000Z');
-    expect(crashes.read(list[0]!.name)).toContain('None written during this run.');
+    expect(names.map((name) => name !== undefined && crashes.has(name))).toEqual([false, false, ...Array<boolean>(10).fill(true)]);
+    const newest = crashes.read(names.at(-1)!);
+    for (const part of ['- Time: 2026-12-01T10:11:00.000Z', '- Uptime: 1 h 11 min', '- Exit: code 1', 'None written during this run.']) {
+      expect(newest).toContain(part);
+    }
+    expect(crashes.has('../secrets.json')).toBe(false);
   });
 
   it('never throws, so a failing report cannot stop the crash restart', () => {
@@ -27,7 +29,7 @@ describe('CrashReports', () => {
     fs.writeFileSync(blocker, '');
     const logs: string[] = [];
     const crashes = new CrashReports({ dir: path.join(blocker, 'crashes'), profilesDir: path.join(root, 'profiles'), origin, log: (text) => logs.push(text) });
-    expect(() => crashes.record('2026-12-01T09:00:00.000Z', { code: 1, signal: null, at: '2026-12-01T10:00:00.000Z' })).not.toThrow();
+    expect(crashes.record('2026-12-01T09:00:00.000Z', { code: 1, signal: null, at: '2026-12-01T10:00:00.000Z' })).toBeUndefined();
     expect(logs).toEqual([expect.stringMatching(/^Crash report not written: /)]);
   });
 });

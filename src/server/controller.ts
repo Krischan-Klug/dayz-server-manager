@@ -542,14 +542,15 @@ export class ServerController implements Downtime {
     if (!this.busy) this.activity = null;
     if (!this.wanted) return;
 
-    if (run) this.options.crashes.record(run.startedAt, exit);
+    const report = run && this.options.crashes.record(run.startedAt, exit);
+    const data = report ? { report } : undefined;
     if (!this.countFailure()) {
       this.wanted = false;
       this.lastError = `Server crashed ${CRASH_LIMIT} times within 10 minutes, automatic restart stopped`;
-      this.options.record('crashed', `Automatic restart stopped after ${CRASH_LIMIT} crashes`);
+      this.options.record('crashed', `Automatic restart stopped after ${CRASH_LIMIT} crashes`, data);
       return;
     }
-    this.options.record('crashed', `Crashed, restarting in ${this.timing.crashRestartMs / 1000} s`);
+    this.options.record('crashed', `Crashed, restarting in ${this.timing.crashRestartMs / 1000} s`, data);
     clearTimeout(this.retryTimer);
     this.retryTimer = setTimeout(() => this.startUnattended(), this.timing.crashRestartMs);
   }

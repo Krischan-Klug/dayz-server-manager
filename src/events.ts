@@ -8,8 +8,8 @@ const CAPACITY = 500;
 
 /**
  * Records an event: one sentence for the event history and the manager log alike. `data` goes to
- * the listeners only and is not kept. An event of work a user started names that user as `by`,
- * in the history and in `data`. Never throws.
+ * the listeners; of it, the history keeps only `report`, the crash report of a crash. An event of
+ * work a user started names that user as `by`, in the history and in `data`. Never throws.
  */
 export type RecordEvent = (type: EventType, text: string, data?: EventData) => void;
 
@@ -51,7 +51,8 @@ export class EventLog {
 
   readonly record: RecordEvent = (type, text, fields = {}) => {
     const by = actor();
-    const event: ServerEvent = { at: this.now().toISOString(), type, text, ...(by && { by }) };
+    const { report } = fields;
+    const event: ServerEvent = { at: this.now().toISOString(), type, text, ...(by && { by }), ...(typeof report === 'string' && { report }) };
     const data = by ? { ...fields, by } : fields;
     this.log(text);
     this.entries.push(event);

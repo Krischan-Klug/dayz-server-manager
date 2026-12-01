@@ -30,7 +30,6 @@ import {
   type Checks,
   type ConfigPackage,
   type ConfigState,
-  type CrashReport,
   type FileComparison,
   type LogChunk,
   type LogEntry,
@@ -201,7 +200,8 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   app.get('/api/events', view, async (request) => {
     const { limit } = z.object({ limit: z.coerce.number().int().min(1).max(500).default(50) }).parse(request.query);
-    return events.list(limit);
+    // A crash keeps its report only while the report is kept.
+    return events.list(limit).map(({ report, ...event }) => (report && crashes.has(report) ? { ...event, report } : event));
   });
 
   hookRoutes(app, options.hooks);
@@ -365,8 +365,6 @@ export function buildApp(options: AppOptions): FastifyInstance {
   app.get('/api/checks', view, async (): Promise<Checks> => ({ content: checkContent(files, store.load().content) }));
 
   // --- Crash reports -------------------------------------------------------
-
-  app.get('/api/crashes', data, async (): Promise<CrashReport[]> => crashes.list());
 
   app.get('/api/crashes/:name', data, async (request, reply) =>
     reply.type('text/markdown; charset=utf-8').send(crashes.read(nameParams.parse(request.params).name)),

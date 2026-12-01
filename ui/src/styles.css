@@ -295,15 +295,10 @@ main {
 }
 
 /* Cards in a row share their height. */
-.grid-2,
 .grid-3 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
-  gap: var(--space-4);
-}
-
-.grid-3 {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: var(--space-4);
 }
 
 .row {
@@ -1367,8 +1362,25 @@ summary {
   margin-top: var(--space-1);
 }
 
-.events li.crash {
+.events li.with-actions {
   grid-template-columns: minmax(70px, auto) auto 1fr auto;
+}
+
+/* A badge that opens what it counts. */
+.badge-toggle {
+  display: inline-flex;
+  padding: 0;
+  font: inherit;
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.findings {
+  padding: 0 var(--space-3);
+  background: var(--panel-raised);
+  border-radius: var(--radius-small);
 }
 
 .finding {
@@ -2033,5 +2045,15 @@ summary {
   .mod-list li .link {
     grid-row: 2;
     grid-column: 2;
+  }
+
+  /* Row actions go below the text. */
+  .events li.with-actions {
+    grid-template-columns: minmax(70px, auto) auto 1fr;
+    row-gap: var(--space-1);
+  }
+
+  .events li.with-actions > .row {
+    grid-column: 3;
   }
 }

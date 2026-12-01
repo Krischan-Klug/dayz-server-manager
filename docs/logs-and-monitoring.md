@@ -1,6 +1,6 @@
 # Logs and monitoring
 
-How to see what the server is doing: the Overview with its status, performance, history and crash
+How to see what the server is doing: the Overview with its status, performance, events and crash
 reports, the Console with the live log and the game's log files, how the manager keeps a crashed
 server running, and how it keeps logs from filling the disk.
 
@@ -11,10 +11,7 @@ The Overview is the start page. Its cards:
 - **Server**: state, uptime, players and mission.
 - **Next restart** and **Updates**: see [Configuration](configuration.md#restarts).
 - **Performance**: players, CPU, memory and disk, see [below](#performance).
-- **Players**: who is online, and a message to everyone in game.
-- **Config check**: see [Config files and economy](config-files-and-economy.md#config-check).
-- **History**: the event history, see [below](#history).
-- **Crashes**: crash reports, for admins and owners, see [below](#crash-reports).
+- **Activity**: the events with their crash reports, and the config check, see [below](#activity).
 
 The server status and, for admins and owners, the controls (Start, or Restart and Stop) are in
 the header on every page. The state reads
@@ -69,12 +66,20 @@ once a day. The longer ranges are averaged into fewer than 300 points, players a
 When free space falls below 10 % or 5 GB, whichever is smaller, a "Low disk space" event is
 recorded once, and again only after the space has recovered.
 
-## History
+## Activity
 
-The **History** card lists the events of the server, newest first, each with the user who caused
-it ("· by name"). The newest 500 events are kept. What is recorded is listed under
+The **Activity** card lists the events of the server, newest first, each with the user who caused
+it ("· by name"). About eight fit; the list scrolls, and **Show more** loads earlier ones into it.
+The newest 500 events are kept. What is recorded is listed under
 [Architecture](architecture.md#events); the same events can be sent elsewhere with
 [hooks](hooks.md).
+
+A `crashed` event carries its [crash report](#crash-reports) for admins and owners, while the
+report is kept.
+
+The [config check](config-files-and-economy.md#config-check) is the status in the card's header:
+**Config OK**, or the number of problems, in the colour of the worst. Clicking the number shows
+the findings above the events; they open by themselves when one is an error.
 
 ## Crash recovery
 
@@ -96,14 +101,17 @@ exit code or signal, game build, mission, the mods with their Workshop IDs, the 
 that run's server log (`profiles/*.RPT`), that run's crash log if the game wrote one, and the
 names of the dump files written during the run.
 
-The **Crashes** card lists them; **Copy report** copies one as text, **Download** saves it.
+The report belongs to the `crashed` event of that exit, which stores its file name. In the
+[Activity](#activity) card that event offers **Copy report**, which copies it as text, and
+**Download**, which saves it; for admins and owners only. Events from before this link, and those
+whose report has been pruned, show no actions.
 
 ## Reference: API
 
 | Route | Permission | Purpose |
 | --- | --- | --- |
 | `GET /api/status` | view | Server state, players, plan and updates. |
-| `GET /api/events?limit=` | view | The history, newest first, at most 500. |
+| `GET /api/events?limit=` | view | The history, newest first, at most 500; a crash with the file name of its report while it is kept. |
 | `GET /api/metrics?range=1h\|24h\|7d` | view | Performance samples. |
 | `GET /api/logs/live` | view | Manager log and game output as Server-Sent Events: the retained lines first, then live. |
 | `GET /api/logs` | view | The log files. |
@@ -111,7 +119,6 @@ The **Crashes** card lists them; **Copy report** copies one as text, **Download*
 | `GET /api/logs/<name>/search?q=` | view | Search a file. |
 | `GET /api/logs/<name>/download` | view | Download a file. |
 | `POST /api/rcon` | server | `{ command }`, answers `{ response }`. |
-| `GET /api/crashes` | data | The crash reports. |
 | `GET /api/crashes/<name>` | data | One report as Markdown. |
 | `GET /api/crashes/<name>/download` | data | Download a report. |
 

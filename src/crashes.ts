@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HttpError, messageOf } from './errors.js';
 import type { HostExit } from './server/host.js';
-import type { CrashReport, Origin } from './shared/types.js';
+import type { Origin } from './shared/types.js';
 
 const KEEP = 10;
 const LOG_LINES = 300;
@@ -62,10 +62,11 @@ export class CrashReports {
   constructor(private readonly options: CrashReportsOptions) {}
 
   /**
-   * Writes the report of a run that started at `startedAt` and ended with `exit`. Never throws:
-   * it runs in the crash recovery, which a failing report must not stop.
+   * Writes the report of a run that started at `startedAt` and ended with `exit` and returns its
+   * file name, for the crash event. Never throws: it runs in the crash recovery, which a failing
+   * report must not stop.
    */
-  record(startedAt: string, exit: HostExit): void {
+  record(startedAt: string, exit: HostExit): string | undefined {
     try {
       fs.mkdirSync(this.options.dir, { recursive: true });
       const base = new Date(exit.at).toLocaleString('sv-SE').replace(' ', '_').replaceAll(':', '-');
@@ -74,18 +75,16 @@ export class CrashReports {
       fs.writeFileSync(path.join(this.options.dir, name), this.render(startedAt, exit));
       this.prune();
       this.options.log(`Crash report written: ${name}`);
+      return name;
     } catch (error) {
       this.options.log(`Crash report not written: ${messageOf(error)}`);
+      return undefined;
     }
   }
 
-  /** Newest first. */
-  list(): CrashReport[] {
-    return this.files().map(({ name }) => {
-      const head = fs.readFileSync(path.join(this.options.dir, name), 'utf8').slice(0, 2000);
-      const field = (label: string) => new RegExp(`^- ${label}: (.+)$`, 'm').exec(head)?.[1] ?? '';
-      return { name, at: field('Time'), uptime: field('Uptime'), exit: field('Exit') };
-    });
+  /** Whether the report is still kept. */
+  has(name: string): boolean {
+    return NAME.test(name) && fs.existsSync(path.join(this.options.dir, name));
   }
 
   read(name: string): string {
@@ -93,9 +92,8 @@ export class CrashReports {
   }
 
   fileOf(name: string): string {
-    const file = path.join(this.options.dir, name);
-    if (!NAME.test(name) || !fs.existsSync(file)) throw new HttpError(404, 'Crash report not found');
-    return file;
+    if (!this.has(name)) throw new HttpError(404, 'Crash report not found');
+    return path.join(this.options.dir, name);
   }
 
   /** Report files, newest first. */

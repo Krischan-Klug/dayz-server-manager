@@ -60,6 +60,14 @@ describe('EventLog', () => {
     expect(new EventLog(file, () => {}).list(1)[0]).not.toHaveProperty('by');
   });
 
+  it('keeps the crash report of a crash in the history', () => {
+    const file = tmpFile();
+    const events = new EventLog(file, () => {});
+    events.record('crashed', 'Crashed, restarting in 10 s', { report: '2026-12-01_10-00-00.md' });
+    events.record('crashed', 'Crashed, restarting in 10 s');
+    expect(new EventLog(file, () => {}).list(2).map((event) => event.report)).toEqual([undefined, '2026-12-01_10-00-00.md']);
+  });
+
   it('never throws: keeps the events in memory, tells the listeners and logs a failing write once', () => {
     const blocker = tmpFile();
     fs.writeFileSync(blocker, '');

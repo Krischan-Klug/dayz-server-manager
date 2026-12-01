@@ -10,7 +10,6 @@ import type {
   ConfigPackage,
   ConfigState,
   ContentSave,
-  CrashReport,
   EconomyOverview,
   FileComparison,
   InstanceSave,
@@ -181,7 +180,6 @@ export const api = {
   vanilla: () => request<VanillaReport>('GET', '/economy/vanilla'),
   addVanilla: () => request<{ file: string; count: number }>('POST', '/economy/vanilla'),
   checks: () => request<Checks>('GET', '/checks'),
-  crashes: () => request<CrashReport[]>('GET', '/crashes'),
   /** A crash report as Markdown */
   crash: (name: string) => text(`/crashes/${name}`),
   crashUrl: (name: string) => `/api/crashes/${name}/download`,

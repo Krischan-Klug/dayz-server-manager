@@ -8,7 +8,7 @@ Known players, Bans, Whitelist and Priority queue. Moderators and above may use 
 ## Online
 
 The players on the server with name, ping and the time they joined; a player still in the lobby
-is marked "Lobby". Per player:
+is marked "Lobby". The field above the list sends a message to everyone in game. Per player:
 
 - **Message**: a message to this player alone.
 - **Kick**: removes the player, with an optional reason shown to them.
@@ -18,8 +18,6 @@ The list comes from RCon's `players` command every 15 seconds and is kept curren
 the messages BattlEye sends when a player's GUID is verified and when a player leaves. A player
 counts as online once BattlEye has verified the GUID. Kick, ban and a message to one player first
 check that the slot still holds that player, since slots are reused.
-
-A message to everyone goes from the **Players** card on the Overview.
 
 ## Known players
 

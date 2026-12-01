@@ -1,7 +1,7 @@
 # Config files and economy
 
 The server's own configuration files are edited under Config → Files, the loot and event tables
-of mods under Config → Economy, and the **Config check** card on the Overview checks both before
+of mods under Config → Economy, and the config check on the Overview checks both before
 they reach the server. This page covers all three. Mission and `serverDZ.cfg` settings are on
 [Configuration](configuration.md#game-settings).
 
@@ -71,9 +71,10 @@ comparison treats them as left out on purpose.
 
 ## Config check
 
-The **Config check** card on the Overview checks the config files as the server will run with
-them. It only reads and reports; it never changes a file. It runs again after every server start,
-and **Check again** runs it on request. At each start its result is also written to the manager
+The config check checks the config files as the server will run with them; its result is the
+status in the header of the Overview's [Activity](logs-and-monitoring.md#activity) card. It only
+reads and reports; it never changes a file. It runs again after every server start, and the
+refresh button next to the status runs it on request. At each start its result is also written to the manager
 log; it does not stop the start.
 
 It reports:

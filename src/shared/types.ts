@@ -387,6 +387,8 @@ export interface ServerEvent {
   text: string;
   /** The user whose request caused it; missing for the manager's own work */
   by?: string;
+  /** Of a crash: the file name of its crash report, while that report is kept */
+  report?: string;
 }
 
 /**
@@ -517,17 +519,6 @@ export interface Finding {
 export interface Checks {
   /** Config files as they are now */
   content: Finding[];
-}
-
-/** A crash report as listed; the report itself is Markdown text. */
-export interface CrashReport {
-  name: string;
-  /** When the game exited */
-  at: string;
-  /** How long it ran, e.g. "2 h 13 min" */
-  uptime: string;
-  /** "code 1" or "signal SIGSEGV" */
-  exit: string;
 }
 
 /** The body of a 422 for a config file that is not well-formed. */

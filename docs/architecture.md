@@ -101,8 +101,8 @@ the server folder.
 
 ## Events
 
-Everything that happens to the server goes through one event source (`src/events.ts`): the event
-history on the Overview, the manager log and the [hooks](hooks.md) all receive the same events.
+Everything that happens to the server goes through one event source (`src/events.ts`): the
+Activity card on the Overview, the manager log and the [hooks](hooks.md) all receive the same events.
 
 Kept in the history: starts, stops, restarts, crashes, failed starts, updates, failed updates,
 backups, restores, config package imports, low disk space, and the admin actions kick, ban, unban
