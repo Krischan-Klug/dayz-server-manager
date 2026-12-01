@@ -5,8 +5,8 @@ import { z } from 'zod';
 import { ArchiveDir, extract, originFields, receive, tar } from './archives.js';
 import { HttpError, messageOf } from './errors.js';
 import type { RecordEvent } from './events.js';
+import { RUNTIME_EXTENSIONS } from './logfiles.js';
 import type { Downtime } from './server/controller.js';
-import { RUNTIME_EXTENSIONS } from './server/housekeeping.js';
 import { mapOf } from './shared/missions.js';
 import {
   BACKUP_PARTS,

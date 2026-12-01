@@ -16,6 +16,11 @@ import type {
   InstanceSave,
   KickRequest,
   KnownPlayer,
+  LogChunk,
+  LogFile,
+  LogSearch,
+  MetricRange,
+  Metrics,
   PackagePreview,
   RestartPlan,
   RestoreRequest,
@@ -100,6 +105,16 @@ export const api = {
   events: (limit: number) => request<ServerEvent[]>('GET', `/events?limit=${limit}`),
   testNotification: () => request<{ ok: boolean; error: string | null }>('POST', '/notifications/test'),
   rcon: (command: string) => request<{ response: string }>('POST', '/rcon', { command }),
+  metrics: (range: MetricRange) => request<Metrics>('GET', `/metrics?range=${range}`),
+
+  /** The manager's log and the game's output, as Server-Sent Events */
+  liveLogUrl: '/api/logs/live',
+  logFiles: () => request<LogFile[]>('GET', '/logs'),
+  /** Whole lines ending at byte `before`, the end of the file without it */
+  logChunk: (name: string, before?: number) =>
+    request<LogChunk>('GET', `/logs/${encodeURIComponent(name)}${before === undefined ? '' : `?before=${before}`}`),
+  searchLog: (name: string, text: string) => request<LogSearch>('GET', `/logs/${encodeURIComponent(name)}/search?q=${encodeURIComponent(text)}`),
+  logUrl: (name: string) => `/api/logs/${encodeURIComponent(name)}/download`,
 
   /** To everyone in game */
   broadcast: (message: string) => request('POST', '/players/message', { message }),

@@ -26,6 +26,8 @@ export interface Env {
   secureCookies: boolean;
   /** The runner in the server container, which runs the game process */
   runnerUrl: string;
+  /** The data volume */
+  dataDir: string;
   /** DayZ server installation */
   serverDir: string;
   steamcmdDir: string;
@@ -41,6 +43,8 @@ export interface Env {
   eventsFile: string;
   /** Players who have been on the server */
   playersFile: string;
+  /** Samples of the server's load, JSON lines */
+  metricsFile: string;
   /** Accounts: Steam, Steam Web API key, admin password, UI password hash. In the manager-only volume. */
   secretsFile: string;
   /** Signing secret of the session cookies. In the manager-only volume. */
@@ -113,6 +117,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     trustProxy: parseTrustProxy(source.TRUST_PROXY ?? ''),
     secureCookies: source.COOKIE_SECURE === 'true',
     runnerUrl: source.RUNNER_URL ?? 'http://server:8090',
+    dataDir,
     serverDir: path.join(dataDir, 'server'),
     steamcmdDir: path.join(dataDir, 'steamcmd'),
     homeDir: path.join(dataDir, 'home'),
@@ -124,6 +129,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     manifestFile: path.join(dataDir, 'applied-files.json'),
     eventsFile: path.join(dataDir, 'events.jsonl'),
     playersFile: path.join(dataDir, 'players.json'),
+    metricsFile: path.join(dataDir, 'metrics.jsonl'),
     secretsFile: path.join(secretsDir, 'secrets.json'),
     sessionKeyFile: path.join(secretsDir, 'session-key'),
     crashesDir: path.join(dataDir, 'crashes'),

@@ -3,6 +3,7 @@ import { useStatusOf } from '../hooks';
 import { ChecksCard } from './overview/Checks';
 import { CrashesCard } from './overview/Crashes';
 import { HistoryCard } from './overview/History';
+import { PerformanceCard } from './overview/Performance';
 import { PlayersCard } from './overview/Players';
 import { RestartCard } from './overview/Restart';
 import { ServerCard } from './overview/Server';
@@ -36,6 +37,7 @@ export function Overview() {
         <RestartCard />
         <UpdatesCard />
       </div>
+      <PerformanceCard />
       <div className="grid-2">
         <PlayersCard />
         <ChecksCard startedAt={summary.startedAt} />

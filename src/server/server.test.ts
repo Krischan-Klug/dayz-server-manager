@@ -11,7 +11,7 @@ import { LogBus } from '../logs.js';
 import { PlayerTracker } from '../players/tracker.js';
 import type { UpdateRequest } from '../steam/steamcmd.js';
 import { ServerController, type ServerSteam, type UpdatePolicy } from './controller.js';
-import type { HostExit, HostListener, HostStatus, ProcessHost, StopSignal } from './host.js';
+import type { HostExit, HostListener, HostStats, HostStatus, ProcessHost, StopSignal } from './host.js';
 import { installMods } from './mods.js';
 import { decodePacket, encodePacket, parsePlayers, RconClient } from './rcon.js';
 
@@ -162,6 +162,10 @@ class FakeHost implements ProcessHost {
     this.signals.push(signal);
     if (!this.game) throw new HttpError(409, 'The server is not running');
     setTimeout(() => this.exit({ signal }), 1);
+  }
+
+  async stats(): Promise<HostStats> {
+    return { cpu: this.game ? 50 : null, memory: this.game ? 1024 : null, cores: 4, memoryTotal: 8192 };
   }
 
   exit(exit: Partial<HostExit> = {}): void {

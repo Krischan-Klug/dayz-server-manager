@@ -164,6 +164,67 @@ export interface LogEntry {
   text: string;
 }
 
+export const LOG_KINDS = ['rpt', 'adm', 'script', 'crash', 'error'] as const;
+/** `rpt` server log, `adm` admin log, `script` script log, `crash` crash log, `error` the error log in the server folder */
+export type LogKind = (typeof LOG_KINDS)[number];
+
+/** A log file the game wrote. */
+export interface LogFile {
+  name: string;
+  kind: LogKind;
+  size: number;
+  modified: string;
+  /** Written by the run of the server that is up now */
+  current: boolean;
+}
+
+/** Whole lines of a log file: the bytes from `start` to `end`. */
+export interface LogChunk {
+  lines: string[];
+  /** Byte offset of the first line; 0 at the beginning of the file */
+  start: number;
+  end: number;
+  /** The file's size when it was read */
+  size: number;
+}
+
+export interface LogSearch {
+  /** Line numbers count from 1 */
+  hits: { line: number; text: string }[];
+  /** More lines matched than are listed */
+  truncated: boolean;
+}
+
+export const METRIC_RANGES = ['1h', '24h', '7d'] as const;
+export type MetricRange = (typeof METRIC_RANGES)[number];
+
+/** The server at one time. Null where nothing was measured, e.g. while the server was stopped. */
+export interface MetricSample {
+  at: string;
+  players: number | null;
+  /** Percent of one core, may exceed 100 */
+  cpu: number | null;
+  /** Resident bytes */
+  memory: number | null;
+}
+
+/** Space on the data volume, in bytes. */
+export interface DiskSpace {
+  free: number;
+  total: number;
+  /** Less than 10 % or 5 GB free, whichever is smaller */
+  low: boolean;
+}
+
+export interface Metrics {
+  /** Oldest first, one per time bucket of the range */
+  samples: MetricSample[];
+  disk: DiskSpace;
+  /** What the game may use: the server container's memory limit, else the machine's memory */
+  memoryTotal: number | null;
+  cores: number | null;
+}
+
 /** A Workshop item by id and title. */
 export interface WorkshopRef {
   id: string;
@@ -266,6 +327,8 @@ export const EVENT_TYPES = [
   'banned',
   'unbanned',
   'wiped',
+  /** The data volume ran low on space; recorded again only after it recovered */
+  'disk-low',
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 

@@ -4,7 +4,7 @@ Runs a DayZ server on Linux in Docker and manages it through a web UI:
 install and update through SteamCMD, start and stop, crash recovery, planned restarts for the
 schedule and for game and mod updates with in-game warnings, RCon, players with bans, whitelist,
 priority queue and scheduled messages, world backups and wipes, an event history with Discord
-notifications, crash reports, a config editor, per-mod economy files, config checks and config
+notifications, crash reports, a log file viewer, performance charts, a config editor, per-mod economy files, config checks and config
 packages to carry a tested setup from one instance to another.
 
 One instance is two containers that share one data volume; a second volume holds the manager's own
@@ -59,8 +59,10 @@ A second instance on the same machine gets its own env file with another `INSTAN
 
 The manager starts and stops the game through the runner's HTTP API, which is reachable only
 inside the compose network and authenticated with a token both sides keep in the volume. Game
-output reaches the Console through the runner's event stream. RCon goes from the manager to the
-`server` container directly and is never published.
+output reaches the Console through the runner's event stream. The runner also reports the game
+process's CPU load (sampled every 5 s from `/proc`) and resident memory, the container's memory
+limit and the CPU count (`GET /stats`). RCon goes from the manager to the `server` container
+directly and is never published.
 
 - **Manager updates leave the game running.** A restarted manager takes the running server over:
   same start time, RCon reconnects, crash recovery continues. Stopping the manager never stops the
@@ -76,7 +78,7 @@ output reaches the Console through the runner's event stream. RCon goes from the
   runner already runs one, the manager asks the runner and takes that game over.
 - Both containers log to Docker with rotation, at most five files of 10 MB each. The game's output
   is in the `server` container's log only; the manager's log has the manager and SteamCMD. After
-  a manager restart the Console replays recent game output with the times it was written.
+  a manager restart the Console's live log replays recent game output with the times it was written.
 
 ## How an instance is organised
 
@@ -89,7 +91,8 @@ service mounts, so the game process, which runs mods and their scripts, cannot r
 | `/secrets/secrets.json` | Accounts from the setup wizard: Steam account, Steam Web API key, in-game admin password and a salted scrypt hash of the manager password. Never exported, never sent to the browser. Its existence means the setup is done. |
 | `/secrets/session-key` | Signs the login cookies. Replaced when the manager password changes and on "sign out everywhere" (`POST /api/logout/all`), which signs every browser out. |
 | `instance.yaml` | Settings of this installation: name, player limit, join password, restarts, messages, updates, backups, notifications. Never exported. |
-| `events.jsonl` | Event history: starts, stops, restarts, crashes, failed starts, updates, backups, restores, imports, kicks, bans, unbans, wipes. The newest 500. |
+| `events.jsonl` | Event history: starts, stops, restarts, crashes, failed starts, updates, backups, restores, imports, kicks, bans, unbans, wipes, low disk space. The newest 500. |
+| `metrics.jsonl` | One sample a minute of players, CPU load and memory, seven days, see below. |
 | `players.json` | Players who have been on the server, see below. |
 | `crashes/` | Crash reports, the newest 10, see below. |
 | `content/content.yaml` | What the server is: mission, mods, `serverDZ.cfg` entries. |
@@ -156,7 +159,8 @@ One coordinator owns every planned restart, so restarts never overlap or loop:
 - Start, stop and restart in the UI act at once and drop the plan. While the server is stopped,
   nothing is planned.
 
-The Overview shows the planned restart with its reasons, the update state and the event history.
+The Overview shows the planned restart with its reasons, the update state, the performance and
+the event history.
 
 The state is `starting` from launch until RCon answers (players can join then), at most three
 minutes. When RCon does not connect, the reason is logged once per run, a wrong password for
@@ -211,7 +215,8 @@ While the server is wanted (started and not stopped on purpose), the manager kee
 ### Events and notifications
 
 Starts, stops, restarts, crashes, failed starts, updates, failed updates, backups, restores,
-package imports, and the admin actions kick, ban, unban and wipe are kept in the event history.
+package imports, low disk space (`disk-low`, once until the space has recovered), and the admin
+actions kick, ban, unban and wipe are kept in the event history.
 Players joining and leaving are not. With `notifications.discordWebhook` set, the event
 types listed in `notifications.events` are also posted to that Discord channel. When the history
 cannot be written, for instance on a full disk, it lives on in memory and the notifications still
@@ -296,10 +301,32 @@ versions stay importable.
 ### Logs
 
 The game and mods write logs and dumps on every start: `.RPT`, `.ADM`, `.log` and `.mdmp` in
-`profiles/`, and an `error_*.log` in the server folder. First thing on each start, before
-downloads and config, the manager deletes the older ones, so a volume that logs have filled up
-recovers: of every kind of file (the same name with other numbers), the newest `keepLogs`
-(Config → Backups and logs, default 20) stay, by modification time.
+`profiles/` and its subfolders, and an `error_*.log` in the server folder. First thing on each
+start, before downloads and config, the manager deletes the older ones, so a volume that logs have
+filled up recovers: of every kind of file (the same name with other numbers), the newest
+`keepLogs` (Config → Backups and logs, default 20) stay, by modification time.
+
+The Console has two parts: **Live**, the manager's log and the game's output as it happens
+(`GET /api/logs/live`, Server-Sent Events), and **Log files**, the game's own logs: server logs
+(`.RPT`), admin logs (`.ADM`), `script_*.log` and `crash_*.log` in `profiles/` and the
+`error_*.log` files, newest first, those of the running server marked. Mods' own logs and dumps
+are pruned like the others but not listed. A file opens at its end, earlier parts load on request
+(whole lines, 256 KB at a time, up to 20,000 lines; the rest is in the download), and it can be
+searched, ignoring case, for the first 500 matching lines. Bytes that are not UTF-8 show as `�`.
+A file is named by its file name alone and accepted only while it is in the listing; links are
+never followed. API: `GET /api/logs`, `/api/logs/<name>?before=<byte offset>&limit=<bytes>`,
+`/api/logs/<name>/search?q=`, `/api/logs/<name>/download`.
+
+### Performance
+
+The Performance card on the Overview shows players, the game's CPU load (percent of one core, so
+above 100 % with several cores busy) and its memory over the last hour, 24 hours or 7 days, and
+the free space of the data volume. The manager samples once a minute into `metrics.jsonl`, keeps
+seven days and compacts the file once a day; the longer ranges are averaged into fewer than 300
+points (players at their highest). Gaps mean the server was stopped or the manager down. The
+memory scale is the `server` container's memory limit, else the machine's memory. When free space
+falls below 10 % or 5 GB, whichever is smaller, a `disk-low` event is recorded once, and again only
+after the space has recovered. API: `GET /api/metrics?range=1h|24h|7d`.
 
 ### Economy files
 

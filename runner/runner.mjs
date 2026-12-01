@@ -11,6 +11,10 @@
  *   GET  /events?after=<id>   Server-Sent Events `line` { stream, text, at }, `exit` { code, signal, at }
  *                             and `stopping`, numbered. Events after `id` are replayed from a ring
  *                             of the last 2000 first.
+ *   GET  /stats               { cpu, memory, cores, memoryTotal } of the game process: cpu in percent
+ *                             of one core over the last 5 s, memory resident bytes, both null while
+ *                             no game runs; memoryTotal is the container's memory limit, else the
+ *                             machine's memory.
  *
  * On SIGTERM it announces `stopping`, gives the manager 30 s to shut the game down cleanly, then
  * sends SIGTERM, then SIGKILL after another 30 s, and exits.
@@ -19,6 +23,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 
@@ -28,6 +33,10 @@ const RING_SIZE = 2000;
 const PING_MS = 15_000;
 const BODY_LIMIT = 64 * 1024;
 const SIGNALS = ['SIGTERM', 'SIGKILL'];
+/** Linux counts CPU time in ticks of 1/100 s (USER_HZ) on every common platform. */
+const CLOCK_TICKS = 100;
+/** cgroup v2, then v1; a limit that is not set reads `max` or a huge number. */
+const MEMORY_LIMITS = ['/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes'];
 
 /** @typedef {{ code: number | null, signal: string | null, at: string }} Exit */
 /** @typedef {{ id: number, event: 'line' | 'exit' | 'stopping', data: object }} RunnerEvent */
@@ -65,6 +74,36 @@ export function readOrCreateSecret(file) {
 const within = (promise, ms) =>
   Promise.race([promise.then(() => true), new Promise((resolve) => setTimeout(() => resolve(false), ms))]);
 
+/** CPU time a process has used, in seconds, from fields 14 and 15 of `/proc/<pid>/stat`. @param {number} pid */
+function cpuSeconds(pid) {
+  const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+  // The name in field 2 may contain spaces and parentheses; the fields after it start at field 3.
+  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+  return (Number(fields[11]) + Number(fields[12])) / CLOCK_TICKS;
+}
+
+/** Resident memory of a process in bytes, null when unknown. @param {number} pid */
+function residentBytes(pid) {
+  try {
+    const match = /^VmRSS:\s+(\d+) kB/m.exec(fs.readFileSync(`/proc/${pid}/status`, 'utf8'));
+    return match ? Number(match[1]) * 1024 : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The memory the game may use: the smallest of the container's limits and the machine's memory. */
+function memoryTotal() {
+  const limits = MEMORY_LIMITS.map((file) => {
+    try {
+      return Number(fs.readFileSync(file, 'utf8'));
+    } catch {
+      return NaN;
+    }
+  });
+  return Math.min(os.totalmem(), ...limits.filter(Number.isFinite));
+}
+
 /** @param {http.IncomingMessage} request */
 async function readJson(request) {
   let body = '';
@@ -84,8 +123,9 @@ async function readJson(request) {
  * @param {string} [options.dataDir]
  * @param {Launch} [options.launch] Replaces the server binary. For tests only.
  * @param {number} [options.graceMs] How long each shutdown step waits.
+ * @param {number} [options.sampleMs] How often the game's CPU time is sampled.
  */
-export function createRunner({ dataDir = DATA_DIR, launch, graceMs = 30_000 } = {}) {
+export function createRunner({ dataDir = DATA_DIR, launch, graceMs = 30_000, sampleMs = 5000 } = {}) {
   const serverDir = path.join(dataDir, 'server');
   const homeDir = path.join(dataDir, 'home');
   const binary = launch ?? { command: path.join(serverDir, 'DayZServer'), args: [] };
@@ -120,6 +160,34 @@ export function createRunner({ dataDir = DATA_DIR, launch, graceMs = 30_000 } = 
   }
 
   const status = () => ({ running: Boolean(child), pid: child?.pid ?? null, startedAt, exit: lastExit, stopping });
+
+  /**
+   * The last sample of the game's CPU time, with the load since the sample before in percent of one core.
+   * @type {{ pid: number, seconds: number, at: number, cpu: number | null } | undefined}
+   */
+  let sample;
+  function measure() {
+    const pid = child?.pid;
+    try {
+      if (!pid) throw new Error('No game process');
+      const seconds = cpuSeconds(pid);
+      const at = performance.now();
+      const cpu = sample?.pid === pid ? Math.round(((seconds - sample.seconds) / ((at - sample.at) / 1000)) * 1000) / 10 : null;
+      sample = { pid, seconds, at, cpu };
+    } catch {
+      sample = undefined;
+    }
+  }
+
+  const stats = () => {
+    const pid = child?.pid;
+    return {
+      cpu: pid && sample?.pid === pid ? sample.cpu : null,
+      memory: pid ? residentBytes(pid) : null,
+      cores: os.availableParallelism(),
+      memoryTotal: memoryTotal(),
+    };
+  };
 
   /** @param {string[]} args */
   async function start(args) {
@@ -204,6 +272,8 @@ export function createRunner({ dataDir = DATA_DIR, launch, graceMs = 30_000 } = 
         return reply(response, 200, status());
       case 'GET /events':
         return follow(response, Number(url.searchParams.get('after') ?? lastId) || 0);
+      case 'GET /stats':
+        return reply(response, 200, stats());
       default:
         throw new RequestError(404, 'Not found');
     }
@@ -224,6 +294,7 @@ export function createRunner({ dataDir = DATA_DIR, launch, graceMs = 30_000 } = 
   const ping = setInterval(() => {
     for (const response of followers) response.write(': ping\n\n');
   }, PING_MS);
+  const sampler = setInterval(measure, sampleMs);
 
   async function shutdown() {
     stopping = true;
@@ -237,6 +308,7 @@ export function createRunner({ dataDir = DATA_DIR, launch, graceMs = 30_000 } = 
       await exited;
     }
     clearInterval(ping);
+    clearInterval(sampler);
     for (const response of followers) response.end();
     await new Promise((resolve) => server.close(resolve));
   }

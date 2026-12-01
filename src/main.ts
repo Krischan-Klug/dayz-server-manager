@@ -10,9 +10,11 @@ import { loadEnv } from './env.js';
 import { EventLog } from './events.js';
 import { buildApp } from './http/app.js';
 import { Auth } from './http/auth.js';
+import { LogFiles } from './logfiles.js';
 import { LogBus } from './logs.js';
 import { Maintenance } from './maintenance/maintenance.js';
 import { UpdateWatcher } from './maintenance/updates.js';
+import { Metrics } from './metrics.js';
 import { DiscordNotifier } from './notify.js';
 import { Packages } from './packages.js';
 import { AccessLists } from './players/access.js';
@@ -85,13 +87,14 @@ const tracker = new PlayerTracker();
 const known = new KnownPlayers(env.playersFile, logManager);
 tracker.on('joined', (player) => known.seen(player));
 tracker.on('left', (player) => known.seen(player));
+const host = new RunnerClient({ url: env.runnerUrl, token: env.secrets.runnerToken });
 const controller = new ServerController({
   serverDir: env.serverDir,
   ports: env.ports,
   rconHost: new URL(env.runnerUrl).hostname,
   rconPassword: env.secrets.rconPassword,
   adminPassword: () => secrets.values.adminPassword,
-  host: new RunnerClient({ url: env.runnerUrl, token: env.secrets.runnerToken }),
+  host,
   store,
   files,
   steam,
@@ -101,6 +104,14 @@ const controller = new ServerController({
   record: events.record,
   tracker,
   checkContent: () => checkContent(files, store.load().content),
+});
+const metrics = new Metrics({
+  file: env.metricsFile,
+  dataDir: env.dataDir,
+  host,
+  players: () => (controller.state === 'stopped' ? null : controller.status().players.length),
+  record: events.record,
+  log: logManager,
 });
 const watcher = new UpdateWatcher({
   steam,
@@ -161,6 +172,8 @@ const app = buildApp({
   crashes,
   players: { announcer, known, bans: new Bans(env.serverDir, controller), access: new AccessLists(env.serverDir) },
   log,
+  logFiles: new LogFiles(env.serverDir, () => controller.status().startedAt),
+  metrics,
 });
 
 let shuttingDown = false;
@@ -170,6 +183,7 @@ async function shutdown(signal: string): Promise<void> {
   logManager(`${signal} received, shutting down`);
   maintenance.stop();
   messages.stop();
+  metrics.stop();
   // The game keeps running in the server container; the next manager takes it over.
   controller.detach();
   known.flush();
@@ -183,6 +197,7 @@ await app.listen({ host: '0.0.0.0', port: env.port });
 logManager(`Manager ready on port ${env.port}, game port ${env.ports.game}`);
 maintenance.start();
 messages.start();
+metrics.start();
 
 // Takes over a running server, or starts one per the settings, once the server container answers.
 controller.attach();

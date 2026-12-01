@@ -26,13 +26,13 @@ afterEach(async () => {
   await Promise.all(runners.splice(0).map((runner) => runner.shutdown()));
 });
 
-async function setup({ mode = 'normal', graceMs = 100 } = {}) {
+async function setup({ mode = 'normal', graceMs = 100, sampleMs = 5000 } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dzr-'));
   fs.mkdirSync(path.join(root, 'server'));
   const game = path.join(root, 'game.cjs');
   const flag = path.join(root, 'exit');
   fs.writeFileSync(game, GAME);
-  const runner = createRunner({ dataDir: root, launch: { command: process.execPath, args: [game, flag, mode] }, graceMs });
+  const runner = createRunner({ dataDir: root, launch: { command: process.execPath, args: [game, flag, mode] }, graceMs, sampleMs });
   runners.push(runner);
   const port = await runner.listen(0);
   const token = fs.readFileSync(path.join(root, 'runner-token'), 'utf8');
@@ -82,6 +82,7 @@ describe('runner', () => {
   it('requires the token, stored with mode 600', async () => {
     const { root, base, token } = await setup();
     expect((await fetch(`${base}/status`)).status).toBe(401);
+    expect((await fetch(`${base}/stats`)).status).toBe(401);
     expect((await fetch(`${base}/status`, { headers: { authorization: `Bearer ${token}x` } })).status).toBe(401);
     expect(token).toMatch(/^[0-9a-f]{64}$/);
     if (process.platform !== 'win32') expect(fs.statSync(path.join(root, 'runner-token')).mode & 0o777).toBe(0o600);
@@ -110,6 +111,22 @@ describe('runner', () => {
     await vi.waitFor(async () => expect((await call('GET', '/status')).body).toMatchObject({ running: false, pid: null, exit: { signal: 'SIGTERM' } }));
     const [exit] = await collect(2, (events) => events.length >= 1);
     expect(exit).toMatchObject({ id: 3, event: 'exit', data: { code: null, signal: 'SIGTERM', at: expect.any(String) } });
+  });
+
+  it('reports the machine and no load while no game runs', async () => {
+    const { call } = await setup();
+    const { status, body } = await call('GET', '/stats');
+    expect(status).toBe(200);
+    expect(body).toEqual({ cpu: null, memory: null, cores: expect.any(Number), memoryTotal: expect.any(Number) });
+    expect(body.cores).toBeGreaterThan(0);
+    expect(body.memoryTotal).toBeGreaterThan(0);
+  });
+
+  it.skipIf(process.platform !== 'linux')("measures the game's CPU load and memory", async () => {
+    const { call } = await setup({ sampleMs: 20 });
+    await call('POST', '/start', { args: [] });
+    await vi.waitFor(async () => expect((await call('GET', '/stats')).body).toMatchObject({ cpu: expect.any(Number), memory: expect.any(Number) }));
+    expect((await call('GET', '/stats')).body.memory).toBeGreaterThan(1024 * 1024);
   });
 
   it('records the exit code of a server that ends on its own', async () => {

@@ -13,7 +13,7 @@ export const DEFAULT_INSTANCE: InstanceConfig = {
   updates: { checkMinutes: 10, game: true, mods: true, restartDelayMinutes: 5 },
   messages: { welcome: '', recurring: [] },
   backup: { onRestart: true, keep: 14 },
-  notifications: { discordWebhook: '', events: ['crashed', 'start-failed', 'update-failed', 'updated', 'restarted'] },
+  notifications: { discordWebhook: '', events: ['crashed', 'start-failed', 'update-failed', 'updated', 'restarted', 'disk-low'] },
 };
 
 export const DEFAULT_CONTENT: ContentConfig = {

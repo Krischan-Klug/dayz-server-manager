@@ -25,6 +25,7 @@ const EVENT_TONES: Record<EventType, Tone> = {
   banned: 'warn',
   unbanned: 'muted',
   wiped: 'warn',
+  'disk-low': 'warn',
 };
 
 /** About eight entries high; more scroll inside the card, and "Show more" loads them into the same list. */

@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { HttpError, messageOf } from '../errors.js';
-import type { HostExit, HostListener, HostStatus, ProcessHost, StopSignal } from './host.js';
+import type { HostExit, HostListener, HostStats, HostStatus, ProcessHost, StopSignal } from './host.js';
 
 const REQUEST_MS = 10_000;
 /** The runner pings every 15 s; a stream that stays silent longer is dead. */
@@ -36,6 +36,10 @@ export class RunnerClient implements ProcessHost {
 
   async stop(signal: StopSignal): Promise<void> {
     await this.request('POST', '/stop', { signal });
+  }
+
+  stats(): Promise<HostStats> {
+    return this.request('GET', '/stats');
   }
 
   watch(listener: HostListener): void {

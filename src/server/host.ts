@@ -15,6 +15,17 @@ export interface HostStatus {
   stopping: boolean;
 }
 
+/** Load of the game process and what the host has. */
+export interface HostStats {
+  /** Percent of one core over the last seconds, may exceed 100; null while no game runs */
+  cpu: number | null;
+  /** Resident bytes; null while no game runs */
+  memory: number | null;
+  cores: number;
+  /** The host's memory limit, else the machine's memory */
+  memoryTotal: number;
+}
+
 export type StopSignal = 'SIGTERM' | 'SIGKILL';
 
 export interface HostListener {
@@ -35,6 +46,7 @@ export interface ProcessHost {
   status(): Promise<HostStatus>;
   start(args: string[]): Promise<HostStatus>;
   stop(signal: StopSignal): Promise<void>;
+  stats(): Promise<HostStats>;
   /** Follows the host until `close`, reconnecting quietly. */
   watch(listener: HostListener): void;
   close(): void;

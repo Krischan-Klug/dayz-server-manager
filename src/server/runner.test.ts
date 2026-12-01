@@ -59,6 +59,7 @@ describe('RunnerClient', () => {
     await vi.waitFor(() => expect(client.reachable).toBe(true));
     expect(seen.connected).toEqual([{ running: false, pid: null, startedAt: null, exit: null, stopping: false }]);
 
+    expect(await client.stats()).toMatchObject({ cpu: null, memory: null, cores: expect.any(Number), memoryTotal: expect.any(Number) });
     const status = await client.start(['-port=2302']);
     expect(status).toMatchObject({ running: true, startedAt: expect.any(String) });
     await expect(client.start([])).rejects.toMatchObject({ status: 409, message: 'Server container: The server is already running' });

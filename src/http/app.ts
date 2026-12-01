@@ -13,14 +13,17 @@ import type { CrashReports } from '../crashes.js';
 import type { Economy } from '../economy/economy.js';
 import { HttpError, messageOf } from '../errors.js';
 import type { EventLog } from '../events.js';
+import type { LogFiles } from '../logfiles.js';
 import type { LogBus } from '../logs.js';
 import type { Maintenance } from '../maintenance/maintenance.js';
+import type { Metrics } from '../metrics.js';
 import type { DiscordNotifier } from '../notify.js';
 import type { Packages } from '../packages.js';
 import type { SecretStore } from '../secrets.js';
 import type { ServerController } from '../server/controller.js';
 import {
   BACKUP_PARTS,
+  METRIC_RANGES,
   WIPE_SCOPES,
   type ApplyRequest,
   type Backup,
@@ -29,7 +32,11 @@ import {
   type ConfigState,
   type CrashReport,
   type FileComparison,
+  type LogChunk,
   type LogEntry,
+  type LogFile,
+  type LogSearch,
+  type Metrics as MetricsView,
   type RestoreRequest,
   type ServerAction,
   type Status,
@@ -64,6 +71,8 @@ export interface AppOptions {
   crashes: CrashReports;
   players: Omit<PlayerOptions, 'command' | 'record'>;
   log: LogBus;
+  logFiles: LogFiles;
+  metrics: Metrics;
 }
 
 const SSE_HEARTBEAT_MS = 25_000;
@@ -82,11 +91,17 @@ const revisionField = z.string().min(1);
 const START_SETTINGS = ['name', 'maxPlayers', 'password', 'launchArgs'] as const;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-const download = (reply: FastifyReply, file: string, type = 'application/gzip') =>
+const download = (reply: FastifyReply, file: string, type = 'application/gzip', body: Readable = fs.createReadStream(file)) =>
   reply
     .header('content-type', type)
     .header('content-disposition', `attachment; filename="${path.basename(file)}"`)
-    .send(fs.createReadStream(file));
+    .send(body);
+
+/** Parts of a log file: 256 KB by default, at most 1 MB */
+const logRange = z.object({
+  before: z.coerce.number().int().min(0).optional(),
+  limit: z.coerce.number().int().min(1).max(1024 * 1024).default(256 * 1024),
+});
 
 /** The body of an archive upload, as a stream. */
 function uploaded(request: FastifyRequest): Readable {
@@ -95,7 +110,7 @@ function uploaded(request: FastifyRequest): Readable {
 }
 
 export function buildApp(options: AppOptions): FastifyInstance {
-  const { store, files, economy, packages, controller, maintenance, workshop, events, notifier, backups, crashes, log } = options;
+  const { store, files, economy, packages, controller, maintenance, workshop, events, notifier, backups, crashes, log, logFiles, metrics } = options;
   const { trustProxy } = options;
   const app = Fastify({
     bodyLimit: BODY_LIMIT,
@@ -188,7 +203,15 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   playerRoutes(app, { ...options.players, command: (command) => controller.command(command), record: events.record });
 
-  app.get('/api/logs', (request, reply) => {
+  app.get('/api/metrics', async (request): Promise<MetricsView> => {
+    const { range } = z.object({ range: z.enum(METRIC_RANGES).default('1h') }).parse(request.query);
+    return metrics.query(range);
+  });
+
+  // --- Logs ----------------------------------------------------------------
+
+  /** The manager's log and the game's output as Server-Sent Events: the retained lines first, then live. */
+  app.get('/api/logs/live', (request, reply) => {
     reply.hijack();
     const response = reply.raw;
     response.writeHead(200, {
@@ -204,6 +227,25 @@ export function buildApp(options: AppOptions): FastifyInstance {
       unsubscribe();
       clearInterval(heartbeat);
     });
+  });
+
+  /** The game's log files. */
+  app.get('/api/logs', async (): Promise<LogFile[]> => logFiles.list());
+
+  /** Whole lines ending at byte `before`, the end of the file without it. */
+  app.get('/api/logs/:name', async (request): Promise<LogChunk> => {
+    const { before, limit } = logRange.parse(request.query);
+    return logFiles.read(nameParams.parse(request.params).name, before, limit);
+  });
+
+  app.get('/api/logs/:name/search', async (request): Promise<LogSearch> => {
+    const { q } = z.object({ q: z.string().min(1).max(200) }).parse(request.query);
+    return logFiles.search(nameParams.parse(request.params).name, q);
+  });
+
+  app.get('/api/logs/:name/download', async (request, reply) => {
+    const { name } = nameParams.parse(request.params);
+    return download(reply, name, 'text/plain; charset=utf-8', await logFiles.stream(name));
   });
 
   // --- Config --------------------------------------------------------------

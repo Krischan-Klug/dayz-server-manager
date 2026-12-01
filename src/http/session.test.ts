@@ -6,9 +6,11 @@ import { ConfigFiles } from '../config/files.js';
 import { ConfigStore } from '../config/store.js';
 import { CrashReports } from '../crashes.js';
 import { HttpError } from '../errors.js';
+import { LogFiles } from '../logfiles.js';
 import { LogBus } from '../logs.js';
 import type { EventLog } from '../events.js';
 import type { Maintenance } from '../maintenance/maintenance.js';
+import { Metrics } from '../metrics.js';
 import { AccessLists } from '../players/access.js';
 import { Announcer } from '../players/announcer.js';
 import { Bans } from '../players/bans.js';
@@ -115,6 +117,15 @@ function manager(envPassword = '', secureCookies = false) {
       access: new AccessLists(path.join(dir, 'server')),
     },
     log: logs,
+    logFiles: new LogFiles(path.join(dir, 'server'), () => null),
+    metrics: new Metrics({
+      file: path.join(dir, 'metrics.jsonl'),
+      dataDir: dir,
+      host: { stats: async () => ({ cpu: 12.5, memory: 1024, cores: 2, memoryTotal: 4096 }) },
+      players: () => 1,
+      record: () => {},
+      log: () => {},
+    }),
   });
 
   const call = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object | string, cookie?: string | CallOptions) => {
@@ -484,5 +495,44 @@ describe('crash reports', () => {
     const file = await call('GET', `/api/crashes/${name}/download`, undefined, cookie);
     expect(file.headers['content-disposition']).toBe(`attachment; filename="${name}"`);
     expect((await call('GET', '/api/crashes/..%2Fsecrets.json', undefined, cookie)).status).toBe(404);
+  });
+});
+
+describe('log files', () => {
+  it('lists, reads, searches and downloads the game logs', async () => {
+    const { call, cookie, dir } = await setUp();
+    fs.mkdirSync(path.join(dir, 'server/profiles'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'server/profiles/DayZServer_x64_1.RPT'), 'first\nSecond match\nthird\n');
+    fs.writeFileSync(path.join(dir, 'server/error_1.log'), 'error\n');
+    fs.writeFileSync(path.join(dir, 'server/secret.txt'), 'secret');
+
+    const list = await call('GET', '/api/logs', undefined, cookie);
+    expect((list.body as { name: string }[]).map((file) => file.name).sort()).toEqual(['DayZServer_x64_1.RPT', 'error_1.log']);
+    expect((await call('GET', '/api/logs/DayZServer_x64_1.RPT?limit=12', undefined, cookie)).body).toEqual({ lines: ['third'], start: 19, end: 25, size: 25 });
+    expect((await call('GET', '/api/logs/DayZServer_x64_1.RPT?before=19', undefined, cookie)).body).toMatchObject({ lines: ['first', 'Second match'], start: 0 });
+    expect((await call('GET', '/api/logs/DayZServer_x64_1.RPT/search?q=MATCH', undefined, cookie)).body).toEqual({
+      hits: [{ line: 2, text: 'Second match' }],
+      truncated: false,
+    });
+    const file = await call('GET', '/api/logs/error_1.log/download', undefined, cookie);
+    expect(file).toMatchObject({ status: 200, body: 'error\n' });
+    expect(file.headers['content-disposition']).toBe('attachment; filename="error_1.log"');
+
+    expect((await call('GET', '/api/logs/secret.txt', undefined, cookie)).status).toBe(404);
+    expect((await call('GET', '/api/logs/..%2Fsecret.txt/download', undefined, cookie)).status).toBe(404);
+    expect((await call('GET', '/api/logs/error_1.log/search?q=', undefined, cookie)).status).toBe(400);
+    expect((await call('GET', '/api/logs/error_1.log?limit=0', undefined, cookie)).status).toBe(400);
+    expect((await call('GET', '/api/logs', undefined)).status).toBe(401);
+  });
+});
+
+describe('metrics', () => {
+  it('answers each range in buckets, with the disk', async () => {
+    const { call, cookie } = await setUp();
+    const day = await call('GET', '/api/metrics?range=24h', undefined, cookie);
+    expect(day.body).toMatchObject({ disk: { free: expect.any(Number), total: expect.any(Number), low: expect.any(Boolean) }, memoryTotal: null, cores: null });
+    expect((day.body as { samples: unknown[] }).samples).toHaveLength(288);
+    expect((await call('GET', '/api/metrics', undefined, cookie)).body).toMatchObject({ samples: expect.any(Array) });
+    expect((await call('GET', '/api/metrics?range=2d', undefined, cookie)).status).toBe(400);
   });
 });

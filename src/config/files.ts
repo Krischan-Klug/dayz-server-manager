@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { HttpError } from '../errors.js';
-import { RUNTIME_FILE } from '../server/housekeeping.js';
+import { RUNTIME_FILE } from '../logfiles.js';
 import type { ConfigFile, FileComparison, PackagePreview } from '../shared/types.js';
 
 const TEXT_EXTENSIONS = new Set(['.xml', '.json', '.c', '.cfg', '.txt', '.yaml', '.yml', '.ini', '.csv', '.md']);

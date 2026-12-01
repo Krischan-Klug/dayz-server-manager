@@ -334,7 +334,7 @@ export function useLogs(limit = 1500): { lines: LogLine[]; connection: LogConnec
     };
 
     const open = () => {
-      source = new EventSource('/api/logs');
+      source = new EventSource(api.liveLogUrl);
       // The server replays its history on every connect.
       source.onopen = () => {
         buffer = [];

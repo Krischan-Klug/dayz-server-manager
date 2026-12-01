@@ -8,13 +8,13 @@ import type { CrashReports } from '../crashes.js';
 import type { Ports } from '../env.js';
 import { HttpError, messageOf } from '../errors.js';
 import type { RecordEvent } from '../events.js';
+import { pruneLogs } from '../logfiles.js';
 import type { LogBus } from '../logs.js';
 import type { PlayerTracker } from '../players/tracker.js';
 import type { Finding, ServerState, Status } from '../shared/types.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 import { launchArgs, writeBattlEyeCfg, writeServerCfg } from './cfg.js';
 import type { HostExit, HostStatus, ProcessHost, StopSignal } from './host.js';
-import { pruneLogs } from './housekeeping.js';
 import { installMods } from './mods.js';
 import { parsePlayers, RconClient } from './rcon.js';
 
