@@ -1,6 +1,6 @@
 import { api } from '../../api';
 import { Badge, Banner, Button, Card, formatWhen } from '../../components';
-import { useAction, useRefreshStatus, useStatusOf } from '../../hooks';
+import { useAction, useCan, useRefreshStatus, useStatusOf } from '../../hooks';
 import { DownloadIcon, RefreshIcon } from '../../icons';
 import { isUp } from '../../ServerControls';
 
@@ -8,6 +8,7 @@ export function UpdatesCard() {
   const view = useStatusOf(({ status }) => status && { updates: status.updates, up: isUp(status) });
   const { run, pending } = useAction();
   const refresh = useRefreshStatus();
+  const control = useCan('server');
   if (!view) return null;
   const { up } = view;
   const { checkedAt, checking, error, game, mods } = view.updates;
@@ -28,9 +29,11 @@ export function UpdatesCard() {
       actions={
         <>
           <span className="hint">{checking ? 'Checking …' : checkedAt ? `Checked ${formatWhen(checkedAt)}` : 'Not checked'}</span>
-          <Button variant="ghost" icon={RefreshIcon} disabled={pending || checking} onClick={() => void check()}>
-            Check
-          </Button>
+          {control && (
+            <Button variant="ghost" icon={RefreshIcon} disabled={pending || checking} onClick={() => void check()}>
+              Check
+            </Button>
+          )}
         </>
       }
     >
@@ -65,7 +68,7 @@ export function UpdatesCard() {
         ))}
       </ul>
 
-      {anything && (
+      {anything && control && (
         <div className="row card-foot">
           <Button
             variant="primary"

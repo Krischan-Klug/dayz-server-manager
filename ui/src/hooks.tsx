@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import type { ConfigState, ContentConfig, InstanceConfig, LogEntry, Session, Status } from '../../src/shared/types';
+import { can, type Permission } from '../../src/shared/roles';
+import type { ConfigState, ContentConfig, InstanceConfig, LogEntry, Session, SessionUser, Status } from '../../src/shared/types';
 import { api, ApiError, isStale, UNAUTHORIZED_EVENT } from './api';
 
 export const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -103,9 +104,17 @@ export function useAction() {
 
 // --- Session -----------------------------------------------------------------
 
-export const SignedOutContext = createContext<() => void>(() => {});
-/** Shows the login after this browser was signed out on purpose; unsaved changes were dropped already. */
-export const useSignedOut = () => useContext(SignedOutContext);
+export const UserContext = createContext<SessionUser | null>(null);
+
+/** The signed-in user. */
+export function useUser(): SessionUser {
+  const user = useContext(UserContext);
+  if (!user) throw new Error('Not signed in');
+  return user;
+}
+
+/** Whether the signed-in user's role allows this; what it does not allow is not shown. */
+export const useCan = (permission: Permission) => can(useUser().role, permission);
 
 // --- Server status ---------------------------------------------------------
 
@@ -250,7 +259,7 @@ interface SharedConfig {
 
 const ConfigContext = createContext<SharedConfig | null>(null);
 
-/** The config, loaded once for the whole UI and replaced by every save. */
+/** The config, loaded once for the whole UI and replaced by every save. Only for roles that may change the config. */
 export function useConfig(): SharedConfig {
   const shared = useContext(ConfigContext);
   if (!shared) throw new Error('No config');
@@ -258,7 +267,8 @@ export function useConfig(): SharedConfig {
 }
 
 export function ConfigProvider({ children }: { children: ReactNode }) {
-  const { data: config, error, reload, setData } = useLoad(api.config);
+  const allowed = useCan('config');
+  const { data: config, error, reload, setData } = useLoad(async () => (allowed ? api.config() : undefined));
   const latest = useRef(config);
   latest.current = config;
 
@@ -353,7 +363,7 @@ export function useLogs(limit = 1500): { lines: LogLine[]; connection: LogConnec
         void api
           .session()
           .then((session: Session) => {
-            if (!session.authenticated) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+            if (!session.user) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
           })
           .catch(() => {});
         if (!closed) retry = window.setTimeout(open, RECONNECT_MS);

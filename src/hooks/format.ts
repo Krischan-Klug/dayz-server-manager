@@ -52,14 +52,16 @@ const infoOf = (type: HookSignal['type']) => (type === 'test' ? { label: 'Test',
 /** `sha256=<hex>`: HMAC-SHA256 of the raw body with the hook's secret. */
 export const signature = (body: string, secret: string) => `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
 
-/** A Discord message with one embed; it never pings anyone. */
+/** A Discord message with one embed, naming the user who caused the event; it never pings anyone. */
 export function discordMessage(signal: HookSignal, instance: string): object {
   const { label, severity } = infoOf(signal.type);
+  const { by } = signal.data;
   return {
     embeds: [
       {
         title: cut(label, 256),
         description: cut(signal.text, 4096),
+        ...(typeof by === 'string' && { fields: [{ name: 'By', value: cut(by, 1024), inline: true }] }),
         color: COLOURS[severity],
         footer: { text: cut(instance, 2048) },
         timestamp: signal.at,

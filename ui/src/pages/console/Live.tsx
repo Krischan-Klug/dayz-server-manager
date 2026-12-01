@@ -2,7 +2,7 @@ import { memo, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from
 import type { LogSource } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { Badge, Button, Card } from '../../components';
-import { useAction, useLogs, useStatusOf, type LogLine } from '../../hooks';
+import { useAction, useCan, useLogs, useStatusOf, type LogLine } from '../../hooks';
 import { ArrowDownIcon } from '../../icons';
 
 const SOURCES: { id: LogSource; label: string }[] = [
@@ -16,6 +16,7 @@ const BOTTOM_SLACK = 24;
 
 export function Live() {
   const { lines, connection } = useLogs();
+  const rcon = useCan('server');
   const [hidden, setHidden] = useState<ReadonlySet<LogSource>>(new Set());
   const [follow, setFollow] = useState(true);
   const visible = useMemo(() => lines.filter((line) => !hidden.has(line.source)), [lines, hidden]);
@@ -53,7 +54,7 @@ export function Live() {
       }
     >
       <LogView lines={visible} follow={follow} onFollow={setFollow} />
-      <RconForm />
+      {rcon && <RconForm />}
     </Card>
   );
 }

@@ -1,0 +1,178 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
+import { z } from 'zod';
+import { HttpError } from './errors.js';
+import { hashPassword, verifyPassword, writeSecretFile } from './secrets.js';
+import { BUILT_IN_OWNER, MIN_PASSWORD_LENGTH, ROLES, USER_NAME, USER_NAME_RULE } from './shared/roles.js';
+import type { NewUser, SessionUser, User, UserUpdate } from './shared/types.js';
+
+const storedUser = z.object({
+  /** Lowercase */
+  name: z.string(),
+  role: z.enum(ROLES),
+  /** `scrypt$<salt hex>$<key hex>` */
+  passwordHash: z.string(),
+  createdAt: z.string(),
+  lastLogin: z.string().nullable(),
+  /** Part of every session cookie; raising it ends the user's sessions */
+  sessions: z.number().int().min(0),
+});
+type StoredUser = z.infer<typeof storedUser>;
+
+/** `users.json`. Of the built-in owner only its sign-ins are kept, never its password. */
+const fileSchema = z.object({
+  users: z.array(storedUser),
+  builtIn: storedUser.pick({ lastLogin: true, sessions: true }),
+});
+type StoredUsers = z.infer<typeof fileSchema>;
+
+/** Names are compared ignoring case and kept in lowercase. */
+const userName = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(USER_NAME, `Names are ${USER_NAME_RULE}`);
+const newPassword = z.string().min(MIN_PASSWORD_LENGTH, `At least ${MIN_PASSWORD_LENGTH} characters`).max(1024);
+const newUser = z.object({ name: userName, role: z.enum(ROLES), password: newPassword });
+
+/** A user as a session sees it, with the session counter its cookie must carry. */
+export interface Principal extends SessionUser {
+  sessions: number;
+}
+
+const sha256 = (value: string) => createHash('sha256').update(value).digest();
+
+/**
+ * The users of the manager, in `users.json` in the manager's secrets volume. With `UI_PASSWORD`
+ * set there is also the built-in owner `owner`, whose password is that variable; it is never
+ * stored and cannot be changed or removed here. There is always at least one owner, and changing
+ * a user's password or role, or removing the user, ends that user's sessions.
+ */
+export class UserStore {
+  private state: StoredUsers;
+  /** Checked when a name is unknown, so the time a login takes does not tell which names exist */
+  private dummyHash?: Promise<string>;
+
+  constructor(
+    private readonly file: string,
+    private readonly envPassword = '',
+  ) {
+    this.state = fs.existsSync(file)
+      ? fileSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8')))
+      : { users: [], builtIn: { lastLogin: null, sessions: 0 } };
+  }
+
+  /** UI_PASSWORD is set. */
+  get hasBuiltIn(): boolean {
+    return this.envPassword !== '';
+  }
+
+  /** The built-in owner first, then by name. */
+  list(): User[] {
+    const builtIn: User[] = this.hasBuiltIn
+      ? [{ name: BUILT_IN_OWNER, role: 'owner', builtIn: true, createdAt: null, lastLogin: this.state.builtIn.lastLogin }]
+      : [];
+    const stored = [...this.state.users]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(({ name, role, createdAt, lastLogin }): User => ({ name, role, builtIn: false, createdAt, lastLogin }));
+    return [...builtIn, ...stored];
+  }
+
+  find(name: string): Principal | undefined {
+    if (this.isBuiltIn(name)) return { name: BUILT_IN_OWNER, role: 'owner', builtIn: true, sessions: this.state.builtIn.sessions };
+    const user = this.stored(name);
+    return user && { name: user.name, role: user.role, builtIn: false, sessions: user.sessions };
+  }
+
+  /** The user with this name and password, null otherwise. Records the login. */
+  async authenticate(name: string, password: string): Promise<Principal | null> {
+    const key = name.trim().toLowerCase();
+    if (this.isBuiltIn(key)) {
+      if (!timingSafeEqual(sha256(password), sha256(this.envPassword))) return null;
+      this.state.builtIn.lastLogin = new Date().toISOString();
+    } else {
+      const user = this.stored(key);
+      const ok = await verifyPassword(password, user?.passwordHash ?? (await (this.dummyHash ??= hashPassword('not-a-user-password'))));
+      // The user may have been removed while the password was checked.
+      if (!ok || !user || this.stored(key) !== user) return null;
+      user.lastLogin = new Date().toISOString();
+    }
+    this.save();
+    return this.find(key)!;
+  }
+
+  /** Checks a new user and hashes the password; `add` stores it. */
+  async prepare(input: NewUser): Promise<StoredUser> {
+    const { name, role, password } = newUser.parse(input);
+    if (name === BUILT_IN_OWNER) throw new HttpError(409, `The name "${BUILT_IN_OWNER}" is reserved for the owner set by UI_PASSWORD`);
+    return { name, role, passwordHash: await hashPassword(password), createdAt: new Date().toISOString(), lastLogin: null, sessions: 0 };
+  }
+
+  /** Stores a user `prepare` made. */
+  add(user: StoredUser): void {
+    if (this.stored(user.name)) throw new HttpError(409, `There is already a user named ${user.name}`);
+    this.state.users.push(user);
+    this.save();
+  }
+
+  async create(input: NewUser): Promise<void> {
+    this.add(await this.prepare(input));
+  }
+
+  /** Changes the role or password of a user; `by` cannot change its own role. Ends the user's sessions. */
+  async update(name: string, changes: UserUpdate, by: string): Promise<void> {
+    const { role, password } = changes;
+    const passwordHash = password === undefined ? undefined : await hashPassword(newPassword.parse(password));
+    const user = this.editable(name);
+    if (role !== undefined && role !== user.role) {
+      if (user.name === by) throw new HttpError(409, 'You cannot change your own role');
+      if (user.role === 'owner') this.keepAnOwner();
+      user.role = role;
+    }
+    if (passwordHash !== undefined) user.passwordHash = passwordHash;
+    user.sessions++;
+    this.save();
+  }
+
+  /** Removes a user other than `by`. */
+  remove(name: string, by: string): void {
+    const user = this.editable(name);
+    if (user.name === by) throw new HttpError(409, 'You cannot remove yourself');
+    if (user.role === 'owner') this.keepAnOwner();
+    this.state.users = this.state.users.filter((other) => other !== user);
+    this.save();
+  }
+
+  /** Ends every session of the user, in every browser. */
+  endSessions(name: string): void {
+    if (this.isBuiltIn(name)) this.state.builtIn.sessions++;
+    else this.editable(name).sessions++;
+    this.save();
+  }
+
+  private isBuiltIn(name: string): boolean {
+    return this.hasBuiltIn && name.toLowerCase() === BUILT_IN_OWNER;
+  }
+
+  private stored(name: string): StoredUser | undefined {
+    const key = name.toLowerCase();
+    return this.state.users.find((user) => user.name === key);
+  }
+
+  private editable(name: string): StoredUser {
+    if (this.isBuiltIn(name)) throw new HttpError(409, 'This owner is set by UI_PASSWORD in the environment');
+    const user = this.stored(name);
+    if (!user) throw new HttpError(404, 'No such user');
+    return user;
+  }
+
+  /** Throws when the owner about to lose the role or be removed is the last one. */
+  private keepAnOwner(): void {
+    const owners = this.state.users.filter((user) => user.role === 'owner').length + (this.hasBuiltIn ? 1 : 0);
+    if (owners <= 1) throw new HttpError(409, 'There must always be an owner');
+  }
+
+  private save(): void {
+    writeSecretFile(this.file, `${JSON.stringify(this.state, null, 2)}\n`);
+  }
+}

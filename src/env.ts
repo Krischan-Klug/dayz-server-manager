@@ -5,7 +5,7 @@ import path from 'node:path';
 /** Secrets from the environment and those shared with the runner. The accounts live in the SecretStore. */
 export interface EnvSecrets {
   rconPassword: string;
-  /** UI_PASSWORD, empty when the manager keeps its own UI password */
+  /** UI_PASSWORD, the password of the built-in owner; empty when there is none */
   uiPassword: string;
   /** Authenticates the manager to the runner in the server container */
   runnerToken: string;
@@ -45,8 +45,10 @@ export interface Env {
   playersFile: string;
   /** Samples of the server's load, JSON lines */
   metricsFile: string;
-  /** Accounts: Steam, Steam Web API key, admin password, UI password hash. In the manager-only volume. */
+  /** Accounts: Steam, Steam Web API key, admin password. In the manager-only volume. */
   secretsFile: string;
+  /** The manager's users with their password hashes. In the manager-only volume. */
+  usersFile: string;
   /** Signing secret of the session cookies. In the manager-only volume. */
   sessionKeyFile: string;
   /** Outgoing hooks; their URLs carry tokens. In the manager-only volume. */
@@ -133,6 +135,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     playersFile: path.join(dataDir, 'players.json'),
     metricsFile: path.join(dataDir, 'metrics.jsonl'),
     secretsFile: path.join(secretsDir, 'secrets.json'),
+    usersFile: path.join(secretsDir, 'users.json'),
     sessionKeyFile: path.join(secretsDir, 'session-key'),
     hooksFile: path.join(secretsDir, 'hooks.json'),
     crashesDir: path.join(dataDir, 'crashes'),

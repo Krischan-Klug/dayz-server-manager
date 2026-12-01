@@ -4,7 +4,7 @@ import type { WhitelistEntry, WhitelistInput } from '../../../../src/shared/type
 import { api } from '../../api';
 import { Button, Card, Empty, Field, Fields, IconButton, Loading, RetryBanner, Toggle } from '../../components';
 import { useConfirm } from '../../confirm';
-import { useAction, useConfig, useLoad } from '../../hooks';
+import { useAction, useLoad } from '../../hooks';
 import { PlusIcon, ShieldIcon, TrashIcon } from '../../icons';
 
 /** What to send back for an entry: its Steam64 ID where known, so it stays in the comment. */
@@ -12,10 +12,10 @@ const inputOf = ({ id, note, steam64 }: WhitelistEntry): WhitelistInput => ({ id
 
 /** whitelist.txt, and the serverDZ.cfg entry that turns it on. It works while the server is stopped too. */
 export function Whitelist() {
-  const { data: entries, error, reload, setData } = useLoad(api.whitelist);
-  const { config, saveContent } = useConfig();
+  const { data, error, reload, setData } = useLoad(api.whitelist);
   const { run, pending } = useAction();
   const confirm = useConfirm();
+  const entries = data?.entries;
 
   const save = (next: WhitelistInput[], message: string) => run(async () => setData(await api.saveWhitelist(next)), message);
 
@@ -24,16 +24,13 @@ export function Whitelist() {
     if (confirmed) await save(entries!.filter((other) => other !== entry).map(inputOf), 'Removed');
   };
 
-  const content = config?.content;
-  const enabled = Number(content?.settings.enableWhitelist ?? 0) === 1;
-  const setEnabled = (on: boolean) =>
-    content && void run(() => saveContent({ ...content, settings: { ...content.settings, enableWhitelist: on ? 1 : 0 } }), 'Saved');
+  const setEnabled = (on: boolean) => void run(async () => setData(await api.enableWhitelist(on)), 'Saved');
 
   return (
     <Card title="Whitelist" icon={ShieldIcon}>
-      {content && (
+      {data && (
         <fieldset className="plain" disabled={pending}>
-          <Toggle label="Only whitelisted players can join" checked={enabled} onChange={setEnabled} />
+          <Toggle label="Only whitelisted players can join" checked={data.enabled} onChange={setEnabled} />
         </fieldset>
       )}
       {error && <RetryBanner error={error} onRetry={() => void reload()} />}

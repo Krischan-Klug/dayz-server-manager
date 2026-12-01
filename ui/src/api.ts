@@ -16,12 +16,15 @@ import type {
   InstanceSave,
   KickRequest,
   KnownPlayer,
+  LoginRequest,
   LogChunk,
   LogFile,
   LogSearch,
   MetricRange,
   Metrics,
+  NewUser,
   PackagePreview,
+  PasswordChange,
   RestartPlan,
   RestoreRequest,
   ServerAction,
@@ -32,8 +35,10 @@ import type {
   Status,
   TellRequest,
   UpdateState,
+  User,
+  UserUpdate,
   VanillaReport,
-  WhitelistEntry,
+  Whitelist,
   WhitelistInput,
   WipeScope,
   WorkshopItem,
@@ -85,9 +90,18 @@ type Staged = { preview: PackagePreview | null };
 
 export const api = {
   session: () => request<Session>('GET', '/session'),
-  login: (password: string) => request('POST', '/login', { password }),
+  login: (login: LoginRequest) => request('POST', '/login', login),
   logout: () => request('POST', '/logout'),
+  /** Ends every session of the signed-in user */
   logoutEverywhere: () => request('POST', '/logout/all'),
+  /** Ends the user's other sessions; this browser stays signed in */
+  changePassword: (change: PasswordChange) => request('PUT', '/account/password', change),
+
+  users: () => request<User[]>('GET', '/users'),
+  createUser: (user: NewUser) => request<User[]>('POST', '/users', user),
+  /** Ends the user's sessions */
+  updateUser: (name: string, update: UserUpdate) => request<User[]>('PUT', `/users/${encodeURIComponent(name)}`, update),
+  deleteUser: (name: string) => request<User[]>('DELETE', `/users/${encodeURIComponent(name)}`),
 
   setupInfo: () => request<SetupInfo>('GET', '/setup'),
   setup: (setup: SetupRequest) => request('POST', '/setup', setup),
@@ -127,8 +141,10 @@ export const api = {
   ban: (ban: BanRequest) => request('POST', '/players/bans', ban),
   /** Refused with 409 when entry `index` no longer bans `id` */
   unban: (ban: Ban) => request('DELETE', `/players/bans/${ban.index}?id=${encodeURIComponent(ban.id)}`),
-  whitelist: () => request<WhitelistEntry[]>('GET', '/players/whitelist'),
-  saveWhitelist: (entries: WhitelistInput[]) => request<WhitelistEntry[]>('PUT', '/players/whitelist', entries),
+  whitelist: () => request<Whitelist>('GET', '/players/whitelist'),
+  saveWhitelist: (entries: WhitelistInput[]) => request<Whitelist>('PUT', '/players/whitelist', entries),
+  /** Whether only the players on the whitelist can join; the next start applies it */
+  enableWhitelist: (enabled: boolean) => request<Whitelist>('PUT', '/players/whitelist/enabled', { enabled }),
   priority: () => request<string[]>('GET', '/players/priority'),
   savePriority: (ids: string[]) => request<string[]>('PUT', '/players/priority', ids),
 

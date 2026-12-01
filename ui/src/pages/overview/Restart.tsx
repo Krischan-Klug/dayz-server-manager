@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import type { RestartReason } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { Button, Card, Empty, formatCountdown, formatWhen, NumberInput, numberError } from '../../components';
-import { useAction, useNow, useRefreshStatus, useStatusOf } from '../../hooks';
+import { useAction, useCan, useNow, useRefreshStatus, useStatusOf } from '../../hooks';
 import { RestartIcon } from '../../icons';
 import { isUp } from '../../ServerControls';
 
@@ -24,6 +24,7 @@ export function RestartCard() {
   const { plan, up } = useStatusOf(({ status }) => ({ plan: status?.restart ?? null, up: status ? isUp(status) : false }));
   const { run, pending } = useAction();
   const refresh = useRefreshStatus();
+  const control = useCan('server');
 
   const cancel = async () => {
     if (await run(api.cancelRestart, 'Restart cancelled')) await refresh();
@@ -34,7 +35,8 @@ export function RestartCard() {
       title="Next restart"
       icon={RestartIcon}
       actions={
-        plan && (
+        plan &&
+        control && (
           <Button variant="ghost" disabled={pending} onClick={() => void cancel()}>
             Cancel
           </Button>
@@ -53,7 +55,7 @@ export function RestartCard() {
       ) : (
         <Empty>None planned</Empty>
       )}
-      {!plan && up && <PlanForm />}
+      {!plan && up && control && <PlanForm />}
     </Card>
   );
 }

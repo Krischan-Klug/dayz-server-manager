@@ -1,4 +1,7 @@
 import type { ComponentType } from 'react';
+import { can, type Permission } from '../../src/shared/roles';
+import { NotAllowed } from './components';
+import { useUser } from './hooks';
 import type { Icon } from './icons';
 import { useRoute } from './navigation';
 
@@ -8,6 +11,8 @@ export interface Section {
   /** The same icon heads the section's cards */
   icon: Icon;
   component: ComponentType;
+  /** Shown only to roles with this permission beyond the page's own */
+  permission?: Permission;
 }
 
 export interface SectionGroup {
@@ -24,12 +29,19 @@ interface SectionsProps {
   groups: SectionGroup[];
 }
 
-/** A page of sections: their navigation on the left, a select on narrow screens, and the section of the route. */
-export function Sections({ page, name, groups }: SectionsProps) {
+/**
+ * A page of sections: their navigation on the left, a select on narrow screens, and the section of
+ * the route. Sections the user's role does not allow are left out.
+ */
+export function Sections({ page, name, groups: allGroups }: SectionsProps) {
   const [, id] = useRoute();
+  const { role } = useUser();
+  const allowed = (section: Section) => !section.permission || can(role, section.permission);
+  const groups = allGroups.map((group) => ({ ...group, sections: group.sections.filter(allowed) })).filter((group) => group.sections.length > 0);
   const all = groups.flatMap((group) => group.sections);
   const section = all.find((candidate) => candidate.id === id) ?? all[0]!;
-  const Section = section.component;
+  const forbidden = allGroups.some((group) => group.sections.some((candidate) => candidate.id === id && !allowed(candidate)));
+  const Section = forbidden ? NotAllowed : section.component;
 
   return (
     <div className="sectioned">
@@ -41,8 +53,8 @@ export function Sections({ page, name, groups }: SectionsProps) {
               <a
                 key={candidate.id}
                 href={`#/${page}/${candidate.id}`}
-                className={candidate === section ? 'active' : ''}
-                aria-current={candidate === section ? 'page' : undefined}
+                className={candidate === section && !forbidden ? 'active' : ''}
+                aria-current={candidate === section && !forbidden ? 'page' : undefined}
               >
                 <candidate.icon />
                 {candidate.label}
@@ -78,7 +90,7 @@ export function Sections({ page, name, groups }: SectionsProps) {
         )}
       </select>
 
-      <Section key={section.id} />
+      <Section key={forbidden ? id : section.id} />
     </div>
   );
 }

@@ -2,7 +2,7 @@ import type { ServerAction, Status } from '../../src/shared/types';
 import { api } from './api';
 import { Badge, Button, plural, ServerStatus, viewOf } from './components';
 import { useConfirm } from './confirm';
-import { useAction, useReachable, useRefreshStatus, useStatus, useStatusOf } from './hooks';
+import { useAction, useCan, useReachable, useRefreshStatus, useStatus, useStatusOf } from './hooks';
 import { RestartIcon, StartIcon, StopIcon } from './icons';
 
 const QUESTIONS = {
@@ -35,7 +35,8 @@ export function ServerControls() {
   const status = useStatus();
   const reachable = useReachable();
   const { act, pending } = useServerAction();
-  if (!status) return <ServerStatus status={status} reachable={reachable} />;
+  const control = useCan('server');
+  if (!status || !control) return <ServerStatus status={status} reachable={reachable} />;
 
   const locked = pending || status.busy || !reachable;
   const up = isUp(status);

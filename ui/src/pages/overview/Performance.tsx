@@ -3,7 +3,7 @@ import type { DiskSpace, MetricRange, MetricSample } from '../../../../src/share
 import { api } from '../../api';
 import { Chart } from '../../Chart';
 import { Card, Chip, Loading, RetryBanner } from '../../components';
-import { useConfig, useLoad } from '../../hooks';
+import { useLoad, useStatusOf } from '../../hooks';
 import { ChartIcon } from '../../icons';
 
 const RANGES: { id: MetricRange; label: string }[] = [
@@ -33,7 +33,7 @@ const dayAndClock = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour:
 export function PerformanceCard() {
   const [range, setRange] = useState<MetricRange>('1h');
   const { data, error, reload } = useLoad(() => api.metrics(range), undefined, range);
-  const maxPlayers = useConfig().config?.instance.maxPlayers;
+  const maxPlayers = useStatusOf(({ status }) => status?.maxPlayers);
 
   useEffect(() => {
     const refresh = () => {

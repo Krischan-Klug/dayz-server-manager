@@ -1,14 +1,15 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { MIN_PASSWORD_LENGTH, USER_NAME, USER_NAME_RULE } from '../../src/shared/roles';
 import type { SetupInfo, SetupServer } from '../../src/shared/types';
 import { api } from './api';
 import { Banner, Button, Check, Field, Loading } from './components';
 import { messageOf, useLoad } from './hooks';
-import { ApiKeyHelp, MIN_PASSWORD_LENGTH, SteamAccountHelp } from './pages/config/Accounts';
+import { ApiKeyHelp, SteamAccountHelp } from './pages/config/Accounts';
 
-type Step = 'password' | 'steam' | 'apiKey' | 'server' | 'finish';
+type Step = 'owner' | 'steam' | 'apiKey' | 'server' | 'finish';
 
 const LABELS: Record<Step, string> = {
-  password: 'Password',
+  owner: 'Owner',
   steam: 'Steam account',
   apiKey: 'Workshop key',
   server: 'Server',
@@ -16,8 +17,9 @@ const LABELS: Record<Step, string> = {
 };
 
 interface Form {
-  uiPassword: string;
-  uiPasswordRepeat: string;
+  ownerName: string;
+  ownerPassword: string;
+  ownerPasswordRepeat: string;
   steamUsername: string;
   steamPassword: string;
   withoutSteam: boolean;
@@ -27,11 +29,13 @@ interface Form {
 }
 
 const steamOf = (form: Form) => JSON.stringify([form.steamUsername.trim(), form.steamPassword]);
+/** Names are kept in lowercase; the manager compares them ignoring case. */
+const ownerNameOf = (form: Form) => form.ownerName.trim().toLowerCase();
 
 function isValid(step: Step, form: Form): boolean {
   switch (step) {
-    case 'password':
-      return form.uiPassword.length >= MIN_PASSWORD_LENGTH && form.uiPassword === form.uiPasswordRepeat;
+    case 'owner':
+      return USER_NAME.test(ownerNameOf(form)) && form.ownerPassword.length >= MIN_PASSWORD_LENGTH && form.ownerPassword === form.ownerPasswordRepeat;
     case 'steam':
       return form.withoutSteam || (form.steamUsername.trim() !== '' && form.steamPassword !== '');
     case 'server':
@@ -45,9 +49,9 @@ function isValid(step: Step, form: Form): boolean {
  * First-run setup: one screen per step, everything kept while going back and forth, saved in one
  * request at the end. The Steam login and the API key are checked with Steam on "Next".
  */
-export function Setup({ askPassword, onDone }: { askPassword: boolean; onDone: () => void }) {
+export function Setup({ askOwner, onDone }: { askOwner: boolean; onDone: () => void }) {
   const { data: info, error: loadError, setData: setInfo } = useLoad(api.setupInfo);
-  const steps: Step[] = [...(askPassword ? (['password'] as const) : []), 'steam', 'apiKey', 'server', 'finish'];
+  const steps: Step[] = [...(askOwner ? (['owner'] as const) : []), 'steam', 'apiKey', 'server', 'finish'];
   const [index, setIndex] = useState(0);
   const [form, setForm] = useState<Form>();
   /** What passed the check with Steam, so going back and forth does not ask again */
@@ -58,8 +62,9 @@ export function Setup({ askPassword, onDone }: { askPassword: boolean; onDone: (
   useEffect(() => {
     if (info && !form) {
       setForm({
-        uiPassword: '',
-        uiPasswordRepeat: '',
+        ownerName: '',
+        ownerPassword: '',
+        ownerPasswordRepeat: '',
         steamUsername: '',
         steamPassword: '',
         withoutSteam: false,
@@ -122,7 +127,7 @@ export function Setup({ askPassword, onDone }: { askPassword: boolean; onDone: (
       const steam = !form.withoutSteam;
       return attempt(async () => {
         await api.setup({
-          ...(askPassword && { uiPassword: form.uiPassword }),
+          ...(askOwner && { owner: { name: ownerNameOf(form), password: form.ownerPassword } }),
           steamUsername: steam ? form.steamUsername.trim() : '',
           steamPassword: steam ? form.steamPassword : '',
           steamApiKey: key,
@@ -148,7 +153,7 @@ export function Setup({ askPassword, onDone }: { askPassword: boolean; onDone: (
       </ol>
 
       <form className="card" onSubmit={(event) => void next(event)}>
-        <StepContent step={step} form={form} info={info} askPassword={askPassword} patch={patch} />
+        <StepContent step={step} form={form} info={info} askOwner={askOwner} patch={patch} />
         {pending && <Progress step={step} info={info} />}
         {problem && <Banner kind="error">{problem}</Banner>}
         <div className="row card-foot">
@@ -184,33 +189,41 @@ interface StepProps {
   step: Step;
   form: Form;
   info: SetupInfo;
-  askPassword: boolean;
+  askOwner: boolean;
   patch: (changes: Partial<Form>) => void;
 }
 
-function StepContent({ step, form, info, askPassword, patch }: StepProps) {
+function StepContent({ step, form, info, askOwner, patch }: StepProps) {
   const server = form.server;
   const patchServer = (changes: Partial<SetupServer>) => patch({ server: { ...server, ...changes } });
 
   switch (step) {
-    case 'password':
+    case 'owner': {
+      const name = ownerNameOf(form);
       return (
         <>
-          <h2>Manager password</h2>
-          <p className="hint">At least {MIN_PASSWORD_LENGTH} characters. You sign in to this page with it.</p>
-          <Field label="Password">
-            <input type="password" autoFocus autoComplete="new-password" value={form.uiPassword} onChange={(event) => patch({ uiPassword: event.target.value })} />
+          <h2>Owner</h2>
+          <p className="hint">You sign in to this page with this name and password.</p>
+          <Field label="Name" help={`${USER_NAME_RULE}.`} error={name !== '' && !USER_NAME.test(name) && 'Not a valid name.'}>
+            <input autoFocus autoComplete="username" value={form.ownerName} onChange={(event) => patch({ ownerName: event.target.value })} />
           </Field>
-          <Field label="Password again" error={form.uiPasswordRepeat !== '' && form.uiPasswordRepeat !== form.uiPassword && 'The passwords do not match.'}>
+          <Field label="Password" help={`At least ${MIN_PASSWORD_LENGTH} characters.`}>
+            <input type="password" autoComplete="new-password" value={form.ownerPassword} onChange={(event) => patch({ ownerPassword: event.target.value })} />
+          </Field>
+          <Field
+            label="Password again"
+            error={form.ownerPasswordRepeat !== '' && form.ownerPasswordRepeat !== form.ownerPassword && 'The passwords do not match.'}
+          >
             <input
               type="password"
               autoComplete="new-password"
-              value={form.uiPasswordRepeat}
-              onChange={(event) => patch({ uiPasswordRepeat: event.target.value })}
+              value={form.ownerPasswordRepeat}
+              onChange={(event) => patch({ ownerPasswordRepeat: event.target.value })}
             />
           </Field>
         </>
       );
+    }
 
     case 'steam':
       return (
@@ -288,7 +301,7 @@ function StepContent({ step, form, info, askPassword, patch }: StepProps) {
         <>
           <h2>Ready</h2>
           <dl className="facts">
-            <Summary label="Manager password">{askPassword ? 'Set' : 'From the environment'}</Summary>
+            <Summary label="Owner">{askOwner ? ownerNameOf(form) : 'Set by UI_PASSWORD'}</Summary>
             <Summary label="Steam account">{form.withoutSteam ? 'None' : form.steamUsername.trim()}</Summary>
             <Summary label="Steam Web API key">{form.steamApiKey.trim() ? 'Set' : 'Not set'}</Summary>
             <Summary label="Server name">{server.name.trim()}</Summary>

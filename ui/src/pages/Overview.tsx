@@ -1,5 +1,5 @@
 import { Banner, Card, Loading } from '../components';
-import { useStatusOf } from '../hooks';
+import { useCan, useStatusOf } from '../hooks';
 import { ChecksCard } from './overview/Checks';
 import { CrashesCard } from './overview/Crashes';
 import { HistoryCard } from './overview/History';
@@ -14,6 +14,9 @@ export function Overview() {
   const summary = useStatusOf(({ status }) =>
     status && { steamConfigured: status.steamConfigured, lastError: status.lastError, state: status.state, startedAt: status.startedAt },
   );
+  const control = useCan('server');
+  const accounts = useCan('accounts');
+  const crashes = useCan('data');
   if (!summary) {
     return (
       <Card>
@@ -24,9 +27,9 @@ export function Overview() {
 
   return (
     <div className="stack">
-      {!summary.steamConfigured && (
+      {!summary.steamConfigured && control && (
         <Banner kind="warn">
-          No Steam account: game updates and mods cannot be downloaded. <a href="#/config/accounts">Add one</a>
+          No Steam account: game updates and mods cannot be downloaded. {accounts && <a href="#/config/accounts">Add one</a>}
         </Banner>
       )}
       {/* A stopped server shows its error in the status itself. */}
@@ -44,7 +47,7 @@ export function Overview() {
       </div>
       <div className="grid-2">
         <HistoryCard />
-        <CrashesCard startedAt={summary.startedAt} />
+        {crashes && <CrashesCard startedAt={summary.startedAt} />}
       </div>
     </div>
   );

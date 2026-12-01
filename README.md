@@ -18,14 +18,15 @@ secrets. The images contain no server content.
    docker compose up -d --build
    ```
 
-2. Open <http://localhost:8080> and follow the setup wizard: manager password, Steam account,
-   optionally a Steam Web API key, server name and passwords. **Without `UI_PASSWORD`, whoever
-   opens the UI first sets the manager password.** On a server that is reachable from the internet,
+2. Open <http://localhost:8080> and follow the setup wizard: the owner's name and password, Steam
+   account, optionally a Steam Web API key, server name and passwords. **Without `UI_PASSWORD`,
+   whoever opens the UI first becomes the owner.** On a server that is reachable from the internet,
    set `UI_PASSWORD` before the first start (see below).
 3. The server installs and starts; the Overview shows the progress.
    Connect in game to `127.0.0.1:2302`.
 
-Everything the wizard asks for can be changed later under Config → Game settings and Config → Accounts.
+Everything the wizard asks for can be changed later under Config → Game settings and Config → Accounts;
+more users are added under Config → Users.
 
 To update the manager later, run the same `docker compose up -d --build`: only the manager
 container is recreated and the game keeps running.
@@ -37,7 +38,7 @@ containers exist.
 
 | Variable | Default | What |
 | --- | --- | --- |
-| `UI_PASSWORD` | unset | The manager password. **Set it for a server that is reachable from the internet**: without it, the first visitor of the UI sets the password in the setup wizard. With it set, the UI asks for it before the wizard and cannot change it. |
+| `UI_PASSWORD` | unset | The password of the built-in owner `owner` (see [Users and roles](#users-and-roles)). **Set it for a server that is reachable from the internet**: without it, the first visitor of the UI becomes the owner in the setup wizard. With it set, `owner` signs in before the wizard. Changing it signs every user out. |
 | `INSTANCE` | `dayz` | Name of the instance, used for the containers and the volumes. |
 | `SERVER_PORTS` | `2302-2305` | Published UDP range of the game; players connect to the first port. |
 | `QUERY_PORT` | `27016` | Steam query port. |
@@ -88,8 +89,9 @@ service mounts, so the game process, which runs mods and their scripts, cannot r
 
 | Path | What |
 | --- | --- |
-| `/secrets/secrets.json` | Accounts from the setup wizard: Steam account, Steam Web API key, in-game admin password and a salted scrypt hash of the manager password. Never exported, never sent to the browser. Its existence means the setup is done. |
-| `/secrets/session-key` | Signs the login cookies. Replaced when the manager password changes and on "sign out everywhere" (`POST /api/logout/all`), which signs every browser out. |
+| `/secrets/secrets.json` | Accounts from the setup wizard: Steam account, Steam Web API key, in-game admin password. Never exported, never sent to the browser. Its existence means the setup is done. Keys this version does not know are dropped when it is next saved. |
+| `/secrets/users.json` | The users: name, role, a salted scrypt hash of the password, when created and last signed in, and a session counter. For the built-in owner only the last sign-in and the counter. Never exported. |
+| `/secrets/session-key` | Signs the login cookies. |
 | `/secrets/hooks.json` | The hooks, see below. Here because their URLs carry tokens. Never exported, URLs and secrets never sent to the browser. |
 | `instance.yaml` | Settings of this installation: name, player limit, join password, restarts, messages, updates, backups. Never exported. Keys this version does not know are dropped when it is read and are gone from the file with the next save. |
 | `events.jsonl` | Event history: starts, stops, restarts, crashes, failed starts, updates, backups, restores, imports, kicks, bans, unbans, wipes, low disk space. The newest 500. |
@@ -109,6 +111,48 @@ installation, deletes the mission files a previous start copied that have left t
 and writes `serverDZ.cfg`. Changes therefore take effect with the next restart. The game can write
 to the data volume, so the manager reads what it finds there with care: it never follows a
 symbolic link below `profiles/` or the mission, and it deletes only files inside the server folder.
+
+### Users and roles
+
+Everyone signs in with a name and a password. Each user has one role; each role may do everything
+the one above it may:
+
+| Role | May |
+| --- | --- |
+| `moderator` | Read the Overview, the live log, the log files and the performance; everything on the Players page: messages to one player or to everyone, kicks, bans and unbans, the whitelist and its switch, the priority queue. No RCon commands, no start or stop. |
+| `admin` | Also start, stop and restart the server, plan restarts, updates, RCon commands, mods, every Config section but Accounts and Users, hooks, backups, wipes, export and import, crash reports. |
+| `owner` | Also Config → Accounts (Steam account, Steam Web API key, in-game admin password) and Config → Users. |
+
+The table is `src/shared/roles.ts`; the manager enforces it on every request and the UI shows only
+what the role may do. Every `/api` route declares who may use it, and the manager refuses to start
+with a route that does not. A refused request is answered with `403`.
+
+- **Built-in owner**: with `UI_PASSWORD` set there is an owner named `owner` whose password is that
+  variable. It is not stored, cannot be changed or removed in the UI, and exists besides the stored
+  users. The name `owner` is reserved for it.
+- **First visitor becomes owner**: without `UI_PASSWORD`, the setup wizard's first step creates the
+  first owner. Until then anyone who reaches the UI can do that, so set `UI_PASSWORD` on a server
+  that is reachable from the internet before the first start.
+- **Names** are 3 to 32 characters, `a-z`, `0-9`, `.`, `_` and `-`, compared ignoring case and kept
+  in lowercase. **Passwords** are at least 10 characters.
+- There is always an owner: the last one cannot be demoted or removed, and nobody can demote or
+  remove themself.
+- A new password or role, and removing a user, ends that user's sessions in every browser. "Sign
+  out everywhere" in the user menu ends only the own sessions. A session lasts 30 days.
+- Lost access: set `UI_PASSWORD` and sign in as `owner`. Before removing `UI_PASSWORD`, make sure
+  a stored user is owner.
+
+**Audit**: every event a request causes names its user as `by`, in the history (shown as
+"· by name") and in the hooks (`data.by`, a "By" field in Discord). What the manager does on its
+own, such as scheduled restarts, crash recovery and update checks, names nobody; so does a restart
+planned with a countdown, which the restart coordinator carries out.
+
+API: `POST /api/login` with `{ name, password }`; `GET /api/session` answers
+`{ user: { name, role, builtIn } | null, setupRequired, builtInOwner }`; `POST /api/logout`;
+`POST /api/logout/all` ends the caller's sessions; `PUT /api/account/password` with
+`{ current, next }` changes the own password (not for the built-in owner). For owners:
+`GET /api/users`, `POST /api/users` with `{ name, role, password }`, `PUT /api/users/<name>` with
+`{ role }` and/or `{ password }`, `DELETE /api/users/<name>`; each answers with the list.
 
 ### Config files
 
@@ -190,7 +234,8 @@ Everything that talks to players or acts on them is on the Players page; the API
   base64 of the SHA-256 of the Steam64 ID); a Steam64 ID is converted and kept at the start of the
   entry's `//` comment, so the list can show it. Other lines, such as the stock header, stay. The
   switch "Only whitelisted players can join" is the `enableWhitelist` entry of `serverDZ.cfg`.
-  The priority queue is Steam64 IDs separated by `;`.
+  The priority queue is Steam64 IDs separated by `;`. `GET /api/players/whitelist` answers
+  `{ enabled, entries }`; `PUT /api/players/whitelist/enabled` with `{ enabled }` sets the switch.
 - **Messages** (`messages` in `instance.yaml`, Config → Messages): a welcome sent to each player who
   joins, to that player alone, and recurring messages to everyone every so many minutes counted
   from the server start. A recurring message is skipped while nobody is online and while a planned
@@ -217,7 +262,8 @@ While the server is wanted (started and not stopped on purpose), the manager kee
 
 Starts, stops, restarts, crashes, failed starts, updates, failed updates, backups, restores,
 package imports, low disk space (`disk-low`, once until the space has recovered), and the admin
-actions kick, ban, unban and wipe are kept in the event history.
+actions kick, ban, unban and wipe are kept in the event history, each with the user whose request
+caused it (see [Users and roles](#users-and-roles)).
 Players joining, leaving and dying are not. When the history cannot be written, for instance on a
 full disk, it lives on in memory and the hooks still get every event; the write failure is logged
 once.
@@ -228,9 +274,9 @@ Config → Hooks sends events to other services as they happen, through any numb
 with its own events. A hook can subscribe to every event type of the history and to
 `player-joined`, `player-left` (from RCon) and `player-killed` (from the admin log, see below).
 
-- **Discord** posts an embed to a Discord webhook: the event as title, its text, a colour by
-  severity (green good, amber warning, red failure, grey otherwise), the server name and the time.
-  It never mentions anyone.
+- **Discord** posts an embed to a Discord webhook: the event as title, its text, the user who
+  caused it, a colour by severity (green good, amber warning, red failure, grey otherwise), the
+  server name and the time. It never mentions anyone.
 - **Webhook** posts JSON to any `http`/`https` URL, with `User-Agent: dayz-server-manager`:
 
   ```json
@@ -241,7 +287,7 @@ with its own events. A hook can subscribe to every event type of the history and
 
   `data` holds structured fields where there are any: `name` and `guid` of the player for joins,
   leaves, kicks and bans, `scope` for a wipe, `backup` and `parts` for a restore, `build` or `mods`
-  for an update. Never an IP address. With a secret set, `X-Signature-256: sha256=<hex>` is the
+  for an update, and `by`, the user whose request caused the event. Never an IP address. With a secret set, `X-Signature-256: sha256=<hex>` is the
   HMAC-SHA256 of the raw body with the secret.
 - **Delivery**: each hook has its own queue (the oldest of more than 100 waiting requests is
   dropped) and sends one request at a time, with a 10 s timeout and up to three attempts: again
@@ -422,8 +468,8 @@ incomplete download leaves nothing behind and is retried cleanly the next time.
 - Requests that change something are refused unless they come from the UI itself
   (`Sec-Fetch-Site: same-origin`, or a matching `Origin`). Clients that send neither, such as
   scripts, still need the session cookie.
-- Wrong manager passwords are limited to 10 per client address in five minutes, and to 100 from
-  all addresses together. Behind a reverse proxy, set `TRUST_PROXY` so the client's address
+- Wrong passwords are limited to 10 per client address in five minutes, and to 100 from all
+  addresses together. A wrong name takes as long to refuse as a wrong password. Behind a reverse proxy, set `TRUST_PROXY` so the client's address
   counts, not the proxy's.
 - Routes reachable without a session accept small request bodies only.
 - Unexpected errors reach the browser as "Internal error"; the details are in the manager log.

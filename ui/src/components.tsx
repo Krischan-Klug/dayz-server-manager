@@ -12,6 +12,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
+import { ROLE_LABELS, type Role } from '../../src/shared/roles';
 import type { Status } from '../../src/shared/types';
 import { HelpIcon, RefreshIcon, SaveIcon, type Icon } from './icons';
 import { useUnsaved } from './navigation';
@@ -326,6 +327,15 @@ export function Empty({ children }: { children: ReactNode }) {
   return <p className="empty">{children}</p>;
 }
 
+/** In place of a page or section the user's role does not allow, reached by its address. */
+export function NotAllowed() {
+  return (
+    <Card>
+      <Empty>Not allowed</Empty>
+    </Card>
+  );
+}
+
 export function Loading() {
   return (
     <p className="empty" aria-busy="true">
@@ -342,6 +352,11 @@ export function Badge({ tone, title, children }: { tone: Tone; title?: string; c
       {children}
     </span>
   );
+}
+
+/** A user's role; colour stays for states. */
+export function RoleBadge({ role }: { role: Role }) {
+  return <Badge tone="muted">{ROLE_LABELS[role]}</Badge>;
 }
 
 // --- Failures ----------------------------------------------------------------

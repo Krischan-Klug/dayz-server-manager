@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { actor } from './actor.js';
 import { messageOf } from './errors.js';
 import type { EventData, EventType, ServerEvent } from './shared/types.js';
 
@@ -7,7 +8,8 @@ const CAPACITY = 500;
 
 /**
  * Records an event: one sentence for the event history and the manager log alike. `data` goes to
- * the listeners only and is not kept. Never throws.
+ * the listeners only and is not kept. An event of work a user started names that user as `by`,
+ * in the history and in `data`. Never throws.
  */
 export type RecordEvent = (type: EventType, text: string, data?: EventData) => void;
 
@@ -47,8 +49,10 @@ export class EventLog {
       : [];
   }
 
-  readonly record: RecordEvent = (type, text, data = {}) => {
-    const event: ServerEvent = { at: this.now().toISOString(), type, text };
+  readonly record: RecordEvent = (type, text, fields = {}) => {
+    const by = actor();
+    const event: ServerEvent = { at: this.now().toISOString(), type, text, ...(by && { by }) };
+    const data = by ? { ...fields, by } : fields;
     this.log(text);
     this.entries.push(event);
     const trimmed = this.entries.length > CAPACITY;

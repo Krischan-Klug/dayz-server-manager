@@ -1,12 +1,11 @@
 import { Card, formatDuration, ServerStatus } from '../../components';
-import { useConfig, useReachable, useStatus } from '../../hooks';
+import { useReachable, useStatus } from '../../hooks';
 import { ServerIcon } from '../../icons';
 
 /** The facts about the server; its actions are in the page header. */
 export function ServerCard() {
   const status = useStatus();
   const reachable = useReachable();
-  const { config } = useConfig();
 
   return (
     <Card title="Server" icon={ServerIcon}>
@@ -24,12 +23,12 @@ export function ServerCard() {
         <div>
           <dt>Players</dt>
           <dd>
-            {status?.players.length ?? '–'} / {config?.instance.maxPlayers ?? '–'}
+            {status?.players.length ?? '–'} / {status?.maxPlayers ?? '–'}
           </dd>
         </div>
         <div>
           <dt>Mission</dt>
-          <dd className="mono">{config?.content.mission ?? '–'}</dd>
+          <dd className="mono">{status?.mission ?? '–'}</dd>
         </div>
       </dl>
     </Card>

@@ -35,62 +35,49 @@ describe('writeSecretFile', () => {
 });
 
 describe('SecretStore', () => {
-  it('is set up once the file exists and keeps the UI password only as a hash', async () => {
+  it('is set up once the file exists', () => {
     const file = path.join(tmp(), 'secrets.json');
     const store = new SecretStore(file);
     expect(store.isSetUp).toBe(false);
     expect(store.values.steamUsername).toBe('');
-    expect(await store.checkUiPassword('')).toBe(false);
 
-    await store.setUp(ACCOUNT, 'ui-pass-123');
+    store.setUp(ACCOUNT);
     expect(store.isSetUp).toBe(true);
-    const stored = fs.readFileSync(file, 'utf8');
-    expect(stored).not.toContain('ui-pass-123');
-    expect(Object.keys(JSON.parse(stored))).toEqual(['steamUsername', 'steamPassword', 'steamApiKey', 'adminPassword', 'uiPasswordHash']);
+    expect(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8')))).toEqual(['steamUsername', 'steamPassword', 'steamApiKey', 'adminPassword']);
 
     // A new manager reads the same file.
     const reloaded = new SecretStore(file);
     expect(reloaded.values).toMatchObject(ACCOUNT);
-    expect(await reloaded.checkUiPassword('ui-pass-123')).toBe(true);
-    expect(await reloaded.checkUiPassword('wrong-pass')).toBe(false);
-    await expect(reloaded.setUp(ACCOUNT, 'ui-pass-123')).rejects.toMatchObject({ status: 409 });
+    expect(() => reloaded.setUp(ACCOUNT)).toThrow(expect.objectContaining({ status: 409 }));
   });
 
-  it('requires a UI password unless UI_PASSWORD is set, and keeps a hash of that one', async () => {
-    await expect(new SecretStore(path.join(tmp(), 'secrets.json')).setUp(ACCOUNT)).rejects.toMatchObject({ status: 400 });
-
+  it('drops keys it does not know, such as the UI password hash of older versions', () => {
     const file = path.join(tmp(), 'secrets.json');
-    const store = new SecretStore(file, 'env-pass-123');
-    await store.setUp(ACCOUNT, 'ignored-pass');
-    expect(await store.checkUiPassword('env-pass-123')).toBe(true);
-    expect(await store.checkUiPassword('ignored-pass')).toBe(false);
-    await expect(store.update({}, 'new-pass-123')).rejects.toMatchObject({ status: 409 });
-    // Without UI_PASSWORD the stored hash of it still works.
-    expect(await new SecretStore(file).checkUiPassword('env-pass-123')).toBe(true);
+    fs.writeFileSync(file, JSON.stringify({ ...ACCOUNT, uiPasswordHash: 'scrypt$00$00' }));
+    const store = new SecretStore(file);
+    expect(store.values).toEqual(ACCOUNT);
+    store.update({ adminPassword: 'admin-pass-2' });
+    expect(fs.readFileSync(file, 'utf8')).not.toContain('uiPasswordHash');
   });
 
-  it('changes only what it is given and shows secrets as set or not set', async () => {
+  it('changes only what it is given and shows secrets as set or not set', () => {
     const store = new SecretStore(path.join(tmp(), 'secrets.json'));
-    await expect(store.update({ adminPassword: 'x' })).rejects.toMatchObject({ status: 409 });
-    await store.setUp(ACCOUNT, 'ui-pass-123');
+    expect(() => store.update({ adminPassword: 'x' })).toThrow(expect.objectContaining({ status: 409 }));
+    store.setUp(ACCOUNT);
 
-    await store.update({ steamApiKey: 'api-key-1', adminPassword: '', steamUsername: undefined });
+    store.update({ steamApiKey: 'api-key-1', adminPassword: '', steamUsername: undefined });
     expect(store.values).toMatchObject({ steamUsername: 'steam-user', steamApiKey: 'api-key-1', adminPassword: '' });
-    expect(store.summary()).toEqual({ steamUsername: 'steam-user', steamPassword: true, steamApiKey: true, adminPassword: false, uiPasswordFromEnv: false });
-
-    await store.update({}, 'ui-pass-456');
-    expect(await store.checkUiPassword('ui-pass-456')).toBe(true);
-    expect(await store.checkUiPassword('ui-pass-123')).toBe(false);
+    expect(store.summary()).toEqual({ steamUsername: 'steam-user', steamPassword: true, steamApiKey: true, adminPassword: false });
   });
 
-  it('feeds the log redaction with the current values', async () => {
+  it('feeds the log redaction with the current values', () => {
     const store = new SecretStore(path.join(tmp(), 'secrets.json'));
-    await store.setUp(ACCOUNT, 'ui-pass-123');
+    store.setUp(ACCOUNT);
     const log = new LogBus();
     log.redact(() => store.redactable());
 
     log.push('steam', 'login steam-user steam-pass-1');
-    await store.update({ steamPassword: 'steam-pass-2' });
+    store.update({ steamPassword: 'steam-pass-2' });
     log.push('steam', 'login steam-user steam-pass-2 steam-pass-1');
     expect(log.history().map((entry) => entry.text)).toEqual(['login *** ***', 'login *** *** steam-pass-1']);
   });

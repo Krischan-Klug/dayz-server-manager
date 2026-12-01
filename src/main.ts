@@ -31,9 +31,11 @@ import { RunnerClient } from './server/runner.js';
 import type { Origin } from './shared/types.js';
 import { SteamCmd } from './steam/steamcmd.js';
 import { Workshop } from './steam/workshop.js';
+import { UserStore } from './users.js';
 
 const env = loadEnv();
-const secrets = new SecretStore(env.secretsFile, env.secrets.uiPassword);
+const secrets = new SecretStore(env.secretsFile);
+const users = new UserStore(env.usersFile, env.secrets.uiPassword);
 const log = new LogBus();
 log.redact(() => [...Object.values(env.secrets), ...secrets.redactable()]);
 const logManager = (text: string) => log.push('manager', text);
@@ -170,11 +172,8 @@ const messages = new ScheduledMessages({
 });
 const app = buildApp({
   uiDir: env.uiDir,
-  auth: new Auth({
-    keyFile: env.sessionKeyFile,
-    envPassword: env.secrets.uiPassword,
-    checkPassword: (candidate) => secrets.checkUiPassword(candidate),
-  }),
+  auth: new Auth({ keyFile: env.sessionKeyFile, envPassword: env.secrets.uiPassword, users }),
+  users,
   trustProxy: env.trustProxy,
   secureCookies: env.secureCookies,
   secrets,

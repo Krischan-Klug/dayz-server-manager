@@ -100,6 +100,14 @@ export const ChestIcon = icon(
   </>,
 );
 
+/** A person with a list, for the users of the manager. */
+export const UserListIcon = icon(
+  <>
+    <circle cx="8" cy="8" r="3.5" />
+    <path d="M2 20a6 6 0 0 1 12 0M16 8h6M16 12h6M17 16h5" />
+  </>,
+);
+
 /** A speech bubble, for the in-game messages. */
 export const MessageIcon = icon(<path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-5 4V6a1 1 0 0 1 1-1zM8 10h8M8 13h5" />);
 
@@ -163,6 +171,14 @@ export const UsersIcon = icon(
   <>
     <circle cx="9" cy="8" r="3.5" />
     <path d="M3 20a6 6 0 0 1 12 0M16 4.5a3.5 3.5 0 0 1 0 7M21 20a6 6 0 0 0-3.5-5.5" />
+  </>,
+);
+
+/** One person, for the signed-in user. */
+export const PersonIcon = icon(
+  <>
+    <circle cx="12" cy="8" r="4" />
+    <path d="M4 21a8 8 0 0 1 16 0" />
   </>,
 );
 

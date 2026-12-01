@@ -1,5 +1,6 @@
 // API contract shared between the manager backend and the UI.
 import type { ContentConfig, InstanceConfig, ModRef, ServerConfig } from '../config/schema.js';
+import type { Role } from './roles.js';
 
 export type { ContentConfig, InstanceConfig, ModRef, ServerConfig };
 
@@ -78,6 +79,12 @@ export interface WhitelistEntry {
   steam64: string | null;
 }
 
+/** `whitelist.txt` and whether only the players on it can join (`enableWhitelist` of serverDZ.cfg). */
+export interface Whitelist {
+  enabled: boolean;
+  entries: WhitelistEntry[];
+}
+
 /** A whitelist entry to save: `id` is a 44-character player ID or a Steam64 ID. */
 export interface WhitelistInput {
   id: string;
@@ -88,12 +95,51 @@ export const WIPE_SCOPES = ['all', 'world', 'players'] as const;
 /** `all`: the whole world state; `world`: everything but the characters; `players`: the characters only. */
 export type WipeScope = (typeof WIPE_SCOPES)[number];
 
+/** A user of the manager as the session names it. */
+export interface SessionUser {
+  name: string;
+  role: Role;
+  /** The owner whose password is UI_PASSWORD: not stored, not editable in the UI */
+  builtIn: boolean;
+}
+
 export interface Session {
-  authenticated: boolean;
+  /** Null when not signed in */
+  user: SessionUser | null;
   /** The setup wizard has not been finished yet */
   setupRequired: boolean;
-  /** The UI password comes from UI_PASSWORD and cannot be changed in the UI */
-  passwordFromEnv: boolean;
+  /** UI_PASSWORD is set, so the built-in owner signs in before the setup wizard */
+  builtInOwner: boolean;
+}
+
+export interface LoginRequest {
+  name: string;
+  password: string;
+}
+
+/** A user as the Users section lists it. */
+export interface User extends SessionUser {
+  /** Null for the built-in owner */
+  createdAt: string | null;
+  lastLogin: string | null;
+}
+
+export interface NewUser {
+  name: string;
+  role: Role;
+  password: string;
+}
+
+/** A change to a user by an owner; it ends that user's sessions. */
+export interface UserUpdate {
+  role?: Role;
+  password?: string;
+}
+
+/** The signed-in user's own new password. */
+export interface PasswordChange {
+  current: string;
+  next: string;
 }
 
 /** What the setup wizard needs to know before it starts. */
@@ -114,8 +160,8 @@ export interface SetupServer {
 
 /** Everything the wizard asks for, saved in one request. Empty strings mean "not set". */
 export interface SetupRequest {
-  /** Required unless the password comes from UI_PASSWORD */
-  uiPassword?: string;
+  /** The first owner; required unless the built-in owner exists */
+  owner?: { name: string; password: string };
   steamUsername: string;
   steamPassword: string;
   steamApiKey: string;
@@ -129,7 +175,6 @@ export interface Accounts {
   steamPassword: boolean;
   steamApiKey: boolean;
   adminPassword: boolean;
-  uiPasswordFromEnv: boolean;
 }
 
 /** A change to the accounts; left-out fields stay as they are, an empty key or admin password removes it. */
@@ -137,7 +182,6 @@ export interface AccountsUpdate {
   steam?: { username: string; password: string };
   steamApiKey?: string;
   adminPassword?: string;
-  uiPassword?: { current: string; next: string };
 }
 
 /** `starting` lasts until RCon answers, which is when players can join. */
@@ -270,6 +314,10 @@ export interface UpdateState {
 }
 
 export interface Status {
+  /** Server name, player limit and mission from the config, for those who may not read the config */
+  name: string;
+  maxPlayers: number;
+  mission: string;
   state: ServerState;
   /** The current step while busy or starting, null when idle */
   activity: string | null;
@@ -337,9 +385,14 @@ export interface ServerEvent {
   at: string;
   type: EventType;
   text: string;
+  /** The user whose request caused it; missing for the manager's own work */
+  by?: string;
 }
 
-/** Structured fields of an event for hooks, such as the player's name and GUID. Never an IP address. */
+/**
+ * Structured fields of an event for hooks, such as the player's name and GUID, and `by`, the user
+ * whose request caused it. Never an IP address.
+ */
 export type EventData = Record<string, string | number | string[]>;
 
 /** A file of the server's configuration, path relative to the server folder. */

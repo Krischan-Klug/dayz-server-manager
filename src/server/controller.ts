@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { unattended } from '../actor.js';
 import type { Backups } from '../backups.js';
 import type { ConfigFiles } from '../config/files.js';
 import type { ModRef } from '../config/schema.js';
@@ -149,7 +150,7 @@ export class ServerController implements Downtime {
     return fs.existsSync(path.join(this.options.serverDir, 'DayZServer'));
   }
 
-  status(): Omit<Status, 'restart' | 'updates'> {
+  status(): Omit<Status, 'name' | 'maxPlayers' | 'mission' | 'restart' | 'updates'> {
     return {
       state: this.state,
       activity: this.activity,
@@ -300,15 +301,20 @@ export class ServerController implements Downtime {
     }
   }
 
-  /** A start nobody waits for: on boot, after a crash, or a retry. A failure is retried. */
+  /**
+   * A start nobody waits for: on boot, after a crash, or a retry. A failure is retried. It is the
+   * manager's own work, also when it retries a start a user asked for.
+   */
   private startUnattended(): void {
-    if (!this.wanted || this.run) return;
-    // Another operation decides for itself; look again later.
-    if (this.busy) {
-      this.retryTimer = setTimeout(() => this.startUnattended(), this.timing.crashRestartMs);
-      return;
-    }
-    this.start().catch((error) => this.startFailed(error));
+    unattended(() => {
+      if (!this.wanted || this.run) return;
+      // Another operation decides for itself; look again later.
+      if (this.busy) {
+        this.retryTimer = setTimeout(() => this.startUnattended(), this.timing.crashRestartMs);
+        return;
+      }
+      this.start().catch((error) => this.startFailed(error));
+    });
   }
 
   /** Starts the game again after an operation stopped it; a failure is retried like a crash. */

@@ -1,6 +1,7 @@
-import { BackupsIcon, ChestIcon, DownloadIcon, FileTreeIcon, GamepadIcon, HookIcon, KeyIcon, MessageIcon, RestartIcon } from '../icons';
+import { BackupsIcon, ChestIcon, DownloadIcon, FileTreeIcon, GamepadIcon, HookIcon, KeyIcon, MessageIcon, RestartIcon, UserListIcon } from '../icons';
 import { Sections, type SectionGroup } from '../sections';
 import { Accounts } from './config/Accounts';
+import { Users } from './config/Users';
 import { Economy } from './config/Economy';
 import { Files } from './config/Files';
 import { GameSettings } from './config/GameSettings';
@@ -19,7 +20,8 @@ const GROUPS: SectionGroup[] = [
       { id: 'updates', label: 'Updates', icon: DownloadIcon, component: Updates },
       { id: 'backups', label: 'Backups and logs', icon: BackupsIcon, component: BackupsAndLogs },
       { id: 'hooks', label: 'Hooks', icon: HookIcon, component: Hooks },
-      { id: 'accounts', label: 'Accounts', icon: KeyIcon, component: Accounts },
+      { id: 'accounts', label: 'Accounts', icon: KeyIcon, component: Accounts, permission: 'accounts' },
+      { id: 'users', label: 'Users', icon: UserListIcon, component: Users, permission: 'users' },
     ],
   },
   {

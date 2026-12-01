@@ -48,7 +48,10 @@ export function HistoryCard() {
               <li key={`${event.at}-${index}`}>
                 <time dateTime={event.at}>{formatWhen(event.at)}</time>
                 <Badge tone={EVENT_TONES[event.type]}>{event.type}</Badge>
-                <span>{event.text}</span>
+                <span>
+                  {event.text}
+                  {event.by && <span className="hint"> · by {event.by}</span>}
+                </span>
               </li>
             ))}
           </ol>

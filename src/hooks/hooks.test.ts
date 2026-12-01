@@ -101,6 +101,16 @@ describe('Hooks', () => {
     expect(requests[0]!.headers['x-signature-256']).toBeUndefined();
   });
 
+  it('names the user who caused an event', async () => {
+    const { hooks, add, requests } = setup();
+    add({ events: ['kicked'] });
+    add({ kind: 'webhook', url: WEBHOOK, events: ['kicked'] });
+    hooks.emit('kicked', 'Kicked Ann', { name: 'Ann', by: 'mia' });
+    await flush();
+    expect(requests[0]!.body).toMatchObject({ embeds: [{ fields: [{ name: 'By', value: 'mia', inline: true }] }] });
+    expect(requests[1]!.body).toMatchObject({ data: { name: 'Ann', by: 'mia' } });
+  });
+
   it('never returns a URL or secret, and keeps them when an update leaves them out', () => {
     const { hooks, file, add } = setup();
     const hook = add({ kind: 'webhook', url: WEBHOOK, secret: 'shared-secret', status: true });

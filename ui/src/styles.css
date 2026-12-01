@@ -172,8 +172,75 @@ code,
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
-.sign-out {
-  justify-content: flex-start;
+/* The signed-in user at the foot of the sidebar; its menu opens above it. */
+.user-menu {
+  position: relative;
+}
+
+.user-button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--control-h);
+  padding: 4px var(--space-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-small);
+  cursor: pointer;
+}
+
+.user-button:hover,
+.user-button[aria-expanded='true'] {
+  background: var(--panel-raised);
+}
+
+.user-button .icon {
+  flex: none;
+  font-size: 16px;
+  color: var(--muted);
+}
+
+.user-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.menu {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  min-width: 100%;
+  padding: var(--space-1);
+  background: var(--panel-raised);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+}
+
+.menu button {
+  padding: 6px var(--space-2);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-small);
+  cursor: pointer;
+}
+
+.menu button:hover,
+.menu button:focus-visible {
+  background: var(--line);
 }
 
 main {
@@ -1912,8 +1979,16 @@ summary {
     box-shadow: inset 0 -2px 0 var(--accent);
   }
 
-  .sign-out {
+  /* The sidebar is a bar at the top: the user sits on its right, the menu opens below. */
+  .user-menu {
     margin-left: auto;
+  }
+
+  .menu {
+    top: calc(100% + 4px);
+    right: 0;
+    bottom: auto;
+    left: auto;
   }
 
   .app-header {

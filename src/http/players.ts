@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import type { ConfigStore } from '../config/store.js';
 import { HttpError } from '../errors.js';
 import type { RecordEvent } from '../events.js';
 import type { AccessLists } from '../players/access.js';
@@ -8,7 +9,8 @@ import { guidOf, type Bans } from '../players/bans.js';
 import type { KnownPlayers } from '../players/known.js';
 import { parsePlayers } from '../server/rcon.js';
 import { MAX_MESSAGE } from '../shared/messages.js';
-import type { Ban, BanRequest, KickRequest, KnownPlayer, TellRequest, WhitelistEntry, WhitelistInput } from '../shared/types.js';
+import type { Ban, BanRequest, KickRequest, KnownPlayer, TellRequest, Whitelist, WhitelistInput } from '../shared/types.js';
+import { allow } from './access.js';
 
 export interface PlayerOptions {
   /** Runs an RCon command; 409 while RCon is not connected */
@@ -17,6 +19,10 @@ export interface PlayerOptions {
   known: KnownPlayers;
   bans: Bans;
   access: AccessLists;
+  /** For the `enableWhitelist` entry of serverDZ.cfg */
+  store: ConfigStore;
+  /** Notes a change that only the next start applies */
+  restartNeeded: () => void;
   record: RecordEvent;
 }
 
@@ -36,8 +42,10 @@ function duration(minutes: number): string {
 
 /** The players, the ban list, the whitelist and the priority queue: `/api/players/...`. */
 export function playerRoutes(app: FastifyInstance, options: PlayerOptions): void {
-  const { command, announcer, known, bans, access, record } = options;
+  const { command, announcer, known, bans, access, store, record } = options;
+  const players = allow('players');
   const nameOf = (id: string) => known.get(id)?.name ?? null;
+  const whitelist = (): Whitelist => ({ enabled: Number(store.load().content.settings.enableWhitelist ?? 0) === 1, entries: access.whitelist() });
 
   /** Slots are reused as players come and go: the slot is checked against a fresh player list first. */
   async function playerIn(slot: number, expected: string) {
@@ -46,18 +54,18 @@ export function playerRoutes(app: FastifyInstance, options: PlayerOptions): void
     return player;
   }
 
-  app.get('/api/players/known', async (request): Promise<KnownPlayer[]> => {
+  app.get('/api/players/known', players, async (request): Promise<KnownPlayer[]> => {
     const { q } = z.object({ q: z.string().max(100).default('') }).parse(request.query);
     return known.search(q, KNOWN_LIMIT);
   });
 
-  app.post('/api/players/message', async (request) => {
+  app.post('/api/players/message', players, async (request) => {
     const body = z.object({ message }).parse(request.body);
     await announcer.broadcast(body.message);
     return { ok: true };
   });
 
-  app.post('/api/players/:slot/message', async (request) => {
+  app.post('/api/players/:slot/message', players, async (request) => {
     const { slot } = slotParams.parse(request.params);
     const body: TellRequest = z.object({ guid, message }).parse(request.body);
     await playerIn(slot, body.guid);
@@ -65,7 +73,7 @@ export function playerRoutes(app: FastifyInstance, options: PlayerOptions): void
     return { ok: true };
   });
 
-  app.post('/api/players/:slot/kick', async (request) => {
+  app.post('/api/players/:slot/kick', players, async (request) => {
     const { slot } = slotParams.parse(request.params);
     const body: KickRequest = z.object({ guid, reason }).parse(request.body);
     const player = await playerIn(slot, body.guid);
@@ -78,10 +86,10 @@ export function playerRoutes(app: FastifyInstance, options: PlayerOptions): void
     return { ok: true };
   });
 
-  app.get('/api/players/bans', async (): Promise<Ban[]> => (await bans.list()).map((ban) => ({ ...ban, name: nameOf(ban.id) })));
+  app.get('/api/players/bans', players, async (): Promise<Ban[]> => (await bans.list()).map((ban) => ({ ...ban, name: nameOf(ban.id) })));
 
   /** By GUID or Steam64 ID; a player online is kicked at once. */
-  app.post('/api/players/bans', async (request) => {
+  app.post('/api/players/bans', players, async (request) => {
     const body: BanRequest = z.object({ player: z.string(), minutes, reason }).parse(request.body);
     const id = guidOf(body.player);
     await bans.add(id, body.minutes, body.reason);
@@ -97,7 +105,7 @@ export function playerRoutes(app: FastifyInstance, options: PlayerOptions): void
   });
 
   /** `id` is the GUID or IP address the entry must still hold. */
-  app.delete('/api/players/bans/:index', async (request) => {
+  app.delete('/api/players/bans/:index', players, async (request) => {
     const { index } = z.object({ index: z.coerce.number().int().min(0) }).parse(request.params);
     const { id } = z.object({ id: z.string().min(1) }).parse(request.query);
     const removed = await bans.remove(index, id);
@@ -107,16 +115,28 @@ export function playerRoutes(app: FastifyInstance, options: PlayerOptions): void
     return { ok: true };
   });
 
-  app.get('/api/players/whitelist', async (): Promise<WhitelistEntry[]> => access.whitelist());
+  app.get('/api/players/whitelist', players, async (): Promise<Whitelist> => whitelist());
 
-  app.put('/api/players/whitelist', async (request): Promise<WhitelistEntry[]> => {
+  app.put('/api/players/whitelist', players, async (request): Promise<Whitelist> => {
     const entries: WhitelistInput[] = z.array(z.object({ id: z.string(), note: z.string().max(MAX_MESSAGE) })).max(10_000).parse(request.body);
-    return access.setWhitelist(entries);
+    access.setWhitelist(entries);
+    return whitelist();
   });
 
-  app.get('/api/players/priority', async (): Promise<string[]> => access.priority());
+  /** Whether only the players on the whitelist can join; the next start applies it. */
+  app.put('/api/players/whitelist/enabled', players, async (request): Promise<Whitelist> => {
+    const { enabled } = z.object({ enabled: z.boolean() }).parse(request.body);
+    if (enabled !== whitelist().enabled) {
+      const { content } = store.load();
+      store.saveContent({ ...content, settings: { ...content.settings, enableWhitelist: enabled ? 1 : 0 } });
+      options.restartNeeded();
+    }
+    return whitelist();
+  });
 
-  app.put('/api/players/priority', async (request): Promise<string[]> =>
+  app.get('/api/players/priority', players, async (): Promise<string[]> => access.priority());
+
+  app.put('/api/players/priority', players, async (request): Promise<string[]> =>
     access.setPriority(z.array(z.string().trim()).max(10_000).parse(request.body)),
   );
 }

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { actingAs, unattended } from './actor.js';
 import { EventLog } from './events.js';
 import type { EventData, ServerEvent } from './shared/types.js';
 
@@ -32,6 +33,31 @@ describe('EventLog', () => {
     expect(reloaded.list(1000)).toHaveLength(500);
     expect(reloaded.list(1)[0]?.text).toBe('Backup created: 499');
     expect(fs.readFileSync(file, 'utf8').trim().split('\n')).toHaveLength(500);
+  });
+
+  it('names the user of the work that caused an event, also after awaits and timers, but not the manager\'s own work', async () => {
+    const file = tmpFile();
+    const heard: EventData[] = [];
+    const events = new EventLog(file, () => {});
+    events.subscribe((_, data) => heard.push(data));
+
+    await actingAs('mia', async () => {
+      events.record('kicked', 'Kicked Ann', { name: 'Ann' });
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      events.record('stopped', 'Server stopped');
+      unattended(() => events.record('crashed', 'Crashed, restarting in 10 s'));
+    });
+    events.record('started', 'Server started');
+
+    expect(events.list(4).map(({ type, by }) => [type, by])).toEqual([
+      ['started', undefined],
+      ['crashed', undefined],
+      ['stopped', 'mia'],
+      ['kicked', 'mia'],
+    ]);
+    expect(heard[0]).toEqual({ name: 'Ann', by: 'mia' });
+    expect(heard[2]).toEqual({});
+    expect(new EventLog(file, () => {}).list(1)[0]).not.toHaveProperty('by');
   });
 
   it('never throws: keeps the events in memory, tells the listeners and logs a failing write once', () => {

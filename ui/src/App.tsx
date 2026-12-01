@@ -1,9 +1,10 @@
-import { memo, useCallback, useEffect, useState, type ComponentType, type FormEvent } from 'react';
-import type { Session } from '../../src/shared/types';
+import { memo, useCallback, useEffect, useRef, useState, type ComponentType, type FormEvent } from 'react';
+import { can, type Permission } from '../../src/shared/roles';
+import type { Session, SessionUser } from '../../src/shared/types';
 import { api, UNAUTHORIZED_EVENT } from './api';
-import { Button, ErrorBoundary, Field } from './components';
+import { Button, ErrorBoundary, Field, NotAllowed } from './components';
 import { Dialog, useConfirmDiscard } from './confirm';
-import { ConfigProvider, SignedOutContext, StatusContext, StatusStore, useAction, useConfig } from './hooks';
+import { ConfigProvider, StatusContext, StatusStore, useAction, UserContext, useStatusOf, useUser } from './hooks';
 import { BackupsIcon, ConfigIcon, ConsoleIcon, ModsIcon, OverviewIcon, TransferIcon, UsersIcon, type Icon } from './icons';
 import { guardLeaving, hasUnsaved, useRoute } from './navigation';
 import { Backups } from './pages/Backups';
@@ -15,35 +16,43 @@ import { Overview } from './pages/Overview';
 import { Players } from './pages/Players';
 import { ServerControls, StatusAnnouncer } from './ServerControls';
 import { Setup } from './Setup';
+import { UserMenu } from './UserMenu';
 
 interface Page {
   id: string;
   label: string;
   icon: Icon;
   component: ComponentType;
+  /** Shown only to roles with this permission */
+  permission: Permission;
   /** Uses the full width for a log, editors and tables */
   full?: boolean;
 }
 
 const PAGES: Page[] = [
-  { id: 'overview', label: 'Overview', icon: OverviewIcon, component: Overview },
-  { id: 'console', label: 'Console', icon: ConsoleIcon, component: Console, full: true },
-  { id: 'players', label: 'Players', icon: UsersIcon, component: Players, full: true },
-  { id: 'mods', label: 'Mods', icon: ModsIcon, component: Mods },
-  { id: 'config', label: 'Config', icon: ConfigIcon, component: Config, full: true },
-  { id: 'backups', label: 'Backups', icon: BackupsIcon, component: Backups },
-  { id: 'export-import', label: 'Export / Import', icon: TransferIcon, component: ExportImport },
+  { id: 'overview', label: 'Overview', icon: OverviewIcon, component: Overview, permission: 'view' },
+  { id: 'console', label: 'Console', icon: ConsoleIcon, component: Console, permission: 'view', full: true },
+  { id: 'players', label: 'Players', icon: UsersIcon, component: Players, permission: 'players', full: true },
+  { id: 'mods', label: 'Mods', icon: ModsIcon, component: Mods, permission: 'config' },
+  { id: 'config', label: 'Config', icon: ConfigIcon, component: Config, permission: 'config', full: true },
+  { id: 'backups', label: 'Backups', icon: BackupsIcon, component: Backups, permission: 'data' },
+  { id: 'export-import', label: 'Export / Import', icon: TransferIcon, component: ExportImport, permission: 'data' },
 ];
 
 export function App() {
   const [session, setSession] = useState<Session>();
   /** The session ended while something was unsaved: the login shows over the page, which stays. */
   const [relogin, setRelogin] = useState(false);
+  /** Who was signed in last, for the page that stays behind the login */
+  const lastUser = useRef<SessionUser | null>(null);
+  useEffect(() => {
+    if (session?.user) lastUser.current = session.user;
+  }, [session]);
 
   const reload = useCallback(
     () =>
       api.session().then(setSession, () =>
-        setSession((current) => ({ setupRequired: false, passwordFromEnv: false, ...current, authenticated: false })),
+        setSession((current) => ({ setupRequired: false, builtInOwner: false, ...current, user: null })),
       ),
     [],
   );
@@ -59,11 +68,11 @@ export function App() {
   }, [reload]);
 
   if (!session) return null;
-  // With UI_PASSWORD the login comes first; without it the wizard starts by choosing the password.
-  if (session.setupRequired && (session.authenticated || !session.passwordFromEnv)) {
+  // With UI_PASSWORD the built-in owner signs in first; without it the wizard starts by creating the owner.
+  if (session.setupRequired && (session.user || !session.builtInOwner)) {
     return (
       <Setup
-        askPassword={!session.passwordFromEnv}
+        askOwner={!session.builtInOwner}
         onDone={() => {
           window.location.hash = '#/overview';
           void reload();
@@ -71,7 +80,8 @@ export function App() {
       />
     );
   }
-  if (!session.authenticated && !relogin) {
+  const user = session.user ?? (relogin ? lastUser.current : null);
+  if (!user) {
     return (
       <div className="center">
         <div className="card login">
@@ -82,42 +92,41 @@ export function App() {
     );
   }
   return (
-    <Shell
-      signedOut={!session.authenticated}
-      onLogin={() => {
-        setRelogin(false);
-        void reload();
-      }}
-      onLogout={() => {
-        setRelogin(false);
-        setSession({ ...session, authenticated: false });
-      }}
-    />
+    <UserContext.Provider value={user}>
+      <Shell
+        signedOut={!session.user}
+        onLogin={() => {
+          setRelogin(false);
+          void reload();
+        }}
+        onLogout={() => {
+          setRelogin(false);
+          setSession({ ...session, user: null });
+        }}
+      />
+    </UserContext.Provider>
   );
 }
 
 function LoginForm({ onLogin }: { onLogin: () => void }) {
+  const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const { run, pending } = useAction();
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (await run(() => api.login(password))) onLogin();
+    if (await run(() => api.login({ name: name.trim(), password }))) onLogin();
   };
 
   return (
     <form className="stack" onSubmit={submit}>
-      <Field label="Password">
-        <input
-          type="password"
-          autoFocus
-          data-autofocus
-          autoComplete="current-password"
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-        />
+      <Field label="Name">
+        <input autoFocus data-autofocus autoComplete="username" value={name} onChange={(event) => setName(event.target.value)} />
       </Field>
-      <Button type="submit" variant="primary" disabled={pending || !password}>
+      <Field label="Password">
+        <input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
+      </Field>
+      <Button type="submit" variant="primary" disabled={pending || !name.trim() || !password}>
         Sign in
       </Button>
     </form>
@@ -143,37 +152,39 @@ function Shell({ signedOut, onLogin, onLogout }: ShellProps) {
   };
 
   return (
-    <SignedOutContext.Provider value={onLogout}>
-      <StatusContext.Provider value={statusStore}>
-        <ConfigProvider>
-          <ShellLayout onSignOut={() => void signOut()} />
-          {signedOut && (
-            // Signing in is the only way on; Escape and a click outside do nothing.
-            <Dialog title="Signed out" onClose={() => {}}>
-              <p className="dialog-message">Sign in again to keep your unsaved changes.</p>
-              <LoginForm onLogin={onLogin} />
-            </Dialog>
-          )}
-        </ConfigProvider>
-      </StatusContext.Provider>
-    </SignedOutContext.Provider>
+    <StatusContext.Provider value={statusStore}>
+      <ConfigProvider>
+        <ShellLayout onSignOut={() => void signOut()} onSignedOut={onLogout} />
+        {signedOut && (
+          // Signing in is the only way on; Escape and a click outside do nothing.
+          <Dialog title="Signed out" onClose={() => {}}>
+            <p className="dialog-message">Sign in again to keep your unsaved changes.</p>
+            <LoginForm onLogin={onLogin} />
+          </Dialog>
+        )}
+      </ConfigProvider>
+    </StatusContext.Provider>
   );
 }
 
-function ShellLayout({ onSignOut }: { onSignOut: () => void }) {
+function ShellLayout({ onSignOut, onSignedOut }: { onSignOut: () => void; onSignedOut: () => void }) {
   const route = useRoute();
-  const page = PAGES.find((candidate) => candidate.id === route[0]) ?? PAGES[0]!;
-  const { config } = useConfig();
+  const { role } = useUser();
+  const pages = PAGES.filter((candidate) => can(role, candidate.permission));
+  const requested = PAGES.find((candidate) => candidate.id === route[0]);
+  const page = requested ?? PAGES[0]!;
+  const allowed = pages.includes(page);
+  const serverName = useStatusOf(({ status }) => status?.name);
 
   return (
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">
           <strong>DayZ Server Manager</strong>
-          <span>{config?.instance.name ?? ' '}</span>
+          <span>{serverName ?? ' '}</span>
         </div>
         <nav aria-label="Main">
-          {PAGES.map((candidate) => (
+          {pages.map((candidate) => (
             <a
               key={candidate.id}
               href={`#/${candidate.id}`}
@@ -185,9 +196,7 @@ function ShellLayout({ onSignOut }: { onSignOut: () => void }) {
             </a>
           ))}
         </nav>
-        <Button variant="ghost" className="sign-out" onClick={onSignOut}>
-          Sign out
-        </Button>
+        <UserMenu onSignOut={onSignOut} onSignedOut={onSignedOut} />
       </aside>
       <main>
         <header className="app-header">
@@ -197,9 +206,7 @@ function ShellLayout({ onSignOut }: { onSignOut: () => void }) {
         <StatusAnnouncer />
         <div className={`page ${page.full ? 'full' : ''}`}>
           {/* A new route starts without the failure of the last one. */}
-          <ErrorBoundary key={route.join('/')}>
-            <PageContent page={page} />
-          </ErrorBoundary>
+          <ErrorBoundary key={route.join('/')}>{allowed ? <PageContent page={page} /> : <NotAllowed />}</ErrorBoundary>
         </div>
       </main>
     </div>

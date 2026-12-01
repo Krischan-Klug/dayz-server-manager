@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { HTTPMethods } from 'fastify';
 import { describe, expect, it } from 'vitest';
+import { actor } from '../actor.js';
 import { ConfigFiles } from '../config/files.js';
 import { ConfigStore } from '../config/store.js';
 import { CrashReports } from '../crashes.js';
@@ -21,8 +23,10 @@ import { battlEyeGuid } from '../players/ids.js';
 import { KnownPlayers } from '../players/known.js';
 import { SecretStore } from '../secrets.js';
 import type { ServerController } from '../server/controller.js';
+import type { Role } from '../shared/roles.js';
 import type { ServerAction, SetupRequest } from '../shared/types.js';
 import type { Fetch, Workshop } from '../steam/workshop.js';
+import { UserStore } from '../users.js';
 import { buildApp } from './app.js';
 import { Auth } from './auth.js';
 
@@ -33,7 +37,9 @@ const OTHER_GUID = 'fedcba9876543210fedcba9876543210';
 const STEAM_ID = '76561190000000001';
 const SNAPSHOT: ServerSnapshot = { name: 'Test', state: 'running', players: 0, maxPlayers: 40, restart: null, build: null };
 
+const OWNER = { name: 'boss', password: 'owner-pass-1' };
 const SETUP: SetupRequest = {
+  owner: OWNER,
   steamUsername: 'steam_user',
   steamPassword: 'steam-pass-1',
   steamApiKey: '',
@@ -51,7 +57,8 @@ interface CallOptions {
 /** The app with fakes for Steam and the server, and real config files and crash reports. */
 function manager(envPassword = '', secureCookies = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-'));
-  const secrets = new SecretStore(path.join(dir, 'secrets.json'), envPassword);
+  const secrets = new SecretStore(path.join(dir, 'secrets.json'));
+  const users = new UserStore(path.join(dir, 'users.json'), envPassword);
   const store = new ConfigStore(path.join(dir, 'instance.yaml'), path.join(dir, 'content/content.yaml'));
   const rcon: string[] = [];
   const events: string[] = [];
@@ -93,7 +100,8 @@ function manager(envPassword = '', secureCookies = false) {
 
   const app = buildApp({
     uiDir: path.join(dir, 'ui'),
-    auth: new Auth({ keyFile: path.join(dir, 'session-key'), envPassword, checkPassword: (candidate) => secrets.checkUiPassword(candidate) }),
+    auth: new Auth({ keyFile: path.join(dir, 'session-key'), envPassword, users }),
+    users,
     trustProxy: false,
     secureCookies,
     secrets,
@@ -115,7 +123,8 @@ function manager(envPassword = '', secureCookies = false) {
     files: new ConfigFiles(path.join(dir, 'content/files'), path.join(dir, 'server'), path.join(dir, 'applied.json'), () => store.load().content.mission),
     economy: {} as never,
     packages: {} as never,
-    events: { record: (type: string, text: string) => events.push(`${type}: ${text}`) } as unknown as EventLog,
+    // Records who the event is by, as the event log does.
+    events: { record: (type: string, text: string) => events.push(`${type}: ${text}${actor() ? ` (by ${actor()})` : ''}`) } as unknown as EventLog,
     hooks: new Hooks({ store: new HookStore(path.join(dir, 'hooks.json')), instance: () => 'Test', server: () => SNAPSHOT, log: () => {}, fetch: hookFetch }),
     backups: {} as never,
     crashes,
@@ -151,62 +160,120 @@ function manager(envPassword = '', secureCookies = false) {
       setCookie,
     };
   };
-  const login = async (password: string, from?: string) => (await call('POST', '/api/login', { password }, { from })).cookie;
+  const login = async (name: string, password: string, from?: string) => (await call('POST', '/api/login', { name, password }, { from })).cookie;
 
-  return { app, dir, secrets, store, server, rcon, events, hookRequests, steamChecks, actions, crashes, logs, call, login, failSteam: (message: string | null) => (steamFailure = message) };
+  return {
+    app,
+    dir,
+    secrets,
+    users,
+    store,
+    server,
+    rcon,
+    events,
+    hookRequests,
+    steamChecks,
+    actions,
+    crashes,
+    logs,
+    call,
+    login,
+    failSteam: (message: string | null) => (steamFailure = message),
+  };
 }
 
-/** A manager that is set up, with a session. */
+/** Every method and path of Fastify's route tree, as `printRoutes({ commonPrefix: false })` draws it. */
+function registeredRoutes(tree: string): [HTTPMethods, string][] {
+  const parents: string[] = [];
+  return tree.split('\n').flatMap((line): [HTTPMethods, string][] => {
+    const match = /^([│ ]*)[├└]── (\S+)(?: \(([^)]+)\))?$/.exec(line);
+    if (!match) return [];
+    const [, indent, segment, methods] = match;
+    parents.length = indent!.length / 4;
+    const url = (parents.at(-1) ?? '') + segment;
+    parents.push(url);
+    return (methods?.split(', ') ?? []).map((method) => [method as HTTPMethods, url]);
+  });
+}
+
+/** A manager that is set up, with the owner's session. */
 async function setUp(envPassword = '', secureCookies = false) {
   const instance = manager(envPassword, secureCookies);
-  const { cookie } = await instance.call('POST', '/api/setup', { ...SETUP, uiPassword: 'ui-pass-123' });
-  return { ...instance, cookie: cookie! };
+  const { cookie } = await instance.call('POST', '/api/setup', SETUP);
+  /** Adds a user and signs it in */
+  const signedIn = async (name: string, role: Role) => {
+    await instance.users.create({ name, role, password: `${name}-pass-123` });
+    return (await instance.login(name, `${name}-pass-123`))!;
+  };
+  return { ...instance, cookie: cookie!, signedIn };
 }
 
 describe('first-run setup', () => {
   it('is open to the first visitor when UI_PASSWORD is not set, and closes once done', async () => {
-    const { call, actions, store, steamChecks } = manager();
-    expect((await call('GET', '/api/session')).body).toEqual({ authenticated: false, setupRequired: true, passwordFromEnv: false });
+    const { call, actions, store, steamChecks, users } = manager();
+    expect((await call('GET', '/api/session')).body).toEqual({ user: null, setupRequired: true, builtInOwner: false });
     expect((await call('GET', '/api/config')).status).toBe(401);
     expect((await call('GET', '/api/setup')).body).toMatchObject({ serverInstalled: false, steamcmdInstalled: true, server: { name: 'DayZ Server' } });
     expect((await call('POST', '/api/verify/steam', { username: 'steam_user', password: 'steam-pass-1' })).body).toEqual({ ok: true });
     expect(steamChecks).toEqual(['steam_user']);
 
-    expect((await call('POST', '/api/setup', SETUP)).body).toEqual({ error: 'Choose a manager password' });
-    expect((await call('POST', '/api/setup', { ...SETUP, uiPassword: 'short' })).status).toBe(400);
-    expect((await call('POST', '/api/setup', { ...SETUP, uiPassword: 'ui-pass-123', steamUsername: '', steamPassword: '' })).body).toEqual({
+    const { owner: _, ...withoutOwner } = SETUP;
+    expect((await call('POST', '/api/setup', withoutOwner)).body).toEqual({ error: 'Choose a name and a password for the owner' });
+    expect((await call('POST', '/api/setup', { ...SETUP, owner: { name: 'boss', password: 'short' } })).status).toBe(400);
+    expect((await call('POST', '/api/setup', { ...SETUP, owner: { name: 'no spaces', password: 'owner-pass-1' } })).status).toBe(400);
+    expect((await call('POST', '/api/setup', { ...SETUP, owner: { name: 'owner', password: 'owner-pass-1' } })).status).toBe(409);
+    expect((await call('POST', '/api/setup', { ...SETUP, steamUsername: '', steamPassword: '' })).body).toEqual({
       error: 'A Steam account is needed to install the server',
     });
 
-    const done = await call('POST', '/api/setup', { ...SETUP, uiPassword: 'ui-pass-123' });
-    expect(done.status).toBe(200);
+    // The first visitor becomes the owner.
+    const done = await call('POST', '/api/setup', { ...SETUP, owner: { name: 'Boss', password: 'owner-pass-1' } });
+    expect(done).toMatchObject({ status: 200, body: { user: { name: 'boss', role: 'owner', builtIn: false } } });
     expect(done.cookie).toMatch(/^dzm_session=/);
     expect(actions).toEqual(['start']);
+    expect(users.list()).toMatchObject([{ name: 'boss', role: 'owner' }]);
     expect(store.load().instance).toMatchObject({ name: 'Wizard Server', maxPlayers: 40 });
-    expect((await call('GET', '/api/session', undefined, done.cookie)).body).toEqual({ authenticated: true, setupRequired: false, passwordFromEnv: false });
+    expect((await call('GET', '/api/session', undefined, done.cookie)).body).toEqual({
+      user: { name: 'boss', role: 'owner', builtIn: false },
+      setupRequired: false,
+      builtInOwner: false,
+    });
 
     // Closed now: nothing open without a session, and a second setup is refused.
-    expect((await call('POST', '/api/setup', { ...SETUP, uiPassword: 'other-pass-1' })).status).toBe(401);
+    expect((await call('POST', '/api/setup', { ...SETUP, owner: { name: 'other', password: 'other-pass-1' } })).status).toBe(401);
     expect((await call('POST', '/api/verify/steam', { username: 'a', password: 'b' })).status).toBe(401);
-    expect((await call('POST', '/api/setup', { ...SETUP, uiPassword: 'other-pass-1' }, done.cookie)).status).toBe(409);
+    expect((await call('POST', '/api/setup', SETUP, done.cookie)).status).toBe(409);
+    expect(users.list()).toHaveLength(1);
 
     // Without a Steam account once the server is installed.
     const installed = manager();
     installed.server.installed = true;
-    expect((await installed.call('POST', '/api/setup', { ...SETUP, steamUsername: '', steamPassword: '', uiPassword: 'ui-pass-123' })).status).toBe(200);
+    expect((await installed.call('POST', '/api/setup', { ...SETUP, steamUsername: '', steamPassword: '' })).status).toBe(200);
     expect(installed.secrets.summary().steamPassword).toBe(false);
   });
 
-  it('needs the login first when UI_PASSWORD is set', async () => {
-    const { call, login, secrets } = manager('env-pass-123');
-    expect((await call('GET', '/api/session')).body).toEqual({ authenticated: false, setupRequired: true, passwordFromEnv: true });
+  it('lets only one of two setups at the same time through', async () => {
+    const { call, users } = manager();
+    const [first, second] = await Promise.all([
+      call('POST', '/api/setup', SETUP),
+      call('POST', '/api/setup', { ...SETUP, owner: { name: 'rival', password: 'rival-pass-1' } }),
+    ]);
+    expect([first.status, second.status].sort()).toEqual([200, 409]);
+    expect(users.list()).toHaveLength(1);
+  });
+
+  it('needs the built-in owner to sign in first when UI_PASSWORD is set', async () => {
+    const { call, login, secrets, users } = manager('env-pass-123');
+    expect((await call('GET', '/api/session')).body).toEqual({ user: null, setupRequired: true, builtInOwner: true });
     expect((await call('GET', '/api/setup')).status).toBe(401);
     expect((await call('POST', '/api/setup', SETUP)).status).toBe(401);
 
-    const cookie = await login('env-pass-123');
-    expect((await call('POST', '/api/setup', SETUP, cookie)).status).toBe(200);
-    expect(secrets.summary()).toMatchObject({ uiPasswordFromEnv: true, steamUsername: 'steam_user' });
-    expect((await call('PUT', '/api/accounts', { uiPassword: { current: 'env-pass-123', next: 'new-pass-123' } }, cookie)).status).toBe(409);
+    const cookie = await login('Owner', 'env-pass-123');
+    const { owner: _, ...withoutOwner } = SETUP;
+    expect((await call('POST', '/api/setup', withoutOwner, cookie)).status).toBe(200);
+    expect(secrets.summary()).toMatchObject({ steamUsername: 'steam_user' });
+    expect(users.list()).toEqual([{ name: 'owner', role: 'owner', builtIn: true, createdAt: null, lastLogin: expect.any(String) }]);
+    expect((await call('GET', '/api/session', undefined, cookie)).body).toMatchObject({ user: { name: 'owner', role: 'owner', builtIn: true } });
   });
 
   it('shows what Steam says about an account or key', async () => {
@@ -231,7 +298,7 @@ describe('accounts', () => {
   it('never sends secrets to the browser', async () => {
     const { call, cookie } = await setUp();
     const { body } = await call('GET', '/api/accounts', undefined, cookie);
-    expect(body).toEqual({ steamUsername: 'steam_user', steamPassword: true, steamApiKey: false, adminPassword: true, uiPasswordFromEnv: false });
+    expect(body).toEqual({ steamUsername: 'steam_user', steamPassword: true, steamApiKey: false, adminPassword: true });
     expect(JSON.stringify(body)).not.toMatch(/steam-pass-1|admin-pass-1/);
   });
 
@@ -276,57 +343,244 @@ describe('accounts', () => {
     expect(server.restartNotes).toBe(3);
   });
 
-  it('ends every other session when the password changes', async () => {
-    const { call, login, cookie } = await setUp();
-    const other = await login('ui-pass-123');
-    expect((await call('PUT', '/api/accounts', { uiPassword: { current: 'wrong-pass', next: 'new-pass-123' } }, cookie)).status).toBe(403);
+  it('marks the cookie Secure behind HTTPS, or always with COOKIE_SECURE', async () => {
+    const plain = manager();
+    expect((await plain.call('POST', '/api/setup', SETUP)).setCookie).not.toContain('Secure');
+    expect((await plain.call('POST', '/api/login', OWNER, { headers: { 'x-forwarded-proto': 'https' } })).setCookie).toContain('; Secure');
+    const forced = await setUp('', true);
+    expect((await forced.call('POST', '/api/login', OWNER)).setCookie).toContain('; Secure');
+  });
+});
 
-    const changed = await call('PUT', '/api/accounts', { uiPassword: { current: 'ui-pass-123', next: 'new-pass-123' } }, cookie);
+describe('sessions', () => {
+  it('signs in by name, ignoring its case, and refuses a wrong name or password alike', async () => {
+    const { call, login } = await setUp();
+    expect(await call('POST', '/api/login', { name: 'boss', password: 'wrong-pass-1' })).toMatchObject({ status: 401, body: { error: 'Wrong name or password' } });
+    expect(await call('POST', '/api/login', { name: 'nobody', password: 'owner-pass-1' })).toMatchObject({ status: 401, body: { error: 'Wrong name or password' } });
+    const cookie = await login('BOSS', 'owner-pass-1');
+    expect((await call('GET', '/api/session', undefined, cookie)).body).toMatchObject({ user: { name: 'boss', role: 'owner' } });
+    // A cookie with another name in it is not valid.
+    expect((await call('GET', '/api/session', undefined, cookie!.replace('.boss.', '.mia.'))).body).toMatchObject({ user: null });
+  });
+
+  it('changes the own password and ends the other sessions', async () => {
+    const { call, login, cookie } = await setUp();
+    const other = await login('boss', 'owner-pass-1');
+    expect(await call('PUT', '/api/account/password', { current: 'wrong-pass-1', next: 'new-pass-123' }, cookie)).toMatchObject({ status: 403 });
+    expect((await call('PUT', '/api/account/password', { current: 'owner-pass-1', next: 'short' }, cookie)).status).toBe(400);
+
+    const changed = await call('PUT', '/api/account/password', { current: 'owner-pass-1', next: 'new-pass-123' }, cookie);
     expect(changed.status).toBe(200);
     expect((await call('GET', '/api/accounts', undefined, other)).status).toBe(401);
     expect((await call('GET', '/api/accounts', undefined, cookie)).status).toBe(401);
     expect((await call('GET', '/api/accounts', undefined, changed.cookie)).status).toBe(200);
-    expect(await login('ui-pass-123')).toBeUndefined();
-    expect(await login('new-pass-123')).toMatch(/^dzm_session=/);
+    expect(await login('boss', 'owner-pass-1')).toBeUndefined();
+    expect(await login('boss', 'new-pass-123')).toMatch(/^dzm_session=/);
   });
 
-  it('signs out everywhere on request', async () => {
-    const { call, login, cookie } = await setUp();
-    const other = await login('ui-pass-123');
+  it('refuses a password change for the built-in owner', async () => {
+    const { call, login } = manager('env-pass-123');
+    const cookie = await login('owner', 'env-pass-123');
+    expect(await call('PUT', '/api/account/password', { current: 'env-pass-123', next: 'new-pass-123' }, cookie)).toMatchObject({
+      status: 409,
+      body: { error: 'Your password is UI_PASSWORD in the environment; change it there' },
+    });
+  });
+
+  it('signs out everywhere only the user who asks', async () => {
+    const { call, login, cookie, signedIn } = await setUp();
+    const other = await login('boss', 'owner-pass-1');
+    const someoneElse = await signedIn('mia', 'admin');
     const out = await call('POST', '/api/logout/all', undefined, cookie);
     expect(out.status).toBe(200);
     expect(out.setCookie).toMatch(/^dzm_session=;.*Max-Age=0/);
-    expect((await call('GET', '/api/accounts', undefined, cookie)).status).toBe(401);
-    expect((await call('GET', '/api/accounts', undefined, other)).status).toBe(401);
+    expect((await call('GET', '/api/metrics', undefined, cookie)).status).toBe(401);
+    expect((await call('GET', '/api/metrics', undefined, other)).status).toBe(401);
+    expect((await call('GET', '/api/metrics', undefined, someoneElse)).status).toBe(200);
     expect((await call('POST', '/api/logout/all')).status).toBe(401);
   });
 
-  it('marks the cookie Secure behind HTTPS, or always with COOKIE_SECURE', async () => {
-    const plain = manager();
-    expect((await plain.call('POST', '/api/setup', { ...SETUP, uiPassword: 'ui-pass-123' })).setCookie).not.toContain('Secure');
-    expect((await plain.call('POST', '/api/login', { password: 'ui-pass-123' }, { headers: { 'x-forwarded-proto': 'https' } })).setCookie).toContain('; Secure');
-    const forced = await setUp('', true);
-    expect((await forced.call('POST', '/api/login', { password: 'ui-pass-123' })).setCookie).toContain('; Secure');
+  it('signs out everywhere the built-in owner too', async () => {
+    const { call, login } = manager('env-pass-123');
+    const cookie = await login('owner', 'env-pass-123');
+    expect((await call('POST', '/api/logout/all', undefined, cookie)).status).toBe(200);
+    expect((await call('GET', '/api/session', undefined, cookie)).body).toMatchObject({ user: null });
+    expect(await login('owner', 'env-pass-123')).toMatch(/^dzm_session=/);
+  });
+});
+
+describe('users', () => {
+  it('are managed by owners, and every change ends the sessions of the user it changes', async () => {
+    const { call, cookie, login } = await setUp();
+    const added = await call('POST', '/api/users', { name: 'Mia', role: 'moderator', password: 'mia-pass-123' }, cookie);
+    expect(added.body).toEqual([
+      { name: 'boss', role: 'owner', builtIn: false, createdAt: expect.any(String), lastLogin: null },
+      { name: 'mia', role: 'moderator', builtIn: false, createdAt: expect.any(String), lastLogin: null },
+    ]);
+    expect(JSON.stringify(added.body)).not.toContain('scrypt');
+    expect((await call('POST', '/api/users', { name: 'MIA', role: 'admin', password: 'mia-pass-123' }, cookie)).status).toBe(409);
+    expect((await call('POST', '/api/users', { name: 'ab', role: 'admin', password: 'ab-pass-1234' }, cookie)).status).toBe(400);
+    expect((await call('POST', '/api/users', { name: 'max', role: 'god', password: 'max-pass-123' }, cookie)).status).toBe(400);
+
+    let mia = await login('mia', 'mia-pass-123');
+    expect((await call('PUT', '/api/users/mia', { role: 'admin' }, cookie)).body).toContainEqual(expect.objectContaining({ name: 'mia', role: 'admin' }));
+    expect((await call('GET', '/api/metrics', undefined, mia)).status).toBe(401);
+
+    mia = await login('mia', 'mia-pass-123');
+    expect((await call('PUT', '/api/users/mia', { password: 'mia-pass-456' }, cookie)).status).toBe(200);
+    expect((await call('GET', '/api/metrics', undefined, mia)).status).toBe(401);
+    expect(await login('mia', 'mia-pass-123')).toBeUndefined();
+
+    mia = await login('mia', 'mia-pass-456');
+    expect((await call('DELETE', '/api/users/mia', undefined, cookie)).body).toHaveLength(1);
+    expect((await call('GET', '/api/metrics', undefined, mia)).status).toBe(401);
+    expect((await call('DELETE', '/api/users/mia', undefined, cookie)).status).toBe(404);
+  });
+
+  it('never lets an owner demote or remove itself', async () => {
+    const { call, cookie } = await setUp();
+    expect(await call('PUT', '/api/users/boss', { role: 'admin' }, cookie)).toMatchObject({ status: 409, body: { error: 'You cannot change your own role' } });
+    expect(await call('DELETE', '/api/users/boss', undefined, cookie)).toMatchObject({ status: 409, body: { error: 'You cannot remove yourself' } });
+  });
+
+  it('shows the built-in owner but never changes it', async () => {
+    const { call, login, users } = manager('env-pass-123');
+    const cookie = await login('owner', 'env-pass-123');
+    await users.create({ name: 'boss', role: 'owner', password: 'owner-pass-1' });
+    expect((await call('GET', '/api/users', undefined, cookie)).body).toMatchObject([
+      { name: 'owner', builtIn: true },
+      { name: 'boss', builtIn: false },
+    ]);
+    const boss = await login('boss', 'owner-pass-1');
+    expect((await call('PUT', '/api/users/owner', { role: 'admin' }, boss)).status).toBe(409);
+    expect((await call('PUT', '/api/users/owner', { password: 'new-pass-123' }, boss)).status).toBe(409);
+    expect((await call('DELETE', '/api/users/owner', undefined, boss)).status).toBe(409);
+    expect((await call('POST', '/api/users', { name: 'owner', role: 'admin', password: 'some-pass-123' }, boss)).status).toBe(409);
+    // With the built-in owner, the last stored owner can go.
+    expect((await call('DELETE', '/api/users/boss', undefined, cookie)).status).toBe(200);
+  });
+});
+
+describe('roles', () => {
+  it('refuses a route that does not declare who may use it', () => {
+    const { app } = manager();
+    expect(() => app.get('/api/undeclared', async () => ({}))).toThrow('GET /api/undeclared does not declare who may use it');
+  });
+
+  it('lets nobody without a session use any API route but the public ones', async () => {
+    const { app } = await setUp();
+    const routes = registeredRoutes(app.printRoutes({ commonPrefix: false })).filter(([, url]) => url.startsWith('/api/'));
+    expect(routes.length).toBeGreaterThan(80);
+    const reachable: string[] = [];
+    for (const [method, url] of routes) {
+      const { statusCode } = await app.inject({ method, url: url.replaceAll(/:\w+/g, 'x') });
+      if (statusCode !== 401) reachable.push(`${method} ${url}`);
+    }
+    expect(reachable.sort()).toEqual(['GET /api/health', 'GET /api/session', 'HEAD /api/health', 'HEAD /api/session', 'POST /api/login']);
+  });
+
+  it('lets each role do what the role table allows, and nothing more', async () => {
+    const { call, cookie, signedIn } = await setUp();
+    const admin = await signedIn('ann', 'admin');
+    const moderator = await signedIn('mona', 'moderator');
+    const as = (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object) =>
+      call(method, url, payload, who).then((response) => response.status);
+
+    // Moderators read the Overview and the logs and act on players, nothing else.
+    for (const url of ['/api/metrics', '/api/checks', '/api/logs', '/api/players/bans', '/api/players/whitelist']) {
+      expect(await as(moderator, 'GET', url)).toBe(200);
+    }
+    expect(await as(moderator, 'POST', '/api/players/message', { message: 'Hello' })).toBe(200);
+    expect(await as(moderator, 'PUT', '/api/players/whitelist/enabled', { enabled: true })).toBe(200);
+    for (const [method, url] of [
+      ['POST', '/api/rcon'],
+      ['POST', '/api/server/stop'],
+      ['POST', '/api/restart/plan'],
+      ['GET', '/api/config'],
+      ['GET', '/api/hooks'],
+      ['GET', '/api/files'],
+      ['GET', '/api/crashes'],
+      ['GET', '/api/backups'],
+      ['POST', '/api/world/wipe'],
+      ['GET', '/api/packages'],
+      ['GET', '/api/accounts'],
+      ['GET', '/api/users'],
+    ] as const) {
+      expect(await as(moderator, method, url, {})).toBe(403);
+    }
+    const refused = await call('GET', '/api/config', undefined, moderator);
+    expect(refused.body).toEqual({ error: 'Your role does not allow this' });
+
+    // Admins run the server and its config, but not the accounts or the users.
+    expect(await as(admin, 'POST', '/api/rcon', { command: 'players' })).toBe(200);
+    expect(await as(admin, 'GET', '/api/config')).toBe(200);
+    expect(await as(admin, 'GET', '/api/hooks')).toBe(200);
+    expect(await as(admin, 'GET', '/api/crashes')).toBe(200);
+    for (const [method, url] of [
+      ['GET', '/api/accounts'],
+      ['PUT', '/api/accounts'],
+      ['GET', '/api/users'],
+      ['POST', '/api/users'],
+      ['DELETE', '/api/users/mona'],
+      ['GET', '/api/setup'],
+      ['POST', '/api/verify/steam'],
+    ] as const) {
+      expect(await as(admin, method, url, {})).toBe(403);
+    }
+
+    // Owners do everything.
+    expect(await as(cookie, 'GET', '/api/accounts')).toBe(200);
+    expect(await as(cookie, 'GET', '/api/users')).toBe(200);
+  });
+
+  it('covers the live log stream and file downloads like any other route', async () => {
+    const { call, cookie, dir } = await setUp();
+    fs.mkdirSync(path.join(dir, 'server'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'server/error_1.log'), 'error\n');
+    expect((await call('GET', '/api/logs/live')).status).toBe(401);
+    expect((await call('GET', '/api/logs/error_1.log/download')).status).toBe(401);
+    expect((await call('GET', '/api/crashes/x.md/download')).status).toBe(401);
+    expect((await call('GET', '/api/logs/error_1.log/download', undefined, cookie)).status).toBe(200);
+  });
+});
+
+describe('audit', () => {
+  it('names the user whose request caused an event', async () => {
+    const { app, signedIn, events } = await setUp();
+    const moderator = await signedIn('mona', 'moderator');
+    // Over a real connection, so the user is known after the body has been read from the socket.
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    try {
+      const response = await fetch(`${address}/api/players/0/kick`, {
+        method: 'POST',
+        headers: { cookie: moderator, 'content-type': 'application/json' },
+        body: JSON.stringify({ guid: PLAYER_GUID, reason: 'Rule 3' }),
+      });
+      expect(response.status).toBe(200);
+    } finally {
+      await app.close();
+    }
+    expect(events).toEqual(['kicked: Kicked Survivor: Rule 3 (by mona)']);
   });
 });
 
 describe('login throttling', () => {
   it('counts parallel attempts and limits each client address on its own', async () => {
     const { call } = await setUp();
-    const attempts = await Promise.all(Array.from({ length: 15 }, () => call('POST', '/api/login', { password: 'wrong-pass' }, { from: '10.0.0.1' })));
+    const attempts = await Promise.all(Array.from({ length: 15 }, () => call('POST', '/api/login', { name: 'boss', password: 'wrong-pass' }, { from: '10.0.0.1' })));
     expect(attempts.filter((attempt) => attempt.status === 401)).toHaveLength(10);
     expect(attempts.filter((attempt) => attempt.status === 429)).toHaveLength(5);
-    expect((await call('POST', '/api/login', { password: 'ui-pass-123' }, { from: '10.0.0.1' })).status).toBe(429);
+    expect((await call('POST', '/api/login', OWNER, { from: '10.0.0.1' })).status).toBe(429);
     // Someone else is not locked out.
-    expect((await call('POST', '/api/login', { password: 'ui-pass-123' }, { from: '10.0.0.2' })).status).toBe(200);
+    expect((await call('POST', '/api/login', OWNER, { from: '10.0.0.2' })).status).toBe(200);
   });
 
   it('has a ceiling for all addresses together', async () => {
     const { call } = await setUp();
     for (let client = 0; client < 10; client++) {
-      await Promise.all(Array.from({ length: 10 }, () => call('POST', '/api/login', { password: 'wrong-pass' }, { from: `10.0.1.${client}` })));
+      await Promise.all(Array.from({ length: 10 }, () => call('POST', '/api/login', { name: 'boss', password: 'wrong-pass' }, { from: `10.0.1.${client}` })));
     }
-    expect((await call('POST', '/api/login', { password: 'ui-pass-123' }, { from: '10.0.2.1' })).status).toBe(429);
+    expect((await call('POST', '/api/login', OWNER, { from: '10.0.2.1' })).status).toBe(429);
   });
 });
 
@@ -341,7 +595,7 @@ describe('HTTP hardening', () => {
     expect((await post({ 'sec-fetch-site': 'same-origin' })).status).toBe(200);
     expect((await post({})).status).toBe(200);
     // The login too: a foreign page cannot sign the browser in.
-    expect((await call('POST', '/api/login', { password: 'ui-pass-123' }, { headers: { 'sec-fetch-site': 'cross-site' } })).status).toBe(403);
+    expect((await call('POST', '/api/login', OWNER, { headers: { 'sec-fetch-site': 'cross-site' } })).status).toBe(403);
     expect((await call('GET', '/api/accounts', undefined, { cookie, headers: { 'sec-fetch-site': 'cross-site' } })).status).toBe(200);
   });
 
@@ -373,7 +627,7 @@ describe('HTTP hardening', () => {
 
   it('limits request bodies, small where no session is needed', async () => {
     const { call, cookie, store } = await setUp();
-    expect((await call('POST', '/api/login', { password: 'x'.repeat(20_000) })).status).toBe(413);
+    expect((await call('POST', '/api/login', { name: 'boss', password: 'x'.repeat(20_000) })).status).toBe(413);
     const { instance, revisions } = store.load();
     const large = { revision: revisions.instance, instance: { ...instance, name: 'x'.repeat(2_000_000) } };
     expect((await call('PUT', '/api/config/instance', large, cookie)).status).toBe(413);
@@ -449,7 +703,7 @@ describe('players', () => {
 
     expect((await call('POST', '/api/players/0/kick', { guid: PLAYER_GUID, reason: ' Rule 3 ' }, cookie)).status).toBe(200);
     expect(rcon.at(-1)).toBe('kick 0 Rule 3');
-    expect(events).toEqual(['kicked: Kicked Survivor: Rule 3']);
+    expect(events).toEqual(['kicked: Kicked Survivor: Rule 3 (by boss)']);
     expect((await call('POST', '/api/players/0/kick', { reason: 'x' }, cookie)).status).toBe(400);
 
     expect((await call('POST', '/api/players/0/message', { guid: PLAYER_GUID, message: 'Hi\nthere' }, cookie)).status).toBe(200);
@@ -470,20 +724,26 @@ describe('players', () => {
     expect((await call('POST', '/api/players/bans', { player: STEAM_ID, minutes: 0, reason: '' }, cookie)).status).toBe(200);
     expect(rcon.slice(-2)).toEqual([`addBan ${battlEyeGuid(STEAM_ID)} 0`, 'writeBans']);
     expect((await call('POST', '/api/players/bans', { player: 'someone', minutes: 0, reason: '' }, cookie)).status).toBe(400);
-    expect(events).toEqual([`banned: Banned ${PLAYER_GUID} for 1 hour: Spam`,`banned: Banned ${battlEyeGuid(STEAM_ID)} permanently`]);
+    expect(events).toEqual([`banned: Banned ${PLAYER_GUID} for 1 hour: Spam (by boss)`, `banned: Banned ${battlEyeGuid(STEAM_ID)} permanently (by boss)`]);
 
     expect((await call('DELETE', `/api/players/bans/1?id=${OTHER_GUID}`, undefined, cookie)).status).toBe(409);
     expect((await call('DELETE', `/api/players/bans/0?id=${OTHER_GUID}`, undefined, cookie)).status).toBe(200);
     expect(rcon.slice(-2)).toEqual(['removeBan 0', 'writeBans']);
-    expect(events.at(-1)).toBe('unbanned: Unbanned Cheater');
+    expect(events.at(-1)).toBe('unbanned: Unbanned Cheater (by boss)');
   });
 
-  it('edits the whitelist and the priority queue', async () => {
-    const { call, cookie } = await setUp();
-    expect((await call('PUT', '/api/players/whitelist', [{ id: STEAM_ID, note: 'Friend' }], cookie)).body).toEqual([
-      { id: expect.stringMatching(/^[\w-]{43}=$/), note: 'Friend', steam64: STEAM_ID },
-    ]);
+  it('edits the whitelist, turns it on and edits the priority queue', async () => {
+    const { call, cookie, store, server } = await setUp();
+    expect((await call('PUT', '/api/players/whitelist', [{ id: STEAM_ID, note: 'Friend' }], cookie)).body).toEqual({
+      enabled: false,
+      entries: [{ id: expect.stringMatching(/^[\w-]{43}=$/), note: 'Friend', steam64: STEAM_ID }],
+    });
     expect((await call('PUT', '/api/players/whitelist', [{ id: 'nope', note: '' }], cookie)).status).toBe(400);
+    expect((await call('PUT', '/api/players/whitelist/enabled', { enabled: true }, cookie)).body).toMatchObject({ enabled: true });
+    expect(store.load().content.settings.enableWhitelist).toBe(1);
+    expect(server.restartNotes).toBe(1);
+    expect((await call('PUT', '/api/players/whitelist/enabled', { enabled: true }, cookie)).body).toMatchObject({ enabled: true });
+    expect(server.restartNotes).toBe(1);
     expect((await call('PUT', '/api/players/priority', [STEAM_ID, STEAM_ID], cookie)).body).toEqual([STEAM_ID]);
     expect((await call('GET', '/api/players/priority', undefined, cookie)).body).toEqual([STEAM_ID]);
   });

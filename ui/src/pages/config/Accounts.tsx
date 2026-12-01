@@ -2,12 +2,10 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import type { Accounts as AccountsSummary, AccountsUpdate } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { Badge, Banner, Button, Card, CardHeader, Field, Help, Loading, RetryBanner } from '../../components';
-import { useConfirm, useConfirmDiscard } from '../../confirm';
-import { messageOf, useAction, useLoad, useNotify, useSignedOut } from '../../hooks';
+import { useConfirm } from '../../confirm';
+import { messageOf, useLoad, useNotify } from '../../hooks';
 import { ExternalIcon, KeyIcon, SaveIcon } from '../../icons';
 import { useUnsaved } from '../../navigation';
-
-export const MIN_PASSWORD_LENGTH = 8;
 
 /** What the Steam account needs; shown wherever it is entered. */
 export function SteamAccountHelp() {
@@ -74,8 +72,6 @@ export function Accounts() {
       <SteamAccount accounts={data} onSaved={setData} />
       <ApiKey accounts={data} onSaved={setData} />
       <AdminPassword accounts={data} onSaved={setData} />
-      <ManagerPassword accounts={data} onSaved={setData} />
-      <Sessions />
     </div>
   );
 }
@@ -87,26 +83,27 @@ interface AccountProps {
 
 interface AccountFormProps {
   title: string;
-  help?: ReactNode;
-  set?: boolean;
+  help: ReactNode;
+  set: boolean;
   error?: string;
   /** Something is typed that is not saved yet */
-  dirty?: boolean;
-  pending?: boolean;
-  /** The Save button; enabled only when there is something to save */
-  canSave?: boolean;
-  saveLabel?: string;
+  dirty: boolean;
+  pending: boolean;
+  /** The Save button is enabled only when there is something to save */
+  canSave: boolean;
+  /** The Save button's label while saving */
+  saveLabel: string;
   /** A destructive action, kept apart at the foot */
   remove?: { label: string; onClick: () => void };
-  onSubmit?: () => void;
+  onSubmit: () => void;
   children: ReactNode;
 }
 
-function AccountForm({ title, help, set, error, dirty = false, pending = false, canSave, saveLabel = 'Save', remove, onSubmit, children }: AccountFormProps) {
+function AccountForm({ title, help, set, error, dirty, pending, canSave, saveLabel, remove, onSubmit, children }: AccountFormProps) {
   useUnsaved(dirty);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (canSave) onSubmit?.();
+    if (canSave) onSubmit();
   };
 
   return (
@@ -116,16 +113,14 @@ function AccountForm({ title, help, set, error, dirty = false, pending = false, 
         title={
           <>
             {title}
-            {help && <Help>{help}</Help>}
-            {set !== undefined && <Badge tone={set ? 'ok' : 'muted'}>{set ? 'Set' : 'Not set'}</Badge>}
+            <Help>{help}</Help>
+            <Badge tone={set ? 'ok' : 'muted'}>{set ? 'Set' : 'Not set'}</Badge>
           </>
         }
         actions={
-          canSave !== undefined && (
-            <Button type="submit" variant="primary" icon={SaveIcon} disabled={!canSave || pending}>
-              {pending ? saveLabel : 'Save'}
-            </Button>
-          )
+          <Button type="submit" variant="primary" icon={SaveIcon} disabled={!canSave || pending}>
+            {pending ? saveLabel : 'Save'}
+          </Button>
         }
       />
       <fieldset className="plain" disabled={pending}>
@@ -252,78 +247,3 @@ function AdminPassword({ accounts, onSaved }: AccountProps) {
   );
 }
 
-function ManagerPassword({ accounts, onSaved }: AccountProps) {
-  const [current, setCurrent] = useState('');
-  const [next, setNext] = useState('');
-  const [repeat, setRepeat] = useState('');
-  const { save, pending, error } = useSave(onSaved);
-
-  if (accounts.uiPasswordFromEnv) {
-    return (
-      <AccountForm title="Manager password">
-        <p className="hint">
-          Set by <code>UI_PASSWORD</code> in the environment.
-        </p>
-      </AccountForm>
-    );
-  }
-
-  const submit = async () => {
-    if (await save({ uiPassword: { current, next } }, 'Password changed. Every other browser is signed out.')) {
-      setCurrent('');
-      setNext('');
-      setRepeat('');
-    }
-  };
-
-  return (
-    <AccountForm
-      title="Manager password"
-      error={error}
-      dirty={current !== '' || next !== '' || repeat !== ''}
-      pending={pending}
-      canSave={current !== '' && next.length >= MIN_PASSWORD_LENGTH && next === repeat}
-      saveLabel="Saving …"
-      onSubmit={() => void submit()}
-    >
-      <Field label="Current password" width="m">
-        <input type="password" autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} />
-      </Field>
-      <Field label="New password" help={`At least ${MIN_PASSWORD_LENGTH} characters.`} width="m">
-        <input type="password" autoComplete="new-password" value={next} onChange={(event) => setNext(event.target.value)} />
-      </Field>
-      <Field label="New password again" error={repeat !== '' && repeat !== next && 'The passwords do not match.'} width="m">
-        <input type="password" autoComplete="new-password" value={repeat} onChange={(event) => setRepeat(event.target.value)} />
-      </Field>
-    </AccountForm>
-  );
-}
-
-/** Ends every session, in every browser, this one included. */
-function Sessions() {
-  const confirm = useConfirm();
-  const confirmDiscard = useConfirmDiscard();
-  const signedOut = useSignedOut();
-  const { run, pending } = useAction();
-
-  const signOutEverywhere = async () => {
-    const confirmed = await confirm({
-      title: 'Sign out everywhere?',
-      message: 'Every browser is signed out, this one too.',
-      action: 'Sign out everywhere',
-      danger: true,
-    });
-    if (confirmed && (await confirmDiscard()) && (await run(api.logoutEverywhere))) signedOut();
-  };
-
-  return (
-    <Card title="Sessions" icon={KeyIcon}>
-      <div className="row">
-        <Button variant="danger" disabled={pending} onClick={() => void signOutEverywhere()}>
-          Sign out everywhere
-        </Button>
-        <Help>Ends the sessions of all browsers, for example after signing in on a computer that is not yours.</Help>
-      </div>
-    </Card>
-  );
-}
