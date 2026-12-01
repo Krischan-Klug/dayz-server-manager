@@ -1,26 +1,29 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ApplyRequest, FileComparison, ModListChange, PackagePreview, SettingChange } from '../../../src/shared/types';
 import { api } from '../api';
-import { Badge, Button, Card, Check, Empty, formatBytes, formatDateTime, Help, Loading } from '../components';
+import { Badge, Button, Card, Check, Empty, formatBytes, formatDateTime, Help, Lazy, Loading, RetryBanner } from '../components';
 import { Dialog, useConfirm } from '../confirm';
-import { useAction, useLoad, useServerOperation, useStatus } from '../hooks';
+import { useAction, useConfig, useLoad, useServerOperation, useStatusOf } from '../hooks';
 import { DownloadIcon, HistoryIcon, PlusIcon, TransferIcon, UploadIcon } from '../icons';
 
 // The comparison view loads only when it is opened, like the editor.
 const CompareView = lazy(() => import('../CompareView'));
 
 export function ExportImport() {
-  const status = useStatus();
-  const { data: packages, reload: reloadPackages } = useLoad(api.packages);
-  const { data: staged, setData: setStaged, reload: reloadStaged } = useLoad(api.staged);
+  const server = useStatusOf(({ status }) => ({ busy: status?.busy ?? false, running: status?.state !== 'stopped' }));
+  const { data: packages, error: packagesError, reload: reloadPackages } = useLoad(api.packages);
+  const { data: staged, error: stagedError, setData: setStaged, reload: reloadStaged } = useLoad(api.staged);
+  const { reload: reloadConfig } = useConfig();
   const { run, pending } = useAction();
   const operation = useServerOperation(() => {
     void reloadPackages();
     void reloadStaged();
+    // An applied package changed the content.
+    void reloadConfig();
   });
   const confirm = useConfirm();
   const fileInput = useRef<HTMLInputElement>(null);
-  const busy = pending || operation.running || Boolean(status?.busy);
+  const busy = pending || operation.running || server.busy;
 
   const exportNow = () =>
     run(async () => {
@@ -74,17 +77,18 @@ export function ExportImport() {
             if (file) void stage(() => api.stageUpload(file));
           }}
         />
+        {stagedError && <RetryBanner error={stagedError} onRetry={() => void reloadStaged()} />}
         {staged?.preview ? (
           <Preview
             key={JSON.stringify(staged.preview.manifest)}
             preview={staged.preview}
             busy={busy}
-            running={status?.state !== 'stopped'}
+            running={server.running}
             onDiscard={() => void discard()}
             onApply={(selection) => void operation.start(() => api.applyStaged(selection), 'Package applied')}
           />
         ) : (
-          <Empty>No package staged</Empty>
+          !stagedError && <Empty>No package staged</Empty>
         )}
       </Card>
 
@@ -97,8 +101,9 @@ export function ExportImport() {
           </Button>
         }
       >
+        {packagesError && <RetryBanner error={packagesError} onRetry={() => void reloadPackages()} />}
         {!packages ? (
-          <Loading />
+          !packagesError && <Loading />
         ) : packages.length === 0 ? (
           <Empty>No packages</Empty>
         ) : (
@@ -416,9 +421,9 @@ function CompareDialog({ path, onClose }: { path: string; onClose: () => void })
         <span>Package</span>
       </div>
       {texts ? (
-        <Suspense fallback={<Loading />}>
+        <Lazy>
           <CompareView path={path} current={texts.current} next={texts.package} />
-        </Suspense>
+        </Lazy>
       ) : (
         <Loading />
       )}

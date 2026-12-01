@@ -1,35 +1,34 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import type { z } from 'zod';
-import {
-  contentSchema,
-  DEFAULT_CONTENT,
-  DEFAULT_INSTANCE,
-  instanceSchema,
-  type ContentConfig,
-  type InstanceConfig,
-  type ServerConfig,
-} from './schema.js';
+import { HttpError } from '../errors.js';
+import type { ConfigState } from '../shared/types.js';
+import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from './defaults.js';
+import { contentSchema, instanceSchema, type ContentConfig, type InstanceConfig } from './schema.js';
 
 function write(file: string, value: object): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, YAML.stringify(value));
 }
 
-/** Parses a YAML config file. Missing keys fall back to the defaults. */
-function parse<T extends object>(file: string, schema: z.ZodType<T>, defaults: T): T {
-  return schema.parse({ ...defaults, ...(YAML.parse(fs.readFileSync(file, 'utf8')) as object | null) });
-}
+/** Parses YAML text of a config file. Missing keys fall back to the defaults. */
+const parse = <T extends object>(text: string, schema: z.ZodType<T>, defaults: T): T =>
+  schema.parse({ ...defaults, ...(YAML.parse(text) as object | null) });
 
-/** Reads a config file, creating it from the defaults on first use. */
-function read<T extends object>(file: string, schema: z.ZodType<T>, defaults: T): T {
+/** Changes with every change of the file, also one made on disk. */
+const revisionOf = (text: string) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
+
+/** Reads a config file and its revision, creating it from the defaults on first use. */
+function read<T extends object>(file: string, schema: z.ZodType<T>, defaults: T): { value: T; revision: string } {
   if (!fs.existsSync(file)) write(file, defaults);
-  return parse(file, schema, defaults);
+  const text = fs.readFileSync(file, 'utf8');
+  return { value: parse(text, schema, defaults), revision: revisionOf(text) };
 }
 
 /** Reads and validates a content.yaml, wherever it lies. */
-export const readContent = (file: string): ContentConfig => parse(file, contentSchema, DEFAULT_CONTENT);
+export const readContent = (file: string): ContentConfig => parse(fs.readFileSync(file, 'utf8'), contentSchema, DEFAULT_CONTENT);
 
 /**
  * The two config files of an instance: its local settings and the settings of its content.
@@ -41,22 +40,26 @@ export class ConfigStore {
     private readonly contentFile: string,
   ) {}
 
-  load(): ServerConfig {
-    return {
-      instance: read(this.instanceFile, instanceSchema, DEFAULT_INSTANCE),
-      content: read(this.contentFile, contentSchema, DEFAULT_CONTENT),
-    };
+  load(): ConfigState {
+    const instance = read(this.instanceFile, instanceSchema, DEFAULT_INSTANCE);
+    const content = read(this.contentFile, contentSchema, DEFAULT_CONTENT);
+    return { instance: instance.value, content: content.value, revisions: { instance: instance.revision, content: content.revision } };
   }
 
-  saveInstance(next: unknown): InstanceConfig {
-    const instance = instanceSchema.parse(next);
-    write(this.instanceFile, instance);
-    return instance;
+  /** With `revision`, the save is refused when the file changed since that revision was read. */
+  saveInstance(next: unknown, revision?: string): InstanceConfig {
+    return this.save(this.instanceFile, instanceSchema.parse(next), revision);
   }
 
-  saveContent(next: unknown): ContentConfig {
-    const content = contentSchema.parse(next);
-    write(this.contentFile, content);
-    return content;
+  saveContent(next: unknown, revision?: string): ContentConfig {
+    return this.save(this.contentFile, contentSchema.parse(next), revision);
+  }
+
+  private save<T extends object>(file: string, value: T, revision: string | undefined): T {
+    if (revision !== undefined && revision !== revisionOf(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '')) {
+      throw new HttpError(409, 'These settings were changed elsewhere. Reload to see the current version.', { stale: true });
+    }
+    write(file, value);
+    return value;
   }
 }

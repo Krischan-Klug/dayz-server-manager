@@ -1,26 +1,93 @@
 import { EditorView, keymap } from '@codemirror/view';
-import CodeMirror from '@uiw/react-codemirror';
-import { useMemo, useRef } from 'react';
+import { EditorState, getDefaultExtensions, type Text } from '@uiw/react-codemirror';
+import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import { appTheme, languageOf } from './codemirror';
+
+/** What the owner of an editor reads and resets; the text itself is never held in React state. */
+export interface EditorHandle {
+  /** The current text, and a function that marks exactly that text as saved */
+  snapshot(): { text: string; saved: () => void };
+  /** Replaces what counts as saved, as after a change elsewhere: shown at once unless there are unsaved changes */
+  setSaved(text: string): void;
+  /** Goes back to the saved text */
+  discard(): void;
+}
 
 interface Props {
   /** Accessible name of the text area */
   label: string;
   path: string;
-  value: string;
-  onChange: (value: string) => void;
+  /** The saved text the editor starts with; later changes of it are ignored */
+  initial: string;
+  handle: Ref<EditorHandle>;
+  /** Called when the text starts or stops differing from the saved text */
+  onDirty: (dirty: boolean) => void;
   onSave: () => void;
 }
 
-/** Code editor with syntax highlighting, search (Ctrl+F), folding and Ctrl+S to save. Fills the height CSS gives `.editor`. */
-export default function CodeEditor({ label, path, value, onChange, onSave }: Props) {
-  const save = useRef(onSave);
-  save.current = onSave;
+/**
+ * Code editor with syntax highlighting, search (Ctrl+F), folding and Ctrl+S to save. Fills the
+ * height CSS gives `.editor`. Typing does not re-render anything outside it, so large files stay fast.
+ */
+export default function CodeEditor({ label, path, initial, handle, onDirty, onSave }: Props) {
+  const parent = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView>(null);
+  /** The saved document; edits share its structure, so comparing with it is cheap */
+  const saved = useRef<Text>(null);
+  const dirty = useRef(false);
+  const callbacks = useRef({ onDirty, onSave });
+  callbacks.current = { onDirty, onSave };
+  const initialText = useRef(initial);
 
-  const extensions = useMemo(() => {
-    const saveKey = keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => (save.current(), true) }]);
-    return [appTheme, saveKey, EditorView.contentAttributes.of({ 'aria-label': label }), ...languageOf(path)];
+  const update = (doc: Text) => {
+    const next = saved.current !== null && !doc.eq(saved.current);
+    if (next === dirty.current) return;
+    dirty.current = next;
+    callbacks.current.onDirty(next);
+  };
+
+  useEffect(() => {
+    const state = EditorState.create({
+      doc: initialText.current,
+      extensions: [
+        ...getDefaultExtensions({ theme: 'dark' }),
+        appTheme,
+        EditorView.theme({ '&': { height: '100%' } }),
+        keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => (callbacks.current.onSave(), true) }]),
+        EditorView.contentAttributes.of({ 'aria-label': label }),
+        EditorView.updateListener.of((change) => change.docChanged && update(change.state.doc)),
+        ...languageOf(path),
+      ],
+    });
+    saved.current = state.doc;
+    view.current = new EditorView({ state, parent: parent.current! });
+    return () => view.current?.destroy();
+    // Recreated only for another file; the owner keys the editor by file anyway.
   }, [path, label]);
 
-  return <CodeMirror className="editor" theme="dark" height="100%" value={value} extensions={extensions} onChange={onChange} />;
+  const discard = () => {
+    const current = view.current!;
+    current.dispatch({ changes: { from: 0, to: current.state.doc.length, insert: saved.current! } });
+  };
+
+  useImperativeHandle(handle, () => ({
+    snapshot() {
+      const doc = view.current!.state.doc;
+      return {
+        text: doc.toString(),
+        saved: () => {
+          saved.current = doc;
+          update(view.current!.state.doc);
+        },
+      };
+    },
+    setSaved(text) {
+      saved.current = EditorState.create({ doc: text }).doc;
+      if (dirty.current) update(view.current!.state.doc);
+      else discard();
+    },
+    discard,
+  }));
+
+  return <div ref={parent} className="editor" />;
 }

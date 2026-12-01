@@ -8,7 +8,7 @@ import { Packages } from '../packages.js';
 import { renderServerCfg } from '../server/cfg.js';
 import type { Downtime } from '../server/controller.js';
 import { ConfigFiles } from './files.js';
-import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from './schema.js';
+import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from './defaults.js';
 import { ConfigStore, readContent } from './store.js';
 
 let root: string;
@@ -27,7 +27,7 @@ describe('ConfigStore', () => {
   const store = () => new ConfigStore(at('instance.yaml'), at('content/content.yaml'));
 
   it('creates both files from the defaults on first use', () => {
-    expect(store().load()).toEqual({ instance: DEFAULT_INSTANCE, content: DEFAULT_CONTENT });
+    expect(store().load()).toMatchObject({ instance: DEFAULT_INSTANCE, content: DEFAULT_CONTENT });
     expect(fs.existsSync(at('instance.yaml'))).toBe(true);
     expect(fs.existsSync(at('content/content.yaml'))).toBe(true);
   });

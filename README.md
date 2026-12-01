@@ -24,7 +24,7 @@ secrets. The images contain no server content.
 3. The server installs and starts; the Overview shows the progress.
    Connect in game to `127.0.0.1:2302`.
 
-Everything the wizard asks for can be changed later under Config → General and Config → Accounts.
+Everything the wizard asks for can be changed later under Config → Game settings and Config → Accounts.
 
 To update the manager later, run the same `docker compose up -d --build`: only the manager
 container is recreated and the game keeps running.
@@ -186,7 +186,7 @@ When the game exits unexpectedly, the manager writes a crash report: one Markdow
 `crashes/`, the newest 10 kept. It collects what is known, without interpreting it: time, uptime,
 exit code or signal, game build, mission, the mods with their Workshop ids, the last 300 lines of
 that run's server log (`profiles/*.RPT`), that run's crash log if the game wrote one, and the names
-of the dump files written during the run. The Checks card on the Overview lists them, to copy as
+of the dump files written during the run. The Crashes card on the Overview lists them, to copy as
 text or to download (`GET /api/crashes`, `/api/crashes/<name>`, `/api/crashes/<name>/download`).
 
 ### World backups
@@ -258,7 +258,7 @@ The game and mods write logs and dumps on every start: `.RPT`, `.ADM`, `.log` an
 `profiles/`, and an `error_*.log` in the server folder. First thing on each start, before
 downloads and config, the manager deletes the older ones, so a volume that logs have filled up
 recovers: of every kind of file (the same name with other numbers), the newest `keepLogs`
-(Config → General, default 20) stay, by modification time.
+(Config → Backups and logs, default 20) stay, by modification time.
 
 ### Economy files
 
@@ -284,15 +284,15 @@ always matches the installed game version. It can add the loot types a game upda
 as a new economy file under `vanilla/`. The stock tables also contain entries the game itself
 ignores; comment those out, and the comparison treats them as deliberately left out.
 
-### Checks
+### Config check
 
-The Checks card on the Overview checks the **config files**, read-only, as the server will run
+The Config check card on the Overview checks the **config files**, read-only, as the server will run
 with them: XML and JSON syntax of the mission and of `profiles/`, every file registered in
 `cfgeconomycore.xml` exists in exactly that spelling and matches its type, loot types defined
 more than once, usage, value, category, tag and user flags that `cfglimitsdefinition.xml` or
 `cfglimitsdefinitionuser.xml` do not define, a shutdown message in `db/messages.xml` that would
 collide with the scheduled restarts, mods that load before a mod they require or require one
-that is not in the list. Runs before every start as well. The card also lists the crash reports.
+that is not in the list. Runs before every start as well.
 
 ### SteamCMD
 

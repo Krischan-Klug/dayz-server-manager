@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import type { ContentConfig, ModRef, ModUpdate, WorkshopItem } from '../../../src/shared/types';
 import { api } from '../api';
-import { Badge, Button, Card, Empty, formatDate, IconButton, Loading } from '../components';
+import { Badge, Button, Card, Empty, formatDate, Help, IconButton, Loading, RetryBanner } from '../components';
 import { useConfirm } from '../confirm';
-import { messageOf, useAction, useLoad, useNotify, useStatus } from '../hooks';
+import { messageOf, useAction, useConfig, useNotify, useStatusOf } from '../hooks';
 import { ArrowDownIcon, ArrowUpIcon, ExternalIcon, ModsIcon, PlusIcon, ServerIcon, type Icon } from '../icons';
 import { Workshop, workshopUrl } from './mods/Workshop';
 
@@ -51,23 +51,17 @@ async function withRequirements(input: string, content: ContentConfig) {
 }
 
 export function Mods() {
-  const { data, setData } = useLoad(api.config);
-  const status = useStatus();
+  const { config, error, reload, saveContent } = useConfig();
+  const modUpdates = useStatusOf(({ status }) => status?.updates.mods);
   const { run, pending } = useAction();
   const notify = useNotify();
   const confirm = useConfirm();
-  if (!data) {
-    return (
-      <Card>
-        <Loading />
-      </Card>
-    );
-  }
+  if (!config) return <Card>{error ? <RetryBanner error={error} onRetry={() => void reload()} /> : <Loading />}</Card>;
 
-  const { content } = data;
+  const { content } = config;
   const all = [...content.mods, ...content.serverMods];
   const position = new Map(all.map((mod, index) => [mod.id, index]));
-  const updates = new Map((status?.updates.mods ?? []).map((mod) => [mod.id, mod]));
+  const updates = new Map((modUpdates ?? []).map((mod) => [mod.id, mod]));
 
   /** What the config check reports about a mod's place in the load order. */
   const orderProblems = (mod: ModRef, index: number) =>
@@ -77,13 +71,12 @@ export function Mods() {
       return at > index ? [`Loads before ${label(all[at]!)}, which it requires`] : [];
     });
 
-  const save = (kind: ModKind, mods: ModRef[], message?: string) =>
-    run(async () => setData(await api.saveContent({ ...content, [kind]: mods })), message);
+  const save = (kind: ModKind, mods: ModRef[], message?: string) => run(() => saveContent({ ...content, [kind]: mods }), message);
 
   const add = (kind: ModKind, input: string) =>
     run(async () => {
       const { added, failed } = await withRequirements(input, content);
-      setData(await api.saveContent({ ...content, [kind]: [...content[kind], ...added.map(({ mod }) => mod)] }));
+      await saveContent({ ...content, [kind]: [...content[kind], ...added.map(({ mod }) => mod)] });
       const names = added.map(({ mod, required }) => `${label(mod)}${required ? ' (required)' : ''}`).join(', ');
       const problems = failed.length > 0 ? ` Not added: ${failed.join('; ')}` : '';
       notify(`Added ${names}.${problems}`, failed.length > 0 ? 'error' : 'ok');
@@ -94,27 +87,26 @@ export function Mods() {
     if (confirmed) await save(kind, content[kind].filter((other) => other !== mod), 'Mod removed');
   };
 
+  // The lists one under the other, so each mod fits on one line.
   return (
     <div className="stack">
-      <div className="grid-2">
-        {LISTS.map(({ kind, title, icon }) => {
-          const offset = kind === 'mods' ? 0 : content.mods.length;
-          return (
-            <ModList
-              key={kind}
-              title={title}
-              icon={icon}
-              mods={content[kind]}
-              pending={pending}
-              updates={updates}
-              problems={(mod, index) => orderProblems(mod, offset + index)}
-              onMove={(mods) => void save(kind, mods)}
-              onRemove={(mod) => void remove(kind, mod)}
-              onAdd={(input) => add(kind, input)}
-            />
-          );
-        })}
-      </div>
+      {LISTS.map(({ kind, title, icon }) => {
+        const offset = kind === 'mods' ? 0 : content.mods.length;
+        return (
+          <ModList
+            key={kind}
+            title={title}
+            icon={icon}
+            mods={content[kind]}
+            pending={pending}
+            updates={updates}
+            problems={(mod, index) => orderProblems(mod, offset + index)}
+            onMove={(mods) => void save(kind, mods)}
+            onRemove={(mod) => void remove(kind, mod)}
+            onAdd={(input) => add(kind, input)}
+          />
+        );
+      })}
       <Workshop inList={new Set(position.keys())} pending={pending} onAdd={(id) => void add('mods', id)} />
     </div>
   );
@@ -155,30 +147,34 @@ function ModList({ title, icon, mods, pending, updates, problems, onMove, onRemo
         <ol className="mod-list">
           {mods.map((mod, index) => {
             const update = updates.get(mod.id);
+            const issues = problems(mod, index);
             return (
               <li key={mod.id}>
                 <span className="position">{index + 1}</span>
-                <div className="mod-info">
-                  <div className="row wrap">
+                <span className="mod-info">
+                  <span className="mod-title" title={label(mod)}>
                     {label(mod)}
-                    {update?.available && update.installedAt && <Badge tone="warn">Update available</Badge>}
-                    {update && !update.installedAt && <Badge tone="info">Not downloaded</Badge>}
-                  </div>
-                  <div className="hint">
-                    <span className="mono">@{mod.name}</span>
-                    {update?.installedAt && ` · version of ${formatDate(update.installedAt)}`}
-                  </div>
-                  {problems(mod, index).map((problem) => (
-                    <div key={problem} className="hint warn-text">
-                      {problem}
-                    </div>
-                  ))}
-                </div>
-                <a className="link" href={workshopUrl(mod.id)} target="_blank" rel="noreferrer">
+                  </span>
+                  <span className="mod-folder mono">@{mod.name}</span>
+                  {update?.available && update.installedAt && <Badge tone="warn">Update available</Badge>}
+                  {update && !update.installedAt && <Badge tone="info">Not downloaded</Badge>}
+                  {issues.length > 0 && <Badge tone="warn">Load order</Badge>}
+                  {(update?.installedAt || issues.length > 0) && (
+                    <Help>
+                      {update?.installedAt && <span className="help-line">Version of {formatDate(update.installedAt)}</span>}
+                      {issues.map((issue) => (
+                        <span key={issue} className="help-line">
+                          {issue}
+                        </span>
+                      ))}
+                    </Help>
+                  )}
+                </span>
+                <a className="link mod-id" href={workshopUrl(mod.id)} target="_blank" rel="noreferrer" title="Open in the Steam Workshop">
                   {mod.id}
                   <ExternalIcon />
                 </a>
-                <div className="row">
+                <span className="row">
                   <IconButton icon={ArrowUpIcon} label={`Move ${label(mod)} up`} disabled={pending || index === 0} onClick={() => move(index, -1)} />
                   <IconButton
                     icon={ArrowDownIcon}
@@ -189,7 +185,7 @@ function ModList({ title, icon, mods, pending, updates, problems, onMove, onRemo
                   <Button variant="ghost-danger" disabled={pending} onClick={() => onRemove(mod)}>
                     Remove
                   </Button>
-                </div>
+                </span>
               </li>
             );
           })}

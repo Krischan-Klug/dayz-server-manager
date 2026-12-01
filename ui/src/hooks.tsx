@@ -1,5 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { LogEntry, Status } from '../../src/shared/types';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import type { ConfigState, ContentConfig, InstanceConfig, LogEntry, Session, Status } from '../../src/shared/types';
+import { api, ApiError, isStale, UNAUTHORIZED_EVENT } from './api';
 
 export const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -45,37 +46,6 @@ export function useNow(intervalMs = 1000): number {
     return () => clearInterval(timer);
   }, [intervalMs]);
   return now;
-}
-
-// --- Routing ---------------------------------------------------------------
-
-function useHash(): string {
-  const [hash, setHash] = useState(() => window.location.hash);
-  useEffect(() => {
-    const onChange = () => setHash(window.location.hash);
-    window.addEventListener('hashchange', onChange);
-    return () => window.removeEventListener('hashchange', onChange);
-  }, []);
-  return hash;
-}
-
-/** The path segments of the hash route: `#/config/files?path=x` is `['config', 'files']`. */
-export function useRoute(): string[] {
-  return useHash().replace(/^#\/?/, '').split('?')[0]!.split('/');
-}
-
-/** The query of the hash route: `#/config/files?path=x` has `path` = `x`. */
-export function useRouteQuery(): URLSearchParams {
-  return new URLSearchParams(useHash().split('?')[1] ?? '');
-}
-
-/** Replaces the query of the hash route in place, without a new history entry. */
-export function replaceRouteQuery(query: URLSearchParams): void {
-  const route = window.location.hash.split('?')[0]!;
-  const search = query.toString();
-  history.replaceState(history.state, '', search ? `${route}?${search}` : route);
-  // replaceState fires no event of its own.
-  window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
 
 // --- Notifications ---------------------------------------------------------
@@ -131,20 +101,117 @@ export function useAction() {
   return { run, pending };
 }
 
+// --- Session -----------------------------------------------------------------
+
+export const SignedOutContext = createContext<() => void>(() => {});
+/** Shows the login after this browser was signed out on purpose; unsaved changes were dropped already. */
+export const useSignedOut = () => useContext(SignedOutContext);
+
 // --- Server status ---------------------------------------------------------
 
-export const StatusContext = createContext<{ status?: Status; refresh: () => Promise<void> }>({ refresh: async () => {} });
-/** The server status, polled once for the whole UI. */
-export const useStatus = () => useContext(StatusContext).status;
+const POLL_MS = 2000;
+/** Without an answer for this long, the manager counts as unreachable. */
+const STALE_MS = 3 * POLL_MS;
+
+interface StatusSnapshot {
+  status: Status | undefined;
+  /** The last status request succeeded, recently enough */
+  reachable: boolean;
+}
+
+/** The server status, polled once for the whole UI. Components subscribe to the part they show. */
+export class StatusStore {
+  private snapshot: StatusSnapshot = { status: undefined, reachable: true };
+  private readonly listeners = new Set<() => void>();
+  private polling = false;
+  private lastSuccess = Date.now();
+
+  readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+
+  readonly get = () => this.snapshot;
+
+  /** Fetches the status now; does nothing while a request is on its way. */
+  readonly poll = async (): Promise<void> => {
+    if (this.polling) return;
+    this.polling = true;
+    try {
+      const status = await api.status();
+      this.lastSuccess = Date.now();
+      // An unchanged status keeps its identity, so nothing re-renders for it.
+      const same = JSON.stringify(status) === JSON.stringify(this.snapshot.status);
+      this.set({ status: same ? this.snapshot.status : status, reachable: true });
+    } catch (error) {
+      // A lost session is not a lost manager; the login takes over.
+      if (error instanceof ApiError && error.status === 401) this.lastSuccess = Date.now();
+      else this.set({ reachable: false });
+    } finally {
+      this.polling = false;
+    }
+  };
+
+  /** Polls until the returned function is called. */
+  start(): () => void {
+    this.lastSuccess = Date.now();
+    void this.poll();
+    const timer = setInterval(() => {
+      if (Date.now() - this.lastSuccess > STALE_MS) this.set({ reachable: false });
+      void this.poll();
+    }, POLL_MS);
+    return () => clearInterval(timer);
+  }
+
+  private set(changes: Partial<StatusSnapshot>): void {
+    const next = { ...this.snapshot, ...changes };
+    if (next.status === this.snapshot.status && next.reachable === this.snapshot.reachable) return;
+    this.snapshot = next;
+    this.listeners.forEach((listener) => listener());
+  }
+}
+
+export const StatusContext = createContext<StatusStore | null>(null);
+
+function useStatusStore(): StatusStore {
+  const store = useContext(StatusContext);
+  if (!store) throw new Error('No status store');
+  return store;
+}
+
+/** A part of the status; the component re-renders only when that part changes. */
+export function useStatusOf<T>(select: (snapshot: StatusSnapshot) => T): T {
+  const store = useStatusStore();
+  const selectRef = useRef(select);
+  selectRef.current = select;
+  const cache = useRef<{ value: T; json: string }>(undefined);
+
+  const getSnapshot = useCallback(() => {
+    const value = selectRef.current(store.get());
+    const cached = cache.current;
+    if (cached && Object.is(cached.value, value)) return cached.value;
+    const json = JSON.stringify(value) ?? 'undefined';
+    if (cached?.json === json) return cached.value;
+    cache.current = { value, json };
+    return value;
+  }, [store]);
+
+  return useSyncExternalStore(store.subscribe, getSnapshot);
+}
+
+/** The whole server status; re-renders on every change of it. */
+export const useStatus = () => useStatusOf((snapshot) => snapshot.status);
+/** False while the manager does not answer. */
+export const useReachable = () => useStatusOf((snapshot) => snapshot.reachable);
 /** Fetches the status right away, e.g. after an action changed it. */
-export const useRefreshStatus = () => useContext(StatusContext).refresh;
+export const useRefreshStatus = () => useStatusStore().poll;
 
 /**
  * Starts a server operation that runs on in the background, such as a restore. Once the server is
  * idle again, its outcome shows as a notification and `done` runs.
  */
 export function useServerOperation(done: () => void) {
-  const status = useStatus();
+  const outcome = useStatusOf(({ status }) => status && { busy: status.busy, lastError: status.lastError });
   const refresh = useRefreshStatus();
   const notify = useNotify();
   const { run, pending } = useAction();
@@ -154,11 +221,11 @@ export function useServerOperation(done: () => void) {
   doneRef.current = done;
 
   useEffect(() => {
-    if (!running || !status || status.busy) return;
+    if (!running || !outcome || outcome.busy) return;
     setRunning(undefined);
-    notify(status.lastError ?? running, status.lastError ? 'error' : 'ok');
+    notify(outcome.lastError ?? running, outcome.lastError ? 'error' : 'ok');
     doneRef.current();
-  }, [running, status, notify]);
+  }, [running, outcome, notify]);
 
   const start = async (action: () => Promise<unknown>, success: string) => {
     if (!(await run(action))) return;
@@ -170,10 +237,73 @@ export function useServerOperation(done: () => void) {
   return { start, running: pending || running !== undefined };
 }
 
+// --- Shared config -----------------------------------------------------------
+
+interface SharedConfig {
+  config: ConfigState | undefined;
+  error: string | undefined;
+  reload: () => Promise<void>;
+  /** Saves on top of the config held here; a save refused as outdated reloads it and fails */
+  saveInstance: (instance: InstanceConfig) => Promise<void>;
+  saveContent: (content: ContentConfig) => Promise<void>;
+}
+
+const ConfigContext = createContext<SharedConfig | null>(null);
+
+/** The config, loaded once for the whole UI and replaced by every save. */
+export function useConfig(): SharedConfig {
+  const shared = useContext(ConfigContext);
+  if (!shared) throw new Error('No config');
+  return shared;
+}
+
+export function ConfigProvider({ children }: { children: ReactNode }) {
+  const { data: config, error, reload, setData } = useLoad(api.config);
+  const latest = useRef(config);
+  latest.current = config;
+
+  const save = useCallback(
+    async (send: (revisions: ConfigState['revisions']) => Promise<ConfigState>) => {
+      if (!latest.current) throw new Error('The config is not loaded yet');
+      try {
+        setData(await send(latest.current.revisions));
+      } catch (error) {
+        if (!isStale(error)) throw error;
+        await reload();
+        throw new Error('Changed elsewhere in the meantime. Reloaded with your changes kept; check them and save again.');
+      }
+    },
+    [reload, setData],
+  );
+
+  const value = useMemo<SharedConfig>(
+    () => ({
+      config,
+      error,
+      reload,
+      saveInstance: (instance) => save((revisions) => api.saveInstance({ revision: revisions.instance, instance })),
+      saveContent: (content) => save((revisions) => api.saveContent({ revision: revisions.content, content })),
+    }),
+    [config, error, reload, save],
+  );
+
+  return <ConfigContext.Provider value={value}>{children}</ConfigContext.Provider>;
+}
+
 // --- Live log --------------------------------------------------------------
 
+/** A log entry with its time formatted once. */
+export interface LogLine extends LogEntry {
+  clock: string;
+}
+
+export type LogConnection = 'connecting' | 'open' | 'reconnecting';
+
+const RECONNECT_MS = 3000;
+const clockFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
 /** Keeps the newest `limit` entries of each source, like the server does. */
-function trimPerSource(entries: LogEntry[], limit: number): LogEntry[] {
+function trimPerSource(entries: LogLine[], limit: number): LogLine[] {
   const kept: Record<string, number> = {};
   return entries.filter((_, index) => {
     const { source } = entries[entries.length - 1 - index]!;
@@ -181,35 +311,63 @@ function trimPerSource(entries: LogEntry[], limit: number): LogEntry[] {
   });
 }
 
-/** Subscribes to the log stream. Entries are applied once per frame to keep bursts cheap. */
-export function useLogs(limit = 1500): LogEntry[] {
-  const [entries, setEntries] = useState<LogEntry[]>([]);
+/**
+ * Subscribes to the log stream and reopens it when it breaks. Entries are applied once per frame
+ * to keep bursts cheap. A lost session hands over to the login.
+ */
+export function useLogs(limit = 1500): { lines: LogLine[]; connection: LogConnection } {
+  const [lines, setLines] = useState<LogLine[]>([]);
+  const [connection, setConnection] = useState<LogConnection>('connecting');
 
   useEffect(() => {
-    const source = new EventSource('/api/logs');
-    let buffer: LogEntry[] = [];
+    let source: EventSource | undefined;
+    let buffer: LogLine[] = [];
     let frame = 0;
+    let retry = 0;
+    let closed = false;
 
     const flush = () => {
       frame = 0;
       const batch = buffer;
       buffer = [];
-      setEntries((previous) => trimPerSource([...previous, ...batch], limit));
+      setLines((previous) => trimPerSource([...previous, ...batch], limit));
     };
-    // The server replays its history on every (re)connect.
-    source.onopen = () => {
-      buffer = [];
-      setEntries([]);
+
+    const open = () => {
+      source = new EventSource('/api/logs');
+      // The server replays its history on every connect.
+      source.onopen = () => {
+        buffer = [];
+        setLines([]);
+        setConnection('open');
+      };
+      source.onmessage = (event) => {
+        const entry = JSON.parse(event.data as string) as LogEntry;
+        buffer.push({ ...entry, clock: clockFormat.format(new Date(entry.time)) });
+        frame ||= requestAnimationFrame(flush);
+      };
+      source.onerror = () => {
+        source?.close();
+        setConnection('reconnecting');
+        // The stream gives no status code; the session says whether it was the login that ended.
+        void api
+          .session()
+          .then((session: Session) => {
+            if (!session.authenticated) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+          })
+          .catch(() => {});
+        if (!closed) retry = window.setTimeout(open, RECONNECT_MS);
+      };
     };
-    source.onmessage = (event) => {
-      buffer.push(JSON.parse(event.data as string) as LogEntry);
-      frame ||= requestAnimationFrame(flush);
-    };
+
+    open();
     return () => {
-      source.close();
+      closed = true;
+      source?.close();
       cancelAnimationFrame(frame);
+      clearTimeout(retry);
     };
   }, [limit]);
 
-  return entries;
+  return { lines, connection };
 }

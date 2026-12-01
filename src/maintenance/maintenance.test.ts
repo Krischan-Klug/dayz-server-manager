@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_INSTANCE, type InstanceConfig, type ModRef } from '../config/schema.js';
+import { DEFAULT_INSTANCE } from '../config/defaults.js';
+import type { InstanceConfig, ModRef } from '../config/schema.js';
 import type { RestartOptions } from '../server/controller.js';
+import { reasonText } from '../shared/restart.js';
 import type { RestartReason, ServerState } from '../shared/types.js';
 import { Maintenance, type MaintainedServer } from './maintenance.js';
-import { nextOccurrence, reasonText, RestartPlanner, type PlanSettings, type ServerView } from './plan.js';
+import { nextOccurrence, RestartPlanner, type PlanSettings, type ServerView } from './plan.js';
 import { UpdateWatcher } from './updates.js';
 
 const at = (time: string, day = 1) => new Date(`2026-12-0${day}T${time}:00`);

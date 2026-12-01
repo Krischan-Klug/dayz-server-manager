@@ -2,9 +2,10 @@ import type { InstanceConfig } from '../config/schema.js';
 import { HttpError, messageOf } from '../errors.js';
 import type { RecordEvent } from '../events.js';
 import type { RestartOptions } from '../server/controller.js';
+import { reasonText } from '../shared/restart.js';
 import type { RestartPlan, RestartReason, ServerAction, Status, UpdateState } from '../shared/types.js';
 import { UpdateGuard } from './guard.js';
-import { reasonText, RestartPlanner, type ServerView } from './plan.js';
+import { RestartPlanner, type ServerView } from './plan.js';
 import type { UpdateWatcher } from './updates.js';
 
 const TICK_MS = 15_000;

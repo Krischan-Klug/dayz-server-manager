@@ -1,10 +1,12 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type { ConfigFile } from '../../../../src/shared/types';
+import type { EditorHandle } from '../../CodeEditor';
 import { api, ApiError } from '../../api';
-import { Button, Card, Empty, formatBytes, IconButton, Loading } from '../../components';
-import { useConfirm } from '../../confirm';
-import { useAction, useLoad, useNotify, useRouteQuery } from '../../hooks';
+import { Button, Card, Empty, formatBytes, IconButton, Lazy, Loading, RetryBanner } from '../../components';
+import { useConfirm, useConfirmDiscard, usePrompt } from '../../confirm';
+import { messageOf, useAction, useLoad, useNotify } from '../../hooks';
 import { FileTreeIcon, PlusIcon, SaveIcon } from '../../icons';
+import { useRouteQuery, useUnsaved } from '../../navigation';
 
 // The editor is by far the largest part of the UI, so it loads only when a file is opened.
 const CodeEditor = lazy(() => import('../../CodeEditor'));
@@ -36,8 +38,10 @@ const countFiles = (folder: Folder): number =>
 export function Files() {
   const [filter, setFilter] = useState('');
   const [selected, setSelected] = useState<string>();
-  const { data: files, reload } = useLoad(api.files);
+  const { data: files, error, reload } = useLoad(api.files);
   const { run } = useAction();
+  const prompt = usePrompt();
+  const confirmDiscard = useConfirmDiscard();
   const requested = useRouteQuery().get('path');
 
   // A file opened by link.
@@ -49,9 +53,20 @@ export function Files() {
   const matches = (path: string) => path.toLowerCase().includes(filter.toLowerCase());
   const shown = files?.filter((file) => matches(file.path));
 
+  const open = async (path: string) => {
+    if (path !== selected && (await confirmDiscard())) setSelected(path);
+  };
+
   const create = async () => {
-    const path = window.prompt('Path of the new file, relative to the server folder:', 'profiles/');
-    if (!path) return;
+    const path = await prompt({
+      title: 'New file',
+      label: 'Path',
+      help: 'Relative to the server folder, in the mission or in profiles/.',
+      initial: 'profiles/',
+      action: 'Create',
+      required: true,
+    });
+    if (!path || !(await confirmDiscard())) return;
     // An empty file is not well-formed XML or JSON yet, and is meant to be filled in.
     if (await run(() => api.writeFile(path, '', true), 'File created')) {
       await reload();
@@ -61,15 +76,16 @@ export function Files() {
 
   return (
     <div className="files">
-      <Card title="Files" icon={FileTreeIcon} actions={<IconButton icon={PlusIcon} label="Create file" onClick={() => void create()} />}>
+      <Card title="Files" icon={FileTreeIcon} actions={<IconButton icon={PlusIcon} label="New file" onClick={() => void create()} />}>
         <input type="search" aria-label="Filter files" placeholder="Filter" value={filter} onChange={(event) => setFilter(event.target.value)} />
+        {error && <RetryBanner error={error} onRetry={() => void reload()} />}
         <div className="file-list">
           {!shown ? (
-            <Loading />
+            !error && <Loading />
           ) : shown.length === 0 ? (
             <Empty>No files</Empty>
           ) : (
-            <Tree folder={buildTree(shown)} path="" depth={0} expandAll={filter !== ''} selected={selected} onSelect={setSelected} />
+            <Tree folder={buildTree(shown)} path="" depth={0} expandAll={filter !== ''} selected={selected} onSelect={(path) => void open(path)} />
           )}
         </div>
       </Card>
@@ -130,28 +146,35 @@ interface EditorProps {
 }
 
 function Editor({ file, onChanged, onRemoved }: EditorProps) {
-  const [saved, setSaved] = useState<string>();
-  const [draft, setDraft] = useState('');
+  const [loaded, setLoaded] = useState<string>();
+  const [loadError, setLoadError] = useState<string>();
+  const [dirty, setDirty] = useState(false);
+  const editor = useRef<EditorHandle>(null);
   const { run, pending } = useAction();
   const confirm = useConfirm();
   const notify = useNotify();
+  useUnsaved(dirty);
+
+  const load = useCallback(async () => {
+    setLoadError(undefined);
+    try {
+      setLoaded((await api.readFile(file.path)).content);
+    } catch (error) {
+      setLoadError(messageOf(error));
+    }
+  }, [file.path]);
 
   useEffect(() => {
-    if (!file.editable) return;
-    void run(async () => {
-      const { content } = await api.readFile(file.path);
-      setSaved(content);
-      setDraft(content);
-    });
-  }, [file.path, file.editable, run]);
-
-  const dirty = saved !== undefined && draft !== saved;
+    if (file.editable) void load();
+  }, [file.editable, load]);
 
   /** XML or JSON that is not well-formed is refused at first; the problem is shown and can be overruled. */
   const save = async (force = false): Promise<void> => {
+    const snapshot = editor.current?.snapshot();
+    if (!snapshot) return;
     const outcome: { rejected?: ApiError } = {};
     const ok = await run(() =>
-      api.writeFile(file.path, draft, force).catch((error: unknown) => {
+      api.writeFile(file.path, snapshot.text, force).catch((error: unknown) => {
         if (!(error instanceof ApiError && error.status === 422)) throw error;
         outcome.rejected = error;
       }),
@@ -164,7 +187,7 @@ function Editor({ file, onChanged, onRemoved }: EditorProps) {
     }
     if (!ok) return;
     notify('Saved');
-    setSaved(draft);
+    snapshot.saved();
     await onChanged();
   };
 
@@ -172,6 +195,7 @@ function Editor({ file, onChanged, onRemoved }: EditorProps) {
     const confirmed = await confirm({ title: 'Delete this file from the server?', message: <code>{file.path}</code>, action: 'Delete', danger: true });
     if (!confirmed) return;
     if (await run(() => api.deleteFile(file.path), 'File deleted')) {
+      setDirty(false);
       onRemoved();
       await onChanged();
     }
@@ -182,24 +206,32 @@ function Editor({ file, onChanged, onRemoved }: EditorProps) {
       title={<span className="mono">{file.path}</span>}
       actions={
         <>
-          <span className="hint">{formatBytes(file.size)}</span>
           <Button variant="ghost-danger" disabled={pending} onClick={() => void remove()}>
             Delete
           </Button>
+          <span className="separator" />
+          <span className="hint">{dirty ? 'Unsaved changes' : formatBytes(file.size)}</span>
+          {dirty && (
+            <Button variant="ghost" disabled={pending} onClick={() => editor.current?.discard()}>
+              Discard
+            </Button>
+          )}
           <Button variant="primary" icon={SaveIcon} disabled={pending || !dirty} onClick={() => void save()}>
-            Save
+            {pending ? 'Saving …' : 'Save'}
           </Button>
         </>
       }
     >
       {!file.editable ? (
         <Empty>Too large or not text</Empty>
-      ) : saved === undefined ? (
+      ) : loadError ? (
+        <RetryBanner error={loadError} onRetry={() => void load()} />
+      ) : loaded === undefined ? (
         <Loading />
       ) : (
-        <Suspense fallback={<Loading />}>
-          <CodeEditor label={file.path} path={file.path} value={draft} onChange={setDraft} onSave={() => dirty && void save()} />
-        </Suspense>
+        <Lazy>
+          <CodeEditor label={file.path} path={file.path} initial={loaded} handle={editor} onDirty={setDirty} onSave={() => dirty && !pending && void save()} />
+        </Lazy>
       )}
     </Card>
   );

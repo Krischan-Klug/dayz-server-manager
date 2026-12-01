@@ -465,21 +465,208 @@ fieldset.plain {
   border: 0;
 }
 
-.time-list {
+/* Fields side by side, each only as wide as its value needs. */
+.fields {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
+  align-items: flex-start;
+  gap: var(--space-3) var(--space-4);
 }
 
-.time {
+.field.w-xs {
+  width: 140px;
+}
+
+.field.w-s {
+  width: 200px;
+}
+
+.field.w-m {
+  width: 300px;
+}
+
+.field.w-l {
+  width: min(520px, 100%);
+}
+
+.fields > .field,
+.field[class*='w-'] {
+  max-width: 100%;
+}
+
+[aria-invalid='true'] {
+  border-color: var(--warn);
+}
+
+/* The fields of a settings card, in groups under small headings. */
+fieldset.form-body {
+  gap: var(--space-5);
+}
+
+.form-section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.form-section > * {
+  max-width: 100%;
+}
+
+/* The editor of a section takes the whole width. */
+.form-section > .editor,
+.form-section > .banner,
+.form-section > fieldset.checks {
+  align-self: stretch;
+}
+
+.form-section h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--muted);
+  font-size: var(--fs-small);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* A whole number with its unit after it. */
+.number-input {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.number-input input {
+  width: 90px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.unit {
+  color: var(--muted);
+  font-size: var(--fs-label);
+}
+
+/* A switch for a setting that is on or off. */
+.toggle {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 10px;
+  min-height: 24px;
+  cursor: pointer;
 }
 
-input.minutes {
-  width: 80px;
+.toggle input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 18px;
+  background: var(--panel-raised);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  transition: background 0.15s;
+}
+
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  background: var(--muted);
+  border-radius: 50%;
+  transition: transform 0.15s;
+}
+
+.toggle input:checked + .switch {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.toggle input:checked + .switch::after {
+  background: var(--accent-ink);
+  transform: translateX(14px);
+}
+
+.toggle input:focus-visible + .switch {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.toggle input:disabled + .switch,
+fieldset:disabled .toggle {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Restart times, one per row. */
+.time-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.time-list li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.time-list input {
+  width: 120px;
+}
+
+/* A field with its button at the height of the field, not of its label. */
+.add-value {
+  align-items: flex-start;
+}
+
+.add-value > .button {
+  margin-top: calc(var(--fs-label) * 1.45 + var(--space-1));
+}
+
+/* What players will read. */
+.preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--panel-raised);
+  border-radius: var(--radius-small);
+}
+
+/* Keeps a destructive action apart from the others in a row. */
+.separator {
+  align-self: stretch;
+  width: 1px;
+  margin: 4px var(--space-1);
+  background: var(--line);
+}
+
+/* For screen readers only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* --- Help ---------------------------------------------------------------- */
@@ -812,8 +999,7 @@ td.actions > * + * {
 
 .mod-list li,
 .update-list li,
-.events li,
-.check-row {
+.events li {
   min-height: var(--row-h);
   padding: 6px 0;
   border-bottom: 1px solid var(--line);
@@ -821,17 +1007,17 @@ td.actions > * + * {
 
 .mod-list li:last-child,
 .update-list li:last-child,
-.events li:last-child,
-.check-row:last-child {
+.events li:last-child {
   border-bottom: 0;
 }
 
+/* One line per mod: position, title, folder and state, Workshop link, order and Remove. */
 .mod-list li {
   display: grid;
   grid-template-columns: 2ch minmax(0, 1fr) auto auto;
   align-items: center;
-  gap: var(--space-4);
-  overflow-wrap: anywhere;
+  gap: var(--space-3);
+  padding: 2px 0;
 }
 
 .position {
@@ -842,9 +1028,36 @@ td.actions > * + * {
 
 .mod-info {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: var(--space-2);
   min-width: 0;
+  white-space: nowrap;
+}
+
+.mod-title,
+.mod-folder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mod-title {
+  flex: 0 1 auto;
+}
+
+.mod-folder {
+  flex: 0 2 auto;
+  color: var(--muted);
+}
+
+.mod-id {
+  color: var(--muted);
+  font-size: var(--fs-label);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Lines of a help popover, one point each. */
+.help-line {
+  display: block;
 }
 
 .update-list li {
@@ -1013,53 +1226,19 @@ summary {
   padding-left: 18px;
 }
 
-.check-rows {
-  display: flex;
-  flex-direction: column;
+/* A list that shows about eight rows and scrolls inside its card. */
+.scroll-list {
+  max-height: calc(8 * var(--row-h) + var(--space-2));
+  overflow-y: auto;
 }
 
-.check-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
+.scroll-list .show-more {
+  width: 100%;
+  margin-top: var(--space-1);
 }
 
-details.check-row {
-  display: block;
-}
-
-.check-row > summary {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  min-height: 28px;
-  padding: 0;
-  font-weight: 400;
-  list-style: none;
-}
-
-.check-row > summary::-webkit-details-marker {
-  display: none;
-}
-
-/* A chevron that turns when the row is open. */
-.check-row > summary::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  margin: 0 2px;
-  border-right: 1.5px solid var(--muted);
-  border-bottom: 1.5px solid var(--muted);
-  transform: rotate(-45deg);
-  transition: transform 0.15s;
-}
-
-details.check-row[open] > summary::before {
-  transform: rotate(45deg);
-}
-
-.check-row > .hint {
-  margin-top: var(--space-2);
+.events li.crash {
+  grid-template-columns: minmax(70px, auto) auto 1fr auto;
 }
 
 .finding {
@@ -1289,6 +1468,9 @@ details.check-row[open] > summary::before {
   gap: var(--space-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  /* Lines out of view skip layout and paint; a line keeps its height once it was shown. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 18px;
 }
 
 .log-line time {

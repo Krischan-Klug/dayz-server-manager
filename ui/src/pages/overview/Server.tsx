@@ -1,12 +1,12 @@
-import type { Status } from '../../../../src/shared/types';
-import { api } from '../../api';
 import { Card, formatDuration, ServerStatus } from '../../components';
-import { useLoad } from '../../hooks';
+import { useConfig, useReachable, useStatus } from '../../hooks';
 import { ServerIcon } from '../../icons';
 
 /** The facts about the server; its actions are in the page header. */
-export function ServerCard({ status }: { status: Status }) {
-  const { data: config } = useLoad(api.config);
+export function ServerCard() {
+  const status = useStatus();
+  const reachable = useReachable();
+  const { config } = useConfig();
 
   return (
     <Card title="Server" icon={ServerIcon}>
@@ -14,17 +14,17 @@ export function ServerCard({ status }: { status: Status }) {
         <div>
           <dt>State</dt>
           <dd>
-            <ServerStatus status={status} />
+            <ServerStatus status={status} reachable={reachable} />
           </dd>
         </div>
         <div>
           <dt>Uptime</dt>
-          <dd>{status.startedAt ? formatDuration(status.startedAt) : '–'}</dd>
+          <dd>{status?.startedAt ? formatDuration(status.startedAt) : '–'}</dd>
         </div>
         <div>
           <dt>Players</dt>
           <dd>
-            {status.players.length} / {config?.instance.maxPlayers ?? '–'}
+            {status?.players.length ?? '–'} / {config?.instance.maxPlayers ?? '–'}
           </dd>
         </div>
         <div>

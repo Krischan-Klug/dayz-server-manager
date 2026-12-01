@@ -2,9 +2,9 @@ import { useRef, useState } from 'react';
 import { mapOf } from '../../../src/shared/missions';
 import type { Backup, BackupManifest, BackupPart, BackupReason, ServerConfig } from '../../../src/shared/types';
 import { api } from '../api';
-import { Badge, Button, Card, Check, Empty, formatBytes, formatDateTime, Loading } from '../components';
+import { Badge, Button, Card, Check, Empty, formatBytes, formatDateTime, Loading, RetryBanner } from '../components';
 import { Dialog, useConfirm } from '../confirm';
-import { useAction, useLoad, useServerOperation, useStatus } from '../hooks';
+import { useAction, useConfig, useLoad, useServerOperation, useStatusOf } from '../hooks';
 import { BackupsIcon, DownloadIcon, PlusIcon, UploadIcon } from '../icons';
 
 const REASONS: Record<BackupReason, string> = {
@@ -23,15 +23,19 @@ const PARTS: Record<BackupPart, string> = {
 const modIds = (mods: { id: string }[]) => mods.map((mod) => mod.id).join();
 
 export function Backups() {
-  const status = useStatus();
-  const { data: backups, reload } = useLoad(api.backups);
-  const { data: config } = useLoad(api.config);
+  const server = useStatusOf(({ status }) => ({
+    busy: status?.busy ?? false,
+    running: status?.state !== 'stopped',
+    installedBuild: status?.updates.game.installed ?? null,
+  }));
+  const { data: backups, error, reload } = useLoad(api.backups);
+  const { config } = useConfig();
   const { run, pending } = useAction();
   const operation = useServerOperation(() => void reload());
   const confirm = useConfirm();
   const fileInput = useRef<HTMLInputElement>(null);
   const [restoring, setRestoring] = useState<Backup>();
-  const busy = pending || operation.running || Boolean(status?.busy);
+  const busy = pending || operation.running || server.busy;
 
   const act = async (action: () => Promise<unknown>, message: string) => {
     if (await run(action, message)) await reload();
@@ -76,8 +80,9 @@ export function Backups() {
           if (file) void act(() => api.uploadBackup(file), 'Backup uploaded');
         }}
       />
+      {error && <RetryBanner error={error} onRetry={() => void reload()} />}
       {!backups ? (
-        <Loading />
+        !error && <Loading />
       ) : backups.length === 0 ? (
         <Empty>No backups</Empty>
       ) : (
@@ -129,8 +134,8 @@ export function Backups() {
         <RestoreDialog
           backup={restoring}
           config={config}
-          installedBuild={status?.updates.game.installed ?? null}
-          running={status?.state !== 'stopped'}
+          installedBuild={server.installedBuild}
+          running={server.running}
           onClose={() => setRestoring(undefined)}
           onRestore={(parts) => {
             setRestoring(undefined);

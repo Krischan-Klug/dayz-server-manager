@@ -1,5 +1,6 @@
 // The restart plan as pure logic: no clock, no I/O. The runner feeds it the time and the
 // server's state and carries out what it returns.
+import { restartMessage } from '../shared/restart.js';
 import type { RestartReason } from '../shared/types.js';
 
 /** A scheduled restart is skipped when the server would have been up for less than this. */
@@ -62,24 +63,6 @@ export function mergeReasons(a: RestartReason[], b: RestartReason[]): RestartRea
     return reason ? [reason] : [];
   });
 }
-
-function describe(reason: RestartReason): string {
-  switch (reason.kind) {
-    case 'schedule':
-      return 'scheduled restart';
-    case 'manual':
-      return 'manual restart';
-    case 'game':
-      return 'game update';
-    case 'mods':
-      return `mod update (${reason.mods.map((mod) => mod.title).join(', ')})`;
-  }
-}
-
-export const reasonText = (reasons: RestartReason[]) => reasons.map(describe).join(', ');
-
-export const restartMessage = (template: string, minutes: number, reasons: RestartReason[]) =>
-  template.replaceAll('{minutes}', String(minutes)).replaceAll('{reason}', reasonText(reasons));
 
 const earlier = (a: Date, b: Date) => (a <= b ? a : b);
 

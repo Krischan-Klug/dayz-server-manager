@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfigFiles } from '../config/files.js';
-import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from '../config/schema.js';
+import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from '../config/defaults.js';
 import { ConfigStore } from '../config/store.js';
 import { HttpError } from '../errors.js';
 import { LogBus } from '../logs.js';

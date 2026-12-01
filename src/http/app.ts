@@ -19,14 +19,17 @@ import type { DiscordNotifier } from '../notify.js';
 import type { Packages } from '../packages.js';
 import type { SecretStore } from '../secrets.js';
 import type { ServerController } from '../server/controller.js';
+import { parsePlayers } from '../server/rcon.js';
 import {
   BACKUP_PARTS,
   type ApplyRequest,
   type Backup,
   type Checks,
   type ConfigPackage,
+  type ConfigState,
   type CrashReport,
   type FileComparison,
+  type KickRequest,
   type LogEntry,
   type RestoreRequest,
   type ServerAction,
@@ -71,6 +74,8 @@ const FILE_BODY = { bodyLimit: 16 * 1024 * 1024 };
 const pathQuery = z.object({ path: z.string().min(1) });
 const nameParams = z.object({ name: z.string() });
 const text = z.string().trim().min(1).max(500);
+/** The config revision a save is based on */
+const revisionField = z.string().min(1);
 
 /** Instance settings a start writes into serverDZ.cfg or the launch arguments. */
 const START_SETTINGS = ['name', 'maxPlayers', 'password', 'launchArgs'] as const;
@@ -186,9 +191,14 @@ export function buildApp(options: AppOptions): FastifyInstance {
     return { ok: true };
   });
 
+  /** Slots are reused as players come and go, so the slot is checked against a fresh player list first. */
   app.post('/api/players/:id/kick', async (request) => {
     const { id } = z.object({ id: z.coerce.number().int().min(0) }).parse(request.params);
-    const { reason } = z.object({ reason: z.string().trim().max(200).default('') }).parse(request.body ?? {});
+    const { guid, reason }: KickRequest = z
+      .object({ guid: z.string().min(1), reason: z.string().trim().max(200).default('') })
+      .parse(request.body);
+    const player = parsePlayers(await controller.command('players')).find((candidate) => candidate.id === id);
+    if (player?.guid !== guid) throw new HttpError(409, 'The player is no longer online in that slot');
     await controller.command(`kick ${id} ${reason}`.trim());
     return { ok: true };
   });
@@ -213,18 +223,20 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   // --- Config --------------------------------------------------------------
 
-  app.get('/api/config', async () => store.load());
+  app.get('/api/config', async (): Promise<ConfigState> => store.load());
 
-  app.put('/api/config/instance', async (request) => {
+  app.put('/api/config/instance', async (request): Promise<ConfigState> => {
+    const { revision, instance } = z.object({ revision: revisionField, instance: z.unknown() }).parse(request.body);
     const before = store.load().instance;
-    const saved = store.saveInstance(request.body);
+    const saved = store.saveInstance(instance, revision);
     if (START_SETTINGS.some((key) => !same(before[key], saved[key]))) restartNeeded();
     return store.load();
   });
 
-  app.put('/api/config/content', async (request) => {
+  app.put('/api/config/content', async (request): Promise<ConfigState> => {
+    const { revision, content } = z.object({ revision: revisionField, content: z.unknown() }).parse(request.body);
     const before = store.load().content;
-    if (!same(before, store.saveContent(request.body))) restartNeeded();
+    if (!same(before, store.saveContent(content, revision))) restartNeeded();
     return store.load();
   });
 

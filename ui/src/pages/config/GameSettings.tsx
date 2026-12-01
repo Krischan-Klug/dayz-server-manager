@@ -1,28 +1,61 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, useEffect, useRef, useState } from 'react';
+import { DEFAULT_INSTANCE } from '../../../../src/config/defaults';
 import { parseSettings, renderSettings } from '../../../../src/shared/settings';
+import type { EditorHandle } from '../../CodeEditor';
 import { api } from '../../api';
-import { Card, Field, Help, Loading, SettingsForm } from '../../components';
-import { useAction, useLoad } from '../../hooks';
+import { Card, Field, Fields, FormSection, Lazy, Loading, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
+import { useAction, useConfig, useLoad } from '../../hooks';
 import { GamepadIcon } from '../../icons';
+import { useInstanceForm, type FormSpec } from './form';
 
 // The editor is by far the largest part of the UI, so it loads only when needed.
 const CodeEditor = lazy(() => import('../../CodeEditor'));
 
-/** The content's mission and its serverDZ.cfg entries, edited as serverDZ.cfg lines. */
+interface ServerForm {
+  name: string;
+  maxPlayers: string;
+  password: string;
+  autoStart: boolean;
+}
+
+const SERVER: FormSpec<ServerForm> = {
+  read: ({ name, maxPlayers, password, autoStart }) => ({ name, maxPlayers: String(maxPlayers), password, autoStart }),
+  write: (form, instance) => ({ ...instance, name: form.name.trim(), maxPlayers: Number(form.maxPlayers), password: form.password, autoStart: form.autoStart }),
+  problems: (form) => ({ name: form.name.trim() ? undefined : 'Required', maxPlayers: numberError(form.maxPlayers, 1, 127) }),
+};
+
+/**
+ * What players see of the server and what it runs: name, access and start from the instance
+ * settings; mission and serverDZ.cfg entries from the content, which config packages carry.
+ */
 export function GameSettings() {
-  const { data, setData } = useLoad(api.config);
+  const server = useInstanceForm(SERVER);
+  const { config, saveContent } = useConfig();
   const { data: missions } = useLoad(api.missions);
-  const [mission, setMission] = useState('');
-  const [settings, setSettings] = useState('');
-  const { run, pending } = useAction();
+  const { run, pending: savingContent } = useAction();
+  const editor = useRef<EditorHandle>(null);
+  const [editorDirty, setEditorDirty] = useState(false);
+  /** The mission as chosen, and as saved when the choice was made */
+  const [mission, setMission] = useState<{ base: string; draft: string }>();
+  const content = config?.content;
+  const savedMission = content?.mission;
+  const settingsText = content && renderSettings(content.settings);
 
+  // When the content changes underneath, as after a save refused as outdated, what was changed here stays.
   useEffect(() => {
-    if (!data) return;
-    setMission(data.content.mission);
-    setSettings(renderSettings(data.content.settings));
-  }, [data]);
+    if (savedMission === undefined) return;
+    setMission((current) => ({ base: savedMission, draft: current && current.draft !== current.base ? current.draft : savedMission }));
+  }, [savedMission]);
 
-  if (!data) {
+  /** The editor starts with the text of its first render and follows later changes through its handle. */
+  const editorText = useRef(settingsText);
+  useEffect(() => {
+    if (settingsText === undefined || settingsText === editorText.current) return;
+    editorText.current = settingsText;
+    editor.current?.setSaved(settingsText);
+  }, [settingsText]);
+
+  if (!server.draft || !content || !mission || settingsText === undefined) {
     return (
       <Card>
         <Loading />
@@ -30,20 +63,72 @@ export function GameSettings() {
     );
   }
 
-  const { content } = data;
-  const dirty = mission !== content.mission || settings !== renderSettings(content.settings);
+  const { draft, problems, patch } = server;
+  const missionDirty = mission.draft !== mission.base;
+  const contentDirty = missionDirty || editorDirty;
+  const pending = server.pending || savingContent;
+  const canSave = (server.dirty || contentDirty) && !server.invalid && !pending;
   const options = [...new Set([...(missions ?? []), content.mission])].sort();
   const found = missions?.includes(content.mission) ?? true;
 
-  const save = () => {
-    if (dirty && !pending) void run(async () => setData(await api.saveContent({ ...content, mission, settings: parseSettings(settings) })), 'Saved');
+  const save = async () => {
+    if (contentDirty) {
+      const snapshot = editor.current?.snapshot();
+      const ok = await run(async () => {
+        const settings = snapshot ? parseSettings(snapshot.text) : content.settings;
+        await saveContent({ ...content, mission: mission.draft, settings });
+      }, 'Saved');
+      if (!ok) return;
+      snapshot?.saved();
+      setMission({ base: mission.draft, draft: mission.draft });
+    }
+    if (server.dirty) server.save();
+  };
+
+  const discard = () => {
+    server.discard();
+    setMission({ ...mission, draft: mission.base });
+    editor.current?.discard();
   };
 
   return (
-    <SettingsForm title="Game settings" icon={GamepadIcon} dirty={dirty} pending={pending} onSave={save}>
-      <div className="form-grid">
-        <Field label="Mission">
-          <select className="mono" value={mission} onChange={(event) => setMission(event.target.value)}>
+    <SettingsForm
+      title="Game settings"
+      icon={GamepadIcon}
+      dirty={server.dirty || contentDirty}
+      invalid={server.invalid}
+      pending={pending}
+      onSave={() => void save()}
+      onDiscard={discard}
+    >
+      <FormSection title="Server">
+        <Fields>
+          <Field label="Server name" error={problems.name} width="m">
+            <input placeholder={DEFAULT_INSTANCE.name} value={draft.name} onChange={(event) => patch({ name: event.target.value })} />
+          </Field>
+          <Field label="Max players" error={problems.maxPlayers} width="xs">
+            <NumberInput
+              value={draft.maxPlayers}
+              min={1}
+              max={127}
+              placeholder={String(DEFAULT_INSTANCE.maxPlayers)}
+              onChange={(maxPlayers) => patch({ maxPlayers })}
+            />
+          </Field>
+          <Field label="Join password" help="Empty means anyone can join." width="s">
+            <input autoComplete="off" value={draft.password} onChange={(event) => patch({ password: event.target.value })} />
+          </Field>
+        </Fields>
+        <Toggle
+          label="Start automatically"
+          checked={draft.autoStart}
+          onChange={(autoStart) => patch({ autoStart })}
+        />
+      </FormSection>
+
+      <FormSection title="Mission" help="Mission and serverDZ.cfg belong to the content, which config packages carry from one instance to another.">
+        <Field label="Mission folder" width="m">
+          <select className="mono" value={mission.draft} onChange={(event) => setMission({ ...mission, draft: event.target.value })}>
             {options.map((option) => (
               <option key={option} value={option}>
                 {option === content.mission && !found ? `${option} (not found)` : option}
@@ -51,16 +136,16 @@ export function GameSettings() {
             ))}
           </select>
         </Field>
-      </div>
-      <div className="field">
-        <span className="field-label">
-          serverDZ.cfg
-          <Help>Server name, player limit, passwords, query port and mission come from the other settings and are not set here.</Help>
-        </span>
-        <Suspense fallback={<Loading />}>
-          <CodeEditor label="serverDZ.cfg" path="serverDZ.cfg" value={settings} onChange={setSettings} onSave={save} />
-        </Suspense>
-      </div>
+      </FormSection>
+
+      <FormSection
+        title="serverDZ.cfg"
+        help="Server name, player limit, passwords, query port and mission come from the settings above and are not set here."
+      >
+        <Lazy>
+          <CodeEditor label="serverDZ.cfg" path="serverDZ.cfg" initial={settingsText} handle={editor} onDirty={setEditorDirty} onSave={() => canSave && void save()} />
+        </Lazy>
+      </FormSection>
     </SettingsForm>
   );
 }

@@ -1,16 +1,20 @@
 import {
   cloneElement,
+  Component,
   isValidElement,
+  Suspense,
   useId,
   useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
+  type KeyboardEvent,
   type ReactElement,
   type ReactNode,
 } from 'react';
 import type { Status } from '../../src/shared/types';
-import { HelpIcon, SaveIcon, type Icon } from './icons';
+import { HelpIcon, RefreshIcon, SaveIcon, type Icon } from './icons';
+import { useUnsaved } from './navigation';
 
 /** Status colours, defined once in the stylesheet as `.tone-*`. */
 export type Tone = 'ok' | 'warn' | 'error' | 'info' | 'muted';
@@ -48,35 +52,68 @@ export function CardHeader({ title, icon: Icon, actions }: Pick<CardProps, 'titl
 interface SettingsFormProps {
   title: ReactNode;
   icon?: Icon;
-  /** Save is enabled only when something changed */
+  /** Something differs from what is saved */
   dirty: boolean;
+  /** A field has a problem; Save waits for it */
+  invalid?: boolean;
   pending: boolean;
   onSave: () => void;
+  /** Goes back to what is saved */
+  onDiscard: () => void;
   className?: string;
   children: ReactNode;
 }
 
-/** A card of settings with its own Save in the header; Enter in a field saves too. */
-export function SettingsForm({ title, icon, dirty, pending, onSave, className = '', children }: SettingsFormProps) {
+/**
+ * A card of settings with Save and Discard in its header; Enter in a field saves too. The fields
+ * are locked while saving, and leaving with unsaved changes asks first.
+ */
+export function SettingsForm({ title, icon, dirty, invalid = false, pending, onSave, onDiscard, className = '', children }: SettingsFormProps) {
+  useUnsaved(dirty);
+  const canSave = dirty && !invalid && !pending;
+
   return (
     <form
       className={`card ${className}`}
       onSubmit={(event) => {
         event.preventDefault();
-        if (dirty && !pending) onSave();
+        if (canSave) onSave();
       }}
     >
       <CardHeader
         title={title}
         icon={icon}
         actions={
-          <Button type="submit" variant="primary" icon={SaveIcon} disabled={!dirty || pending}>
-            Save
-          </Button>
+          <>
+            {dirty && <span className="hint">{invalid ? 'Check the marked fields' : 'Unsaved changes'}</span>}
+            {dirty && (
+              <Button variant="ghost" disabled={pending} onClick={onDiscard}>
+                Discard
+              </Button>
+            )}
+            <Button type="submit" variant="primary" icon={SaveIcon} disabled={!canSave}>
+              {pending ? 'Saving …' : 'Save'}
+            </Button>
+          </>
         }
       />
-      {children}
+      <fieldset className="plain form-body" disabled={pending}>
+        {children}
+      </fieldset>
     </form>
+  );
+}
+
+/** A group of related fields under a small heading. */
+export function FormSection({ title, help, children }: { title: string; help?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="form-section">
+      <h3>
+        {title}
+        {help && <Help>{help}</Help>}
+      </h3>
+      {children}
+    </section>
   );
 }
 
@@ -148,29 +185,91 @@ interface FieldProps {
   help?: ReactNode;
   /** A problem with the value, shown below the field */
   error?: string | false;
+  /** As wide as the value needs: `xs` numbers, `s` short words, `m` names, `l` long text. Full width without. */
+  width?: 'xs' | 's' | 'm' | 'l';
   /** One input, select or textarea */
   children: ReactNode;
 }
 
 /** A label above its control, with optional help and an error line. */
-export function Field({ label, help, error, children }: FieldProps) {
+export function Field({ label, help, error, width, children }: FieldProps) {
   const generated = useId();
-  const control = isValidElement<{ id?: string }>(children) ? (children as ReactElement<{ id?: string }>) : null;
+  const control = isValidElement<{ id?: string }>(children) ? (children as ReactElement<{ id?: string; 'aria-invalid'?: boolean }>) : null;
   const id = control?.props.id ?? generated;
 
   return (
-    <div className="field">
+    <div className={`field ${width ? `w-${width}` : ''}`}>
       <span className="field-label">
         <label htmlFor={id}>{label}</label>
         {help && <Help>{help}</Help>}
       </span>
-      {control ? cloneElement(control, { id }) : children}
+      {control ? cloneElement(control, { id, 'aria-invalid': error ? true : undefined }) : children}
       {error && <span className="field-error">{error}</span>}
     </div>
   );
 }
 
-/** A checkbox with its label to the right. */
+/** Fields side by side, each as wide as its `width`, wrapping on narrow screens. */
+export function Fields({ children }: { children: ReactNode }) {
+  return <div className="fields">{children}</div>;
+}
+
+interface NumberInputProps {
+  id?: string;
+  /** As typed, so an empty or half-typed value stays in the field */
+  value: string;
+  onChange: (text: string) => void;
+  min?: number;
+  max?: number;
+  /** Shown after the field, e.g. "min" */
+  unit?: string;
+  placeholder?: string;
+  'aria-label'?: string;
+  'aria-invalid'?: boolean;
+  onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
+}
+
+/** A whole number with steppers and its unit. Its text goes through `numberError` before saving. */
+export function NumberInput({ unit, onChange, ...props }: NumberInputProps) {
+  return (
+    <span className="number-input">
+      <input type="number" inputMode="numeric" step={1} {...props} onChange={(event) => onChange(event.target.value)} />
+      {unit && <span className="unit">{unit}</span>}
+    </span>
+  );
+}
+
+/** The problem with a typed whole number, or undefined when it is fine. */
+export function numberError(text: string, min: number, max?: number): string | undefined {
+  if (text.trim() === '') return 'Required';
+  const value = Number(text);
+  if (!Number.isInteger(value)) return 'A whole number';
+  if (value < min) return `At least ${min}`;
+  if (max !== undefined && value > max) return `At most ${max}`;
+  return undefined;
+}
+
+/** A switch for a setting that is on or off, with its label to the right. */
+export function Toggle({ label, checked, onChange }: { label: ReactNode; checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <label className="toggle">
+      <input type="checkbox" role="switch" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <span className="switch" aria-hidden="true" />
+      <span>{label}</span>
+    </label>
+  );
+}
+
+/** A pill that is on or off, for filters and for picking values of a short list. */
+export function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+  return (
+    <button type="button" className={`chip tone-muted ${on ? 'on' : ''}`} aria-pressed={on} onClick={onClick}>
+      {children}
+    </button>
+  );
+}
+
+/** A checkbox with its label to the right, for picking items of a list. */
 export function Check({
   label,
   checked,
@@ -209,6 +308,20 @@ export function Banner({ kind, children }: { kind: 'error' | 'warn' | 'info'; ch
   );
 }
 
+/** An error next to the data already on screen, with a way to try again. */
+export function RetryBanner({ error, onRetry }: { error: string; onRetry: () => void }) {
+  return (
+    <Banner kind="error">
+      <div className="row">
+        <span className="grow">{error}</span>
+        <Button variant="ghost" icon={RefreshIcon} onClick={onRetry}>
+          Retry
+        </Button>
+      </div>
+    </Banner>
+  );
+}
+
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="empty">{children}</p>;
 }
@@ -231,6 +344,48 @@ export function Badge({ tone, title, children }: { tone: Tone; title?: string; c
   );
 }
 
+// --- Failures ----------------------------------------------------------------
+
+/** A script of the UI that is gone, as after a manager update while the page was open. */
+const MISSING_CHUNK = /dynamically imported module|module script failed|error loading dynamically/i;
+
+/** Shows a failure of its content instead of blanking the whole app. */
+export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  override state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: unknown) {
+    return { error: error instanceof Error ? error : new Error(String(error)) };
+  }
+
+  override render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    const updated = MISSING_CHUNK.test(error.message);
+    return (
+      <Banner kind="error">
+        <div className="row wrap">
+          <div className="grow">
+            <strong>{updated ? 'The manager was updated' : 'This part of the page failed'}</strong>
+            <div className="hint">{updated ? 'Reload to get the new version.' : error.message}</div>
+          </div>
+          <Button icon={RefreshIcon} onClick={() => window.location.reload()}>
+            Reload
+          </Button>
+        </div>
+      </Banner>
+    );
+  }
+}
+
+/** Content that loads on demand, such as the code editor, with its own loading and failure state. */
+export function Lazy({ children }: { children: ReactNode }) {
+  return (
+    <ErrorBoundary>
+      <Suspense fallback={<Loading />}>{children}</Suspense>
+    </ErrorBoundary>
+  );
+}
+
 // --- Server status ---------------------------------------------------------
 
 interface StatusView {
@@ -242,7 +397,8 @@ interface StatusView {
 
 const BUSY_LABELS = { starting: 'Starting', stopping: 'Stopping', updating: 'Updating' } as const;
 
-function viewOf(status: Status | undefined): StatusView {
+export function viewOf(status: Status | undefined, reachable: boolean): StatusView {
+  if (!reachable) return { tone: 'error', label: 'Manager unreachable', detail: 'Reconnecting …', busy: false };
   if (!status) return { tone: 'muted', label: 'Connecting', detail: null, busy: false };
   if (!status.runnerConnected) return { tone: 'error', label: 'Unreachable', detail: 'The server container does not answer', busy: false };
   switch (status.state) {
@@ -260,10 +416,10 @@ function viewOf(status: Status | undefined): StatusView {
 }
 
 /** The server state as a coloured dot, a label and an optional second line. */
-export function ServerStatus({ status }: { status: Status | undefined }) {
-  const { tone, label, detail, busy } = viewOf(status);
+export function ServerStatus({ status, reachable }: { status: Status | undefined; reachable: boolean }) {
+  const { tone, label, detail, busy } = viewOf(status, reachable);
   return (
-    <div className={`server-status tone-${tone} ${busy ? 'busy' : ''}`} role="status">
+    <div className={`server-status tone-${tone} ${busy ? 'busy' : ''}`}>
       <span className="dot" />
       <span className="server-status-text">
         <strong>{label}</strong>

@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import type { RestartReason, Status } from '../../../../src/shared/types';
+import type { RestartReason } from '../../../../src/shared/types';
 import { api } from '../../api';
-import { Button, Card, Empty, formatCountdown, formatWhen } from '../../components';
-import { useAction, useNow, useRefreshStatus } from '../../hooks';
+import { Button, Card, Empty, formatCountdown, formatWhen, NumberInput, numberError } from '../../components';
+import { useAction, useNow, useRefreshStatus, useStatusOf } from '../../hooks';
 import { RestartIcon } from '../../icons';
 import { isUp } from '../../ServerControls';
 
@@ -20,8 +20,8 @@ function describe(reason: RestartReason): string {
   }
 }
 
-export function RestartCard({ status }: { status: Status }) {
-  const plan = status.restart;
+export function RestartCard() {
+  const { plan, up } = useStatusOf(({ status }) => ({ plan: status?.restart ?? null, up: status ? isUp(status) : false }));
   const { run, pending } = useAction();
   const refresh = useRefreshStatus();
 
@@ -53,7 +53,7 @@ export function RestartCard({ status }: { status: Status }) {
       ) : (
         <Empty>None planned</Empty>
       )}
-      {!plan && isUp(status) && <PlanForm />}
+      {!plan && up && <PlanForm />}
     </Card>
   );
 }
@@ -70,30 +70,20 @@ function Countdown({ at }: { at: string }) {
 }
 
 function PlanForm() {
-  const [minutes, setMinutes] = useState(15);
+  const [minutes, setMinutes] = useState('15');
   const { run, pending } = useAction();
   const refresh = useRefreshStatus();
-  const valid = Number.isInteger(minutes) && minutes >= 1 && minutes <= 24 * 60;
+  const valid = numberError(minutes, 1, 24 * 60) === undefined;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (await run(() => api.planRestart(minutes), 'Restart planned')) await refresh();
+    if (valid && (await run(() => api.planRestart(Number(minutes)), 'Restart planned'))) await refresh();
   };
 
   return (
     <form className="row card-foot" onSubmit={submit}>
-      <label className="row">
-        Restart in
-        <input
-          className="minutes"
-          type="number"
-          min={1}
-          max={24 * 60}
-          value={Number.isNaN(minutes) ? '' : minutes}
-          onChange={(event) => setMinutes(event.target.valueAsNumber)}
-        />
-        min
-      </label>
+      <span>Restart in</span>
+      <NumberInput aria-label="Minutes until the restart" value={minutes} min={1} max={24 * 60} unit="min" onChange={setMinutes} />
       <Button type="submit" disabled={pending || !valid}>
         Plan
       </Button>

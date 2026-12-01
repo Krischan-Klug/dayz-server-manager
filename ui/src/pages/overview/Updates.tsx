@@ -1,15 +1,16 @@
-import type { Status } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { Badge, Banner, Button, Card, formatWhen } from '../../components';
-import { useAction, useRefreshStatus } from '../../hooks';
+import { useAction, useRefreshStatus, useStatusOf } from '../../hooks';
 import { DownloadIcon, RefreshIcon } from '../../icons';
 import { isUp } from '../../ServerControls';
 
-export function UpdatesCard({ status }: { status: Status }) {
-  const { checkedAt, checking, error, game, mods } = status.updates;
+export function UpdatesCard() {
+  const view = useStatusOf(({ status }) => status && { updates: status.updates, up: isUp(status) });
   const { run, pending } = useAction();
   const refresh = useRefreshStatus();
-  const up = isUp(status);
+  if (!view) return null;
+  const { up } = view;
+  const { checkedAt, checking, error, game, mods } = view.updates;
   const available = mods.filter((mod) => mod.available);
   const anything = game.available || available.length > 0;
 

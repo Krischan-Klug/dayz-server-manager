@@ -1,15 +1,19 @@
 import { Banner, Card, Loading } from '../components';
-import { useStatus } from '../hooks';
+import { useStatusOf } from '../hooks';
 import { ChecksCard } from './overview/Checks';
+import { CrashesCard } from './overview/Crashes';
 import { HistoryCard } from './overview/History';
 import { PlayersCard } from './overview/Players';
 import { RestartCard } from './overview/Restart';
 import { ServerCard } from './overview/Server';
 import { UpdatesCard } from './overview/Updates';
 
+/** Each card reads the part of the status it shows, so a change re-renders only that card. */
 export function Overview() {
-  const status = useStatus();
-  if (!status) {
+  const summary = useStatusOf(({ status }) =>
+    status && { steamConfigured: status.steamConfigured, lastError: status.lastError, state: status.state, startedAt: status.startedAt },
+  );
+  if (!summary) {
     return (
       <Card>
         <Loading />
@@ -19,24 +23,27 @@ export function Overview() {
 
   return (
     <div className="stack">
-      {!status.steamConfigured && (
+      {!summary.steamConfigured && (
         <Banner kind="warn">
           No Steam account: game updates and mods cannot be downloaded. <a href="#/config/accounts">Add one</a>
         </Banner>
       )}
       {/* A stopped server shows its error in the status itself. */}
-      {status.lastError && status.state !== 'stopped' && <Banner kind="error">{status.lastError}</Banner>}
+      {summary.lastError && summary.state !== 'stopped' && <Banner kind="error">{summary.lastError}</Banner>}
 
       <div className="grid-3">
-        <ServerCard status={status} />
-        <RestartCard status={status} />
-        <UpdatesCard status={status} />
+        <ServerCard />
+        <RestartCard />
+        <UpdatesCard />
       </div>
       <div className="grid-2">
-        <PlayersCard status={status} />
-        <ChecksCard startedAt={status.startedAt} />
+        <PlayersCard />
+        <ChecksCard startedAt={summary.startedAt} />
       </div>
-      <HistoryCard />
+      <div className="grid-2">
+        <HistoryCard />
+        <CrashesCard startedAt={summary.startedAt} />
+      </div>
     </div>
   );
 }

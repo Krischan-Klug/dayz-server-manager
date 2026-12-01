@@ -1,26 +1,33 @@
 import { useState, type FormEvent } from 'react';
-import type { Status } from '../../../../src/shared/types';
+import type { Player } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { Button, Card, Empty } from '../../components';
-import { useAction } from '../../hooks';
+import { usePrompt } from '../../confirm';
+import { useAction, useRefreshStatus, useStatusOf } from '../../hooks';
 import { UsersIcon } from '../../icons';
 
-export function PlayersCard({ status }: { status: Status }) {
+export function PlayersCard() {
+  const { players, rcon } = useStatusOf(({ status }) => ({ players: status?.players ?? [], rcon: status?.rconConnected ?? false }));
   return (
-    <Card title="Players" icon={UsersIcon} actions={status.players.length > 0 && <span className="hint">{status.players.length} online</span>}>
-      <PlayerTable status={status} />
-      <Broadcast disabled={!status.rconConnected} />
+    <Card title="Players" icon={UsersIcon} actions={players.length > 0 && <span className="hint">{players.length} online</span>}>
+      <PlayerTable players={players} />
+      <Broadcast disabled={!rcon} />
     </Card>
   );
 }
 
-function PlayerTable({ status }: { status: Status }) {
+function PlayerTable({ players }: { players: Player[] }) {
   const { run, pending } = useAction();
-  if (status.players.length === 0) return <Empty>Nobody online</Empty>;
+  const prompt = usePrompt();
+  const refresh = useRefreshStatus();
+  if (players.length === 0) return <Empty>Nobody online</Empty>;
 
-  const kick = (id: number, name: string) => {
-    const reason = window.prompt(`Reason for kicking ${name}:`, '');
-    if (reason !== null) void run(() => api.kick(id, reason), `${name} kicked`);
+  // The GUID goes along: the server kicks only if the slot still holds this player.
+  const kick = async ({ id, guid, name }: Player) => {
+    const reason = await prompt({ title: `Kick ${name}?`, label: 'Reason', placeholder: 'Shown to the player', action: 'Kick', danger: true });
+    if (reason === null) return;
+    await run(() => api.kick(id, { guid, reason }), `${name} kicked`);
+    await refresh();
   };
 
   return (
@@ -36,8 +43,8 @@ function PlayerTable({ status }: { status: Status }) {
           </tr>
         </thead>
         <tbody>
-          {status.players.map((player) => (
-            <tr key={player.id}>
+          {players.map((player) => (
+            <tr key={`${player.id}-${player.guid}`}>
               <td>
                 {player.name} {player.lobby && <span className="tag">Lobby</span>}
               </td>
@@ -45,7 +52,7 @@ function PlayerTable({ status }: { status: Status }) {
               <td className="mono">{player.ip}</td>
               <td className="mono">{player.guid}</td>
               <td className="actions">
-                <Button variant="ghost" disabled={pending} onClick={() => kick(player.id, player.name)}>
+                <Button variant="ghost-danger" disabled={pending} onClick={() => void kick(player)}>
                   Kick
                 </Button>
               </td>

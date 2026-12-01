@@ -1,11 +1,11 @@
 import type { ComponentType } from 'react';
-import { useRoute } from '../hooks';
-import { BackupsIcon, BellIcon, ChestIcon, DownloadIcon, FileTreeIcon, GamepadIcon, KeyIcon, RestartIcon, ServerIcon, type Icon } from '../icons';
+import { BackupsIcon, BellIcon, ChestIcon, DownloadIcon, FileTreeIcon, GamepadIcon, KeyIcon, RestartIcon, type Icon } from '../icons';
+import { useRoute } from '../navigation';
 import { Accounts } from './config/Accounts';
 import { Economy } from './config/Economy';
 import { Files } from './config/Files';
 import { GameSettings } from './config/GameSettings';
-import { Backups, General, Notifications, Restarts, Updates } from './config/Instance';
+import { BackupsAndLogs, Notifications, Restarts, Updates } from './config/Instance';
 
 interface Section {
   id: string;
@@ -15,15 +15,15 @@ interface Section {
   component: ComponentType;
 }
 
-/** The instance's own settings first, then the content that config packages carry. */
+/** How the server runs first, then the files of the content that config packages carry. */
 const GROUPS: { label: string; sections: Section[] }[] = [
   {
-    label: 'Instance',
+    label: 'Server',
     sections: [
-      { id: 'general', label: 'General', icon: ServerIcon, component: General },
+      { id: 'game', label: 'Game settings', icon: GamepadIcon, component: GameSettings },
       { id: 'restarts', label: 'Restarts', icon: RestartIcon, component: Restarts },
       { id: 'updates', label: 'Updates', icon: DownloadIcon, component: Updates },
-      { id: 'backups', label: 'Backups', icon: BackupsIcon, component: Backups },
+      { id: 'backups', label: 'Backups and logs', icon: BackupsIcon, component: BackupsAndLogs },
       { id: 'notifications', label: 'Notifications', icon: BellIcon, component: Notifications },
       { id: 'accounts', label: 'Accounts', icon: KeyIcon, component: Accounts },
     ],
@@ -31,7 +31,6 @@ const GROUPS: { label: string; sections: Section[] }[] = [
   {
     label: 'Content',
     sections: [
-      { id: 'game', label: 'Game settings', icon: GamepadIcon, component: GameSettings },
       { id: 'files', label: 'Files', icon: FileTreeIcon, component: Files },
       { id: 'economy', label: 'Economy', icon: ChestIcon, component: Economy },
     ],

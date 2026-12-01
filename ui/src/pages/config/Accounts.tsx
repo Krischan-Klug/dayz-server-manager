@@ -1,9 +1,11 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import type { Accounts as AccountsSummary, AccountsUpdate } from '../../../../src/shared/types';
 import { api } from '../../api';
-import { Badge, Banner, Button, Card, CardHeader, Field, Help, Loading } from '../../components';
-import { messageOf, useLoad, useNotify } from '../../hooks';
-import { ExternalIcon, KeyIcon } from '../../icons';
+import { Badge, Banner, Button, Card, CardHeader, Field, Help, Loading, RetryBanner } from '../../components';
+import { useConfirm, useConfirmDiscard } from '../../confirm';
+import { messageOf, useAction, useLoad, useNotify, useSignedOut } from '../../hooks';
+import { ExternalIcon, KeyIcon, SaveIcon } from '../../icons';
+import { useUnsaved } from '../../navigation';
 
 export const MIN_PASSWORD_LENGTH = 8;
 
@@ -62,13 +64,9 @@ function useSave(onSaved: (accounts: AccountsSummary) => void) {
 
 /** The accounts the manager uses. Secrets are write-only, shown as set or not set. */
 export function Accounts() {
-  const { data, setData } = useLoad(api.accounts);
+  const { data, error, reload, setData } = useLoad(api.accounts);
   if (!data) {
-    return (
-      <Card>
-        <Loading />
-      </Card>
-    );
+    return <Card>{error ? <RetryBanner error={error} onRetry={() => void reload()} /> : <Loading />}</Card>;
   }
 
   return (
@@ -77,6 +75,7 @@ export function Accounts() {
       <ApiKey accounts={data} onSaved={setData} />
       <AdminPassword accounts={data} onSaved={setData} />
       <ManagerPassword accounts={data} onSaved={setData} />
+      <Sessions />
     </div>
   );
 }
@@ -91,15 +90,23 @@ interface AccountFormProps {
   help?: ReactNode;
   set?: boolean;
   error?: string;
-  actions?: ReactNode;
+  /** Something is typed that is not saved yet */
+  dirty?: boolean;
+  pending?: boolean;
+  /** The Save button; enabled only when there is something to save */
+  canSave?: boolean;
+  saveLabel?: string;
+  /** A destructive action, kept apart at the foot */
+  remove?: { label: string; onClick: () => void };
   onSubmit?: () => void;
   children: ReactNode;
 }
 
-function AccountForm({ title, help, set, error, actions, onSubmit, children }: AccountFormProps) {
+function AccountForm({ title, help, set, error, dirty = false, pending = false, canSave, saveLabel = 'Save', remove, onSubmit, children }: AccountFormProps) {
+  useUnsaved(dirty);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    onSubmit?.();
+    if (canSave) onSubmit?.();
   };
 
   return (
@@ -113,10 +120,25 @@ function AccountForm({ title, help, set, error, actions, onSubmit, children }: A
             {set !== undefined && <Badge tone={set ? 'ok' : 'muted'}>{set ? 'Set' : 'Not set'}</Badge>}
           </>
         }
-        actions={actions}
+        actions={
+          canSave !== undefined && (
+            <Button type="submit" variant="primary" icon={SaveIcon} disabled={!canSave || pending}>
+              {pending ? saveLabel : 'Save'}
+            </Button>
+          )
+        }
       />
-      {children}
+      <fieldset className="plain" disabled={pending}>
+        {children}
+      </fieldset>
       {error && <Banner kind="error">{error}</Banner>}
+      {remove && (
+        <div className="row card-foot">
+          <Button variant="ghost-danger" disabled={pending} onClick={remove.onClick}>
+            {remove.label}
+          </Button>
+        </div>
+      )}
     </form>
   );
 }
@@ -136,17 +158,16 @@ function SteamAccount({ accounts, onSaved }: AccountProps) {
       help={<SteamAccountHelp />}
       set={accounts.steamPassword}
       error={error}
+      dirty={username.trim() !== accounts.steamUsername || password !== ''}
+      pending={pending}
+      canSave={username.trim() !== '' && password !== ''}
+      saveLabel="Signing in …"
       onSubmit={() => void submit()}
-      actions={
-        <Button type="submit" disabled={pending || !username.trim() || !password}>
-          {pending ? 'Signing in …' : 'Save'}
-        </Button>
-      }
     >
-      <Field label="Account name">
+      <Field label="Account name" width="m">
         <input autoComplete="off" value={username} onChange={(event) => setUsername(event.target.value)} />
       </Field>
-      <Field label="Password">
+      <Field label="Password" width="m">
         <input
           type="password"
           autoComplete="off"
@@ -162,9 +183,15 @@ function SteamAccount({ accounts, onSaved }: AccountProps) {
 function ApiKey({ accounts, onSaved }: AccountProps) {
   const [key, setKey] = useState('');
   const { save, pending, error } = useSave(onSaved);
+  const confirm = useConfirm();
 
   const submit = async () => {
     if (await save({ steamApiKey: key.trim() }, 'Steam Web API key saved')) setKey('');
+  };
+  const remove = async () => {
+    if (await confirm({ title: 'Remove the Steam Web API key?', message: 'The Workshop search stops working.', action: 'Remove', danger: true })) {
+      await save({ steamApiKey: '' }, 'Steam Web API key removed');
+    }
   };
 
   return (
@@ -173,21 +200,14 @@ function ApiKey({ accounts, onSaved }: AccountProps) {
       help={<ApiKeyHelp />}
       set={accounts.steamApiKey}
       error={error}
+      dirty={key !== ''}
+      pending={pending}
+      canSave={key.trim() !== ''}
+      saveLabel="Checking …"
+      remove={accounts.steamApiKey ? { label: 'Remove key', onClick: () => void remove() } : undefined}
       onSubmit={() => void submit()}
-      actions={
-        <>
-          {accounts.steamApiKey && (
-            <Button variant="ghost-danger" disabled={pending} onClick={() => void save({ steamApiKey: '' }, 'Steam Web API key removed')}>
-              Remove
-            </Button>
-          )}
-          <Button type="submit" disabled={pending || !key.trim()}>
-            {pending ? 'Checking …' : 'Save'}
-          </Button>
-        </>
-      }
     >
-      <Field label={accounts.steamApiKey ? 'New key' : 'Key'}>
+      <Field label={accounts.steamApiKey ? 'New key' : 'Key'} width="l">
         <input className="mono" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)} />
       </Field>
     </AccountForm>
@@ -197,9 +217,15 @@ function ApiKey({ accounts, onSaved }: AccountProps) {
 function AdminPassword({ accounts, onSaved }: AccountProps) {
   const [password, setPassword] = useState('');
   const { save, pending, error } = useSave(onSaved);
+  const confirm = useConfirm();
 
   const submit = async () => {
     if (await save({ adminPassword: password }, 'Admin password saved')) setPassword('');
+  };
+  const remove = async () => {
+    if (await confirm({ title: 'Remove the admin password?', message: 'Nobody can log in as admin in game.', action: 'Remove', danger: true })) {
+      await save({ adminPassword: '' }, 'Admin password removed');
+    }
   };
 
   return (
@@ -212,21 +238,14 @@ function AdminPassword({ accounts, onSaved }: AccountProps) {
       }
       set={accounts.adminPassword}
       error={error}
+      dirty={password !== ''}
+      pending={pending}
+      canSave={password !== ''}
+      saveLabel="Saving …"
+      remove={accounts.adminPassword ? { label: 'Remove password', onClick: () => void remove() } : undefined}
       onSubmit={() => void submit()}
-      actions={
-        <>
-          {accounts.adminPassword && (
-            <Button variant="ghost-danger" disabled={pending} onClick={() => void save({ adminPassword: '' }, 'Admin password removed')}>
-              Remove
-            </Button>
-          )}
-          <Button type="submit" disabled={pending || !password}>
-            Save
-          </Button>
-        </>
-      }
     >
-      <Field label={accounts.adminPassword ? 'New password' : 'Password'}>
+      <Field label={accounts.adminPassword ? 'New password' : 'Password'} width="m">
         <input type="password" autoComplete="off" value={password} onChange={(event) => setPassword(event.target.value)} />
       </Field>
     </AccountForm>
@@ -261,22 +280,50 @@ function ManagerPassword({ accounts, onSaved }: AccountProps) {
     <AccountForm
       title="Manager password"
       error={error}
+      dirty={current !== '' || next !== '' || repeat !== ''}
+      pending={pending}
+      canSave={current !== '' && next.length >= MIN_PASSWORD_LENGTH && next === repeat}
+      saveLabel="Saving …"
       onSubmit={() => void submit()}
-      actions={
-        <Button type="submit" disabled={pending || !current || next.length < MIN_PASSWORD_LENGTH || next !== repeat}>
-          Save
-        </Button>
-      }
     >
-      <Field label="Current password">
+      <Field label="Current password" width="m">
         <input type="password" autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} />
       </Field>
-      <Field label="New password" help={`At least ${MIN_PASSWORD_LENGTH} characters.`}>
+      <Field label="New password" help={`At least ${MIN_PASSWORD_LENGTH} characters.`} width="m">
         <input type="password" autoComplete="new-password" value={next} onChange={(event) => setNext(event.target.value)} />
       </Field>
-      <Field label="New password again" error={repeat !== '' && repeat !== next && 'The passwords do not match.'}>
+      <Field label="New password again" error={repeat !== '' && repeat !== next && 'The passwords do not match.'} width="m">
         <input type="password" autoComplete="new-password" value={repeat} onChange={(event) => setRepeat(event.target.value)} />
       </Field>
     </AccountForm>
+  );
+}
+
+/** Ends every session, in every browser, this one included. */
+function Sessions() {
+  const confirm = useConfirm();
+  const confirmDiscard = useConfirmDiscard();
+  const signedOut = useSignedOut();
+  const { run, pending } = useAction();
+
+  const signOutEverywhere = async () => {
+    const confirmed = await confirm({
+      title: 'Sign out everywhere?',
+      message: 'Every browser is signed out, this one too.',
+      action: 'Sign out everywhere',
+      danger: true,
+    });
+    if (confirmed && (await confirmDiscard()) && (await run(api.logoutEverywhere))) signedOut();
+  };
+
+  return (
+    <Card title="Sessions" icon={KeyIcon}>
+      <div className="row">
+        <Button variant="danger" disabled={pending} onClick={() => void signOutEverywhere()}>
+          Sign out everywhere
+        </Button>
+        <Help>Ends the sessions of all browsers, for example after signing in on a computer that is not yours.</Help>
+      </div>
+    </Card>
   );
 }

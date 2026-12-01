@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from '../config/schema.js';
+import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from '../config/defaults.js';
 import { renderServerCfg } from '../server/cfg.js';
 import { parseSettings, renderSettings } from './settings.js';
 

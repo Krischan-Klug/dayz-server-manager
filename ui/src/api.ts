@@ -6,16 +6,17 @@ import type {
   Checks,
   ConfigFile,
   ConfigPackage,
-  ContentConfig,
+  ConfigState,
+  ContentSave,
   CrashReport,
   EconomyOverview,
   FileComparison,
-  InstanceConfig,
+  InstanceSave,
+  KickRequest,
   PackagePreview,
   RestartPlan,
   RestoreRequest,
   ServerAction,
-  ServerConfig,
   ServerEvent,
   Session,
   SetupInfo,
@@ -39,6 +40,9 @@ export class ApiError extends Error {
     super(message);
   }
 }
+
+/** A save refused because the config changed since it was loaded. */
+export const isStale = (error: unknown) => error instanceof ApiError && error.status === 409 && error.body?.stale === true;
 
 async function send<T>(method: string, url: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`/api${url}`, { method, ...init });
@@ -70,6 +74,7 @@ export const api = {
   session: () => request<Session>('GET', '/session'),
   login: (password: string) => request('POST', '/login', { password }),
   logout: () => request('POST', '/logout'),
+  logoutEverywhere: () => request('POST', '/logout/all'),
 
   setupInfo: () => request<SetupInfo>('GET', '/setup'),
   setup: (setup: SetupRequest) => request('POST', '/setup', setup),
@@ -78,7 +83,8 @@ export const api = {
   accounts: () => request<Accounts>('GET', '/accounts'),
   updateAccounts: (update: AccountsUpdate) => request<Accounts>('PUT', '/accounts', update),
 
-  status: () => request<Status>('GET', '/status'),
+  /** Gives up after a few seconds, so a manager that hangs counts as unreachable */
+  status: () => send<Status>('GET', '/status', { signal: AbortSignal.timeout(5000) }),
   action: (action: ServerAction) => request('POST', `/server/${action}`),
   planRestart: (minutes: number) => request<{ restart: RestartPlan | null }>('POST', '/restart/plan', { minutes }),
   cancelRestart: () => request('DELETE', '/restart/plan'),
@@ -88,11 +94,13 @@ export const api = {
   testNotification: () => request<{ ok: boolean; error: string | null }>('POST', '/notifications/test'),
   rcon: (command: string) => request<{ response: string }>('POST', '/rcon', { command }),
   say: (message: string) => request('POST', '/say', { message }),
-  kick: (id: number, reason: string) => request('POST', `/players/${id}/kick`, { reason }),
+  /** Refused with 409 when the slot no longer holds the player with this GUID */
+  kick: (id: number, kick: KickRequest) => request('POST', `/players/${id}/kick`, kick),
 
-  config: () => request<ServerConfig>('GET', '/config'),
-  saveInstance: (instance: InstanceConfig) => request<ServerConfig>('PUT', '/config/instance', instance),
-  saveContent: (content: ContentConfig) => request<ServerConfig>('PUT', '/config/content', content),
+  config: () => request<ConfigState>('GET', '/config'),
+  /** Refused with 409 and `stale` when the file changed since `revision` */
+  saveInstance: (save: InstanceSave) => request<ConfigState>('PUT', '/config/instance', save),
+  saveContent: (save: ContentSave) => request<ConfigState>('PUT', '/config/content', save),
   missions: () => request<string[]>('GET', '/missions'),
   resolveMod: (input: string) => request<{ items: WorkshopItem[] }>('POST', '/mods/resolve', { input }),
   searchWorkshop: (text: string, page: number) =>

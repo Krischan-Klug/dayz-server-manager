@@ -16,6 +16,7 @@ import { buildApp } from './app.js';
 import { Auth } from './auth.js';
 
 const GOOD_KEY = 'test-key-accepted';
+const PLAYER_GUID = '0123456789abcdef0123456789abcdef';
 
 const SETUP: SetupRequest = {
   steamUsername: 'steam_user',
@@ -37,7 +38,19 @@ function manager(envPassword = '', secureCookies = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-'));
   const secrets = new SecretStore(path.join(dir, 'secrets.json'), envPassword);
   const store = new ConfigStore(path.join(dir, 'instance.yaml'), path.join(dir, 'content/content.yaml'));
-  const server = { installed: false, busy: false, state: 'stopped', restartNotes: 0, markRestartNeeded: () => server.restartNotes++ };
+  const rcon: string[] = [];
+  const server = {
+    installed: false,
+    busy: false,
+    state: 'stopped',
+    restartNotes: 0,
+    markRestartNeeded: () => server.restartNotes++,
+    /** Answers `players` with one player in slot 0 */
+    command: async (command: string) => {
+      rcon.push(command);
+      return command === 'players' ? `0   10.0.0.5:2304    42   ${PLAYER_GUID}(OK) Survivor` : '';
+    },
+  };
   const steamChecks: string[] = [];
   const actions: ServerAction[] = [];
   const logs = new LogBus();
@@ -99,7 +112,7 @@ function manager(envPassword = '', secureCookies = false) {
   };
   const login = async (password: string, from?: string) => (await call('POST', '/api/login', { password }, { from })).cookie;
 
-  return { app, dir, secrets, store, server, steamChecks, actions, crashes, logs, call, login, failSteam: (message: string | null) => (steamFailure = message) };
+  return { app, dir, secrets, store, server, rcon, steamChecks, actions, crashes, logs, call, login, failSteam: (message: string | null) => (steamFailure = message) };
 }
 
 /** A manager that is set up, with a session. */
@@ -206,15 +219,18 @@ describe('accounts', () => {
   it('notes the changes that only the next start applies', async () => {
     const { call, cookie, server, store } = await setUp();
     const { instance, content } = store.load();
+    const saveInstance = (changed: object) =>
+      call('PUT', '/api/config/instance', { revision: store.load().revisions.instance, instance: changed }, cookie);
+    const saveContent = (changed: object) => call('PUT', '/api/config/content', { revision: store.load().revisions.content, content: changed }, cookie);
 
-    await call('PUT', '/api/config/instance', { ...instance, restart: { ...instance.restart, times: ['06:00'] } }, cookie);
-    await call('PUT', '/api/config/content', content, cookie);
+    await saveInstance({ ...instance, restart: { ...instance.restart, times: ['06:00'] } });
+    await saveContent(content);
     await call('PUT', '/api/accounts', { steamApiKey: GOOD_KEY }, cookie);
     await call('PUT', '/api/accounts', { adminPassword: 'admin-pass-1' }, cookie);
     expect(server.restartNotes).toBe(0);
 
-    await call('PUT', '/api/config/instance', { ...instance, maxPlayers: 10 }, cookie);
-    await call('PUT', '/api/config/content', { ...content, mission: 'empty.sahrani' }, cookie);
+    await saveInstance({ ...instance, maxPlayers: 10 });
+    await saveContent({ ...content, mission: 'empty.sahrani' });
     await call('PUT', '/api/accounts', { adminPassword: 'admin-pass-2' }, cookie);
     expect(server.restartNotes).toBe(3);
   });
@@ -317,10 +333,47 @@ describe('HTTP hardening', () => {
   it('limits request bodies, small where no session is needed', async () => {
     const { call, cookie, store } = await setUp();
     expect((await call('POST', '/api/login', { password: 'x'.repeat(20_000) })).status).toBe(413);
-    const { instance } = store.load();
-    expect((await call('PUT', '/api/config/instance', { ...instance, name: 'x'.repeat(2_000_000) }, cookie)).status).toBe(413);
+    const { instance, revisions } = store.load();
+    const large = { revision: revisions.instance, instance: { ...instance, name: 'x'.repeat(2_000_000) } };
+    expect((await call('PUT', '/api/config/instance', large, cookie)).status).toBe(413);
     // A large config file still fits.
     expect((await call('PUT', '/api/files/content?path=profiles/big.txt', { content: 'x'.repeat(3_000_000) }, cookie)).status).toBe(200);
+  });
+});
+
+describe('config saves', () => {
+  it('refuses a save based on an outdated revision', async () => {
+    const { call, cookie, store, dir } = await setUp();
+    const { instance, content, revisions } = store.load();
+
+    expect((await call('PUT', '/api/config/instance', instance, cookie)).status).toBe(400);
+    const saved = await call('PUT', '/api/config/instance', { revision: revisions.instance, instance: { ...instance, name: 'First' } }, cookie);
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({ instance: { name: 'First' }, revisions: { content: revisions.content } });
+    expect((saved.body as { revisions: typeof revisions }).revisions.instance).not.toBe(revisions.instance);
+
+    // A second browser still holds the first revision.
+    const stale = await call('PUT', '/api/config/instance', { revision: revisions.instance, instance: { ...instance, name: 'Second' } }, cookie);
+    expect(stale).toMatchObject({ status: 409, body: { stale: true } });
+    expect(store.load().instance.name).toBe('First');
+
+    // An edit on disk counts as well.
+    fs.appendFileSync(path.join(dir, 'content/content.yaml'), '# edited by hand\n');
+    expect((await call('PUT', '/api/config/content', { revision: revisions.content, content }, cookie)).status).toBe(409);
+    expect((await call('PUT', '/api/config/content', { revision: store.load().revisions.content, content }, cookie)).status).toBe(200);
+  });
+});
+
+describe('kick', () => {
+  it('kicks only the player the slot still holds', async () => {
+    const { call, cookie, rcon } = await setUp();
+    expect(await call('POST', '/api/players/0/kick', { guid: 'another-guid', reason: 'x' }, cookie)).toMatchObject({ status: 409 });
+    expect(await call('POST', '/api/players/1/kick', { guid: PLAYER_GUID }, cookie)).toMatchObject({ status: 409 });
+    expect(rcon).toEqual(['players', 'players']);
+
+    expect((await call('POST', '/api/players/0/kick', { guid: PLAYER_GUID, reason: ' Rule 3 ' }, cookie)).status).toBe(200);
+    expect(rcon.at(-1)).toBe('kick 0 Rule 3');
+    expect((await call('POST', '/api/players/0/kick', { reason: 'x' }, cookie)).status).toBe(400);
   });
 });
 

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../../api';
-import { Badge, Banner, Button, Card, Empty, formatBytes, formatCount, formatDate, Loading } from '../../components';
+import { Badge, Button, Card, Empty, formatBytes, formatCount, formatDate, Loading, RetryBanner } from '../../components';
 import { useLoad } from '../../hooks';
 import { PlusIcon, SearchIcon } from '../../icons';
 
@@ -22,9 +22,9 @@ export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
   const [input, setInput] = useState('');
   const [search, setSearch] = useState({ text: '', page: 1 });
   const key = `${search.page}:${search.text}`;
-  const { data, error } = useLoad(async () => ({ key, result: await api.searchWorkshop(search.text, search.page) }), undefined, key);
+  const { data, error, reload } = useLoad(async () => ({ key, result: await api.searchWorkshop(search.text, search.page) }), undefined, key);
+  const retry = error && <RetryBanner error={error} onRetry={() => void reload()} />;
 
-  if (error && !data) return <Banner kind="error">{error}</Banner>;
   if (!data || !data.result.configured) {
     return (
       <Card title="Steam Workshop" icon={SearchIcon}>
@@ -33,7 +33,7 @@ export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
             Searching needs a Steam Web API key. <a href="#/config/accounts">Add one</a>
           </Empty>
         ) : (
-          <Loading />
+          retry || <Loading />
         )}
       </Card>
     );
@@ -63,7 +63,7 @@ export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
           Search
         </Button>
       </form>
-      {error && <Banner kind="error">{error}</Banner>}
+      {retry}
 
       {items.length === 0 ? (
         <Empty>No results</Empty>

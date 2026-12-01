@@ -1,9 +1,10 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState } from 'react';
 import type { EconomyFile, EconomyGroup, VanillaReport } from '../../../../src/shared/types';
 import { api } from '../../api';
-import { Badge, Banner, Button, Card, Empty, Loading, plural } from '../../components';
+import { Badge, Button, Card, Chip, Empty, Loading, plural, RetryBanner } from '../../components';
 import { useConfirm } from '../../confirm';
-import { replaceRouteQuery, useAction, useLoad, useRouteQuery } from '../../hooks';
+import { useAction, useLoad } from '../../hooks';
+import { replaceRouteQuery, useRouteQuery } from '../../navigation';
 import { ChestIcon, PlusIcon, UploadIcon } from '../../icons';
 
 type Reload = () => Promise<void>;
@@ -42,15 +43,9 @@ function GroupName({ group }: { group: EconomyGroup }) {
 export function Economy() {
   const { data, error, reload } = useLoad(load);
   const [filters, setFilters] = useFilters();
+  const retry = error && <RetryBanner error={error} onRetry={() => void reload()} />;
 
-  if (error) return <Banner kind="error">{error}</Banner>;
-  if (!data) {
-    return (
-      <Card>
-        <Loading />
-      </Card>
-    );
-  }
+  if (!data) return <Card>{retry || <Loading />}</Card>;
   const { overview, vanilla } = data;
   const { groups, files } = overview;
 
@@ -68,21 +63,17 @@ export function Economy() {
 
   return (
     <div className="stack">
+      {retry}
       <Card title="Economy files" icon={ChestIcon}>
         <div className="filters">
           <span className="field-label">Group</span>
           <div className="chips">
-            <Chip on={!group} count={files.length} onClick={() => setFilters({ group: null })}>
-              All
+            <Chip on={!group} onClick={() => setFilters({ group: null })}>
+              All <Count value={files.length} />
             </Chip>
             {groups.map((candidate) => (
-              <Chip
-                key={candidate.folder}
-                on={candidate === group}
-                count={count((file) => file.folder === candidate.folder)}
-                onClick={() => setFilters({ group: candidate.folder })}
-              >
-                <GroupName group={candidate} />
+              <Chip key={candidate.folder} on={candidate === group} onClick={() => setFilters({ group: candidate.folder })}>
+                <GroupName group={candidate} /> <Count value={count((file) => file.folder === candidate.folder)} />
               </Chip>
             ))}
           </div>
@@ -91,17 +82,12 @@ export function Economy() {
             <>
               <span className="field-label">Loaded as</span>
               <div className="chips">
-                <Chip on={!type} count={files.length} onClick={() => setFilters({ type: null })}>
-                  All
+                <Chip on={!type} onClick={() => setFilters({ type: null })}>
+                  All <Count value={files.length} />
                 </Chip>
                 {types.map((candidate) => (
-                  <Chip
-                    key={candidate}
-                    on={candidate === type}
-                    count={count((file) => file.type === candidate)}
-                    onClick={() => setFilters({ type: candidate })}
-                  >
-                    {candidate}
+                  <Chip key={candidate} on={candidate === type} onClick={() => setFilters({ type: candidate })}>
+                    {candidate} <Count value={count((file) => file.type === candidate)} />
                   </Chip>
                 ))}
               </div>
@@ -151,14 +137,7 @@ export function Economy() {
   );
 }
 
-function Chip({ on, count, onClick, children }: { on: boolean; count: number; onClick: () => void; children: ReactNode }) {
-  return (
-    <button type="button" className={`chip tone-muted ${on ? 'on' : ''}`} aria-pressed={on} onClick={onClick}>
-      {children}
-      <span className="count">{count}</span>
-    </button>
-  );
-}
+const Count = ({ value }: { value: number }) => <span className="count">{value}</span>;
 
 /** "Add files" for a group's folder: uploads the selected XML files one by one. */
 function UploadButton({ folder, onAdded }: { folder: string | undefined; onAdded: Reload }) {

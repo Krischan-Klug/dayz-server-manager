@@ -1,8 +1,8 @@
 import type { ServerAction, Status } from '../../src/shared/types';
 import { api } from './api';
-import { Badge, Button, plural, ServerStatus } from './components';
+import { Badge, Button, plural, ServerStatus, viewOf } from './components';
 import { useConfirm } from './confirm';
-import { useAction, useRefreshStatus, useStatus } from './hooks';
+import { useAction, useReachable, useRefreshStatus, useStatus, useStatusOf } from './hooks';
 import { RestartIcon, StartIcon, StopIcon } from './icons';
 
 const QUESTIONS = {
@@ -30,20 +30,21 @@ function useServerAction() {
 
 export const isUp = (status: Status) => status.state === 'running' || status.state === 'starting';
 
-/** The server state and its actions, in the header of every page. */
+/** The server state and its actions, in the header of every page. Locked while the manager does not answer. */
 export function ServerControls() {
   const status = useStatus();
+  const reachable = useReachable();
   const { act, pending } = useServerAction();
-  if (!status) return <ServerStatus status={status} />;
+  if (!status) return <ServerStatus status={status} reachable={reachable} />;
 
-  const locked = pending || status.busy;
+  const locked = pending || status.busy || !reachable;
   const up = isUp(status);
 
   return (
     <div className="server-controls">
-      <ServerStatus status={status} />
+      <ServerStatus status={status} reachable={reachable} />
       {/* The Restart button next to it is the action that clears it. */}
-      {up && status.restartNeeded && (
+      {reachable && up && status.restartNeeded && (
         <Badge tone="warn" title="Saved changes apply with the next start">
           Restart needed
         </Badge>
@@ -68,6 +69,19 @@ export function ServerControls() {
           </Button>
         )}
       </div>
+    </div>
+  );
+}
+
+/** The one live region for the server state: it changes, and is announced, only when the state does. */
+export function StatusAnnouncer() {
+  const text = useStatusOf(({ status, reachable }) => {
+    if (!reachable) return viewOf(status, reachable).label;
+    return status ? `Server ${viewOf(status, reachable).label.toLowerCase()}` : '';
+  });
+  return (
+    <div className="sr-only" role="status">
+      {text}
     </div>
   );
 }

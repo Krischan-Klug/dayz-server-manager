@@ -3,6 +3,31 @@ import type { ContentConfig, InstanceConfig, ModRef, ServerConfig } from '../con
 
 export type { ContentConfig, InstanceConfig, ModRef, ServerConfig };
 
+/** The config with the revision of each of its two files. */
+export interface ConfigState extends ServerConfig {
+  revisions: { instance: string; content: string };
+}
+
+/**
+ * A save of one config file. `revision` is the one the change is based on; when the file changed
+ * since, the save is refused with 409 and `stale: true`.
+ */
+export interface InstanceSave {
+  revision: string;
+  instance: InstanceConfig;
+}
+
+export interface ContentSave {
+  revision: string;
+  content: ContentConfig;
+}
+
+/** Kicks the player in a slot, only while that slot still holds the player with this GUID. */
+export interface KickRequest {
+  guid: string;
+  reason: string;
+}
+
 export interface Session {
   authenticated: boolean;
   /** The setup wizard has not been finished yet */

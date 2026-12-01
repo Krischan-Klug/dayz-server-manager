@@ -1,28 +1,28 @@
-import { useEffect, useState } from 'react';
-import { EVENT_TYPES, type InstanceConfig } from '../../../../src/shared/types';
+import { useState } from 'react';
+import { DEFAULT_INSTANCE } from '../../../../src/config/defaults';
+import { restartMessage } from '../../../../src/shared/restart';
+import { EVENT_TYPES, type EventType } from '../../../../src/shared/types';
 import { api } from '../../api';
-import { Badge, Banner, Button, Card, Check, Field, Help, IconButton, Loading, SettingsForm } from '../../components';
-import { useAction, useLoad } from '../../hooks';
-import { BackupsIcon, BellIcon, DownloadIcon, PlusIcon, RestartIcon, ServerIcon, TrashIcon } from '../../icons';
-
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-/** The instance settings as a draft. A section edits its own fields and saves the whole of it. */
-function useInstance() {
-  const { data, setData } = useLoad(api.config);
-  const [draft, setDraft] = useState<InstanceConfig>();
-  const { run, pending } = useAction();
-
-  useEffect(() => {
-    if (data) setDraft(data.instance);
-  }, [data]);
-
-  const saved = data?.instance;
-  const patch = (changes: Partial<InstanceConfig>) => setDraft((current) => current && { ...current, ...changes });
-  const save = (instance: InstanceConfig) => run(async () => setData(await api.saveInstance(instance)), 'Saved');
-
-  return { saved, draft, patch, save, pending, dirty: !same(draft, saved) };
-}
+import {
+  Badge,
+  Banner,
+  Button,
+  Card,
+  Check,
+  Chip,
+  Field,
+  Fields,
+  FormSection,
+  IconButton,
+  Loading,
+  NumberInput,
+  numberError,
+  SettingsForm,
+  Toggle,
+} from '../../components';
+import { useAction, useConfig } from '../../hooks';
+import { BackupsIcon, BellIcon, DownloadIcon, PlusIcon, RestartIcon, TrashIcon } from '../../icons';
+import { useInstanceForm, type FormSpec } from './form';
 
 const LOADING = (
   <Card>
@@ -30,191 +30,356 @@ const LOADING = (
   </Card>
 );
 
-export function General() {
-  const { draft, patch, save, pending, dirty } = useInstance();
-  if (!draft) return LOADING;
+// --- Restarts ------------------------------------------------------------------
 
-  return (
-    <SettingsForm title="General" icon={ServerIcon} className="settings" dirty={dirty} pending={pending} onSave={() => void save(draft)}>
-      <div className="form-grid">
-        <Field label="Server name">
-          <input value={draft.name} onChange={(event) => patch({ name: event.target.value })} />
-        </Field>
-        <Field label="Max players">
-          <input type="number" min={1} max={127} value={draft.maxPlayers} onChange={(event) => patch({ maxPlayers: event.target.valueAsNumber })} />
-        </Field>
-        <Field label="Join password" help="Empty means anyone can join.">
-          <input autoComplete="off" value={draft.password} onChange={(event) => patch({ password: event.target.value })} />
-        </Field>
-        <Field label="Logs to keep" help="Logs and crash dumps of this many server starts are kept. Older ones are deleted before each start.">
-          <input type="number" min={1} value={draft.keepLogs} onChange={(event) => patch({ keepLogs: event.target.valueAsNumber })} />
-        </Field>
-      </div>
-      <Check
-        label={
-          <>
-            Start automatically
-            <Help>Starts the server whenever its container starts, for example after the host rebooted.</Help>
-          </>
-        }
-        checked={draft.autoStart}
-        onChange={(autoStart) => patch({ autoStart })}
-      />
-    </SettingsForm>
-  );
+interface RestartForm {
+  times: string[];
+  warnMinutes: number[];
+  message: string;
 }
 
-const minutesText = (minutes: number[]) => minutes.join(', ');
-const parseMinutes = (text: string) => text.split(/[,\s]+/).filter(Boolean).map(Number);
+/** Warning times offered with one click. */
+const COMMON_WARNINGS = [30, 15, 10, 5, 3, 1];
+/** Warnings further ahead than a day would never be sent. */
+const MAX_WARNING = 24 * 60;
+
+const descending = (values: number[]) => [...new Set(values)].sort((a, b) => b - a);
+
+function timesProblem(times: string[]): string | undefined {
+  if (times.some((time) => !time)) return 'Every row needs a time';
+  const twice = times.find((time, index) => times.indexOf(time) !== index);
+  return twice ? `${twice} is listed twice` : undefined;
+}
+
+const RESTART: FormSpec<RestartForm> = {
+  read: ({ restart }) => ({ times: restart.times, warnMinutes: restart.warnMinutes, message: restart.message }),
+  write: (form, instance) => ({
+    ...instance,
+    restart: { times: [...form.times].sort(), warnMinutes: descending(form.warnMinutes), message: form.message.trim() },
+  }),
+  problems: (form) => ({ times: timesProblem(form.times), message: form.message.trim() ? undefined : 'Required' }),
+};
+
+/** The next full hour six hours after the last time that is not taken yet. */
+function nextTime(times: string[]): string {
+  const last = times.findLast(Boolean);
+  let hour = last ? Number(last.split(':')[0]) + 6 : 12;
+  for (let tries = 0; tries < 24; tries++, hour++) {
+    const time = `${String(hour % 24).padStart(2, '0')}:00`;
+    if (!times.includes(time)) return time;
+  }
+  return '';
+}
 
 export function Restarts() {
-  const { saved, draft, patch, save, pending, dirty } = useInstance();
-  /** The warning minutes as typed, until saved */
-  const [warnings, setWarnings] = useState<string>();
-  if (!draft || !saved) return LOADING;
+  const form = useInstanceForm(RESTART);
+  const [other, setOther] = useState('');
+  const { draft, problems, patch } = form;
+  if (!draft) return LOADING;
 
-  const { restart } = draft;
-  const warnText = warnings ?? minutesText(saved.restart.warnMinutes);
-  const setTimes = (times: string[]) => patch({ restart: { ...restart, times } });
-
-  const submit = async () => {
-    if (await save({ ...draft, restart: { ...restart, warnMinutes: parseMinutes(warnText) } })) setWarnings(undefined);
+  const { times, warnMinutes, message } = draft;
+  const setTimes = (next: string[]) => patch({ times: next });
+  const toggleWarning = (minutes: number) =>
+    patch({ warnMinutes: warnMinutes.includes(minutes) ? warnMinutes.filter((other) => other !== minutes) : descending([...warnMinutes, minutes]) });
+  const otherProblem = other && (numberError(other, 1, MAX_WARNING) ?? (warnMinutes.includes(Number(other)) ? 'Already selected' : undefined));
+  const addOther = () => {
+    if (!other || otherProblem) return;
+    toggleWarning(Number(other));
+    setOther('');
   };
+  const offered = descending([...COMMON_WARNINGS, ...warnMinutes]);
+  const example = restartMessage(message, warnMinutes.at(-1) ?? 5, [{ kind: 'schedule' }]);
 
   return (
     <SettingsForm
       title="Restarts"
       icon={RestartIcon}
       className="settings"
-      dirty={dirty || warnText !== minutesText(saved.restart.warnMinutes)}
-      pending={pending}
-      onSave={() => void submit()}
+      dirty={form.dirty}
+      invalid={form.invalid}
+      pending={form.pending}
+      onSave={form.save}
+      onDiscard={form.discard}
     >
-      <div className="field">
-        <span className="field-label">Restart times</span>
-        <div className="time-list">
-          {restart.times.map((time, index) => (
-            <div className="time" key={index}>
+      <FormSection title="Times" help="Local time of the server. A time is skipped when the server started less than 30 minutes before it.">
+        {times.length === 0 && <p className="hint">No scheduled restarts</p>}
+        <ul className="time-list">
+          {times.map((time, index) => (
+            <li key={index}>
               <input
                 type="time"
                 aria-label={`Restart time ${index + 1}`}
+                aria-invalid={!time || times.indexOf(time) !== index ? true : undefined}
                 value={time}
-                onChange={(event) => setTimes(restart.times.map((other, at) => (at === index ? event.target.value : other)))}
+                onChange={(event) => setTimes(times.map((other, at) => (at === index ? event.target.value : other)))}
               />
-              <IconButton icon={TrashIcon} label={`Remove ${time}`} onClick={() => setTimes(restart.times.filter((_, at) => at !== index))} />
-            </div>
+              <IconButton icon={TrashIcon} label={`Remove ${time || 'this time'}`} onClick={() => setTimes(times.filter((_, at) => at !== index))} />
+            </li>
           ))}
-          <Button variant="ghost" icon={PlusIcon} onClick={() => setTimes([...restart.times, '12:00'])}>
+        </ul>
+        {problems.times && <span className="field-error">{problems.times}</span>}
+        <div>
+          <Button variant="ghost" icon={PlusIcon} onClick={() => setTimes([...times, nextTime(times)])}>
             Add time
           </Button>
         </div>
-      </div>
-      <div className="form-grid">
-        <Field label="Warnings (minutes before)" help="Comma separated, for example 15, 5, 1.">
-          <input className="mono" value={warnText} onChange={(event) => setWarnings(event.target.value)} />
+      </FormSection>
+
+      <FormSection title="Warnings" help="Minutes before a planned restart. Each one sends the message below in game.">
+        <div className="chips" role="group" aria-label="Warn this many minutes before">
+          {offered.map((minutes) => (
+            <Chip key={minutes} on={warnMinutes.includes(minutes)} onClick={() => toggleWarning(minutes)}>
+              {minutes} min
+            </Chip>
+          ))}
+        </div>
+        {warnMinutes.length === 0 && <p className="hint">No warnings</p>}
+        <div className="row add-value">
+          <Field label="Other" error={otherProblem} width="xs">
+            <NumberInput
+              value={other}
+              min={1}
+              max={MAX_WARNING}
+              unit="min"
+              onChange={setOther}
+              onKeyDown={(event) => {
+                // Enter adds the value instead of saving the form.
+                if (event.key !== 'Enter') return;
+                event.preventDefault();
+                addOther();
+              }}
+            />
+          </Field>
+          <Button disabled={!other || Boolean(otherProblem)} onClick={addOther}>
+            Add
+          </Button>
+        </div>
+      </FormSection>
+
+      <FormSection
+        title="Message"
+        help={
+          <>
+            <code>{'{minutes}'}</code> and <code>{'{reason}'}</code> are replaced.
+          </>
+        }
+      >
+        <Field label="Text" error={problems.message} width="l">
+          <input placeholder={DEFAULT_INSTANCE.restart.message} value={message} onChange={(event) => patch({ message: event.target.value })} />
         </Field>
-        <Field
-          label="Warning text"
-          help={
-            <>
-              <code>{'{minutes}'}</code> and <code>{'{reason}'}</code> are replaced.
-            </>
-          }
-        >
-          <input value={restart.message} onChange={(event) => patch({ restart: { ...restart, message: event.target.value } })} />
-        </Field>
-      </div>
+        <p className="preview">
+          <span className="hint">Players read</span>
+          <span>{example}</span>
+        </p>
+      </FormSection>
     </SettingsForm>
   );
 }
+
+// --- Updates -------------------------------------------------------------------
+
+interface UpdateForm {
+  game: boolean;
+  mods: boolean;
+  checkMinutes: string;
+  restartDelayMinutes: string;
+}
+
+const UPDATES: FormSpec<UpdateForm> = {
+  read: ({ updates }) => ({
+    game: updates.game,
+    mods: updates.mods,
+    checkMinutes: String(updates.checkMinutes),
+    restartDelayMinutes: String(updates.restartDelayMinutes),
+  }),
+  write: (form, instance) => ({
+    ...instance,
+    updates: { game: form.game, mods: form.mods, checkMinutes: Number(form.checkMinutes), restartDelayMinutes: Number(form.restartDelayMinutes) },
+  }),
+  problems: (form) => ({ checkMinutes: numberError(form.checkMinutes, 2), restartDelayMinutes: numberError(form.restartDelayMinutes, 0) }),
+};
 
 export function Updates() {
-  const { draft, patch, save, pending, dirty } = useInstance();
+  const form = useInstanceForm(UPDATES);
+  const { draft, problems, patch } = form;
   if (!draft) return LOADING;
-  const { updates } = draft;
-  const patchUpdates = (changes: Partial<InstanceConfig['updates']>) => patch({ updates: { ...updates, ...changes } });
+  const defaults = DEFAULT_INSTANCE.updates;
 
   return (
-    <SettingsForm title="Updates" icon={DownloadIcon} className="settings" dirty={dirty} pending={pending} onSave={() => void save(draft)}>
-      <div className="form-grid">
-        <Field label="Check every (minutes)">
-          <input type="number" min={2} value={updates.checkMinutes} onChange={(event) => patchUpdates({ checkMinutes: event.target.valueAsNumber })} />
+    <SettingsForm
+      title="Updates"
+      icon={DownloadIcon}
+      className="settings"
+      dirty={form.dirty}
+      invalid={form.invalid}
+      pending={form.pending}
+      onSave={form.save}
+      onDiscard={form.discard}
+    >
+      <FormSection title="Install automatically" help="Installed at every start, and a new release plans a restart. Otherwise updates are only reported.">
+        <Toggle label="Game updates" checked={draft.game} onChange={(game) => patch({ game })} />
+        <Toggle label="Mod updates" checked={draft.mods} onChange={(mods) => patch({ mods })} />
+      </FormSection>
+
+      <FormSection title="Timing">
+        <Fields>
+          <Field label="Check every" error={problems.checkMinutes} width="xs">
+            <NumberInput
+              value={draft.checkMinutes}
+              min={2}
+              unit="min"
+              placeholder={String(defaults.checkMinutes)}
+              onChange={(checkMinutes) => patch({ checkMinutes })}
+            />
+          </Field>
+          <Field label="Restart delay" help="Time between finding an update and the restart that installs it." error={problems.restartDelayMinutes} width="xs">
+            <NumberInput
+              value={draft.restartDelayMinutes}
+              min={0}
+              unit="min"
+              placeholder={String(defaults.restartDelayMinutes)}
+              onChange={(restartDelayMinutes) => patch({ restartDelayMinutes })}
+            />
+          </Field>
+        </Fields>
+      </FormSection>
+    </SettingsForm>
+  );
+}
+
+// --- Backups and logs ----------------------------------------------------------
+
+interface BackupForm {
+  onRestart: boolean;
+  keep: string;
+  keepLogs: string;
+}
+
+const BACKUPS: FormSpec<BackupForm> = {
+  read: ({ backup, keepLogs }) => ({ onRestart: backup.onRestart, keep: String(backup.keep), keepLogs: String(keepLogs) }),
+  write: (form, instance) => ({ ...instance, backup: { onRestart: form.onRestart, keep: Number(form.keep) }, keepLogs: Number(form.keepLogs) }),
+  problems: (form) => ({ keep: numberError(form.keep, 1), keepLogs: numberError(form.keepLogs, 1) }),
+};
+
+export function BackupsAndLogs() {
+  const form = useInstanceForm(BACKUPS);
+  const { draft, problems, patch } = form;
+  if (!draft) return LOADING;
+
+  return (
+    <SettingsForm
+      title="Backups and logs"
+      icon={BackupsIcon}
+      className="settings"
+      dirty={form.dirty}
+      invalid={form.invalid}
+      pending={form.pending}
+      onSave={form.save}
+      onDiscard={form.discard}
+    >
+      <FormSection title="World backups">
+        <Toggle label="Back up on every planned restart" checked={draft.onRestart} onChange={(onRestart) => patch({ onRestart })} />
+        <Field
+          label="Automatic backups to keep"
+          help="Counts the backups of planned restarts and those taken before a restore. Manual and uploaded backups stay until deleted."
+          error={problems.keep}
+          width="xs"
+        >
+          <NumberInput value={draft.keep} min={1} placeholder={String(DEFAULT_INSTANCE.backup.keep)} onChange={(keep) => patch({ keep })} />
         </Field>
-        <Field label="Restart delay (minutes)" help="Time between finding an update and the restart that installs it.">
-          <input
-            type="number"
-            min={0}
-            value={updates.restartDelayMinutes}
-            onChange={(event) => patchUpdates({ restartDelayMinutes: event.target.valueAsNumber })}
+      </FormSection>
+
+      <FormSection title="Logs">
+        <Field
+          label="Logs to keep"
+          help="Logs and crash dumps of this many server starts, per kind of file. Older ones are deleted before each start."
+          error={problems.keepLogs}
+          width="xs"
+        >
+          <NumberInput
+            value={draft.keepLogs}
+            min={1}
+            unit="starts"
+            placeholder={String(DEFAULT_INSTANCE.keepLogs)}
+            onChange={(keepLogs) => patch({ keepLogs })}
           />
         </Field>
-      </div>
-      <fieldset className="checks">
-        <legend className="field-label">
-          Install automatically
-          <Help>Installed at every start, and a new release plans a restart. Otherwise updates are only reported.</Help>
-        </legend>
-        <Check label="Game updates" checked={updates.game} onChange={(game) => patchUpdates({ game })} />
-        <Check label="Mod updates" checked={updates.mods} onChange={(mods) => patchUpdates({ mods })} />
-      </fieldset>
+      </FormSection>
     </SettingsForm>
   );
 }
 
-export function Backups() {
-  const { draft, patch, save, pending, dirty } = useInstance();
-  if (!draft) return LOADING;
-  const { backup } = draft;
+// --- Notifications -------------------------------------------------------------
 
-  return (
-    <SettingsForm title="Backups" icon={BackupsIcon} className="settings" dirty={dirty} pending={pending} onSave={() => void save(draft)}>
-      <div className="form-grid">
-        <Field label="Automatic backups to keep" help="Counts the backups of planned restarts and those taken before a restore. Manual and uploaded backups stay until deleted.">
-          <input type="number" min={1} value={backup.keep} onChange={(event) => patch({ backup: { ...backup, keep: event.target.valueAsNumber } })} />
-        </Field>
-      </div>
-      <Check
-        label="Back up on every planned restart"
-        checked={backup.onRestart}
-        onChange={(onRestart) => patch({ backup: { ...backup, onRestart } })}
-      />
-    </SettingsForm>
-  );
+interface NotificationForm {
+  discordWebhook: string;
+  events: EventType[];
 }
+
+function webhookProblem(url: string): string | undefined {
+  if (!url) return undefined;
+  return URL.canParse(url) && /^https?:$/.test(new URL(url).protocol) ? undefined : 'Expected a web address starting with https://';
+}
+
+const NOTIFICATIONS: FormSpec<NotificationForm> = {
+  read: ({ notifications }) => ({ discordWebhook: notifications.discordWebhook, events: notifications.events }),
+  write: (form, instance) => ({ ...instance, notifications: { discordWebhook: form.discordWebhook.trim(), events: form.events } }),
+  problems: (form) => ({ discordWebhook: webhookProblem(form.discordWebhook.trim()) }),
+};
 
 export function Notifications() {
-  const { saved, draft, patch, save, pending, dirty } = useInstance();
-  if (!draft || !saved) return LOADING;
-  const { notifications } = draft;
-  const patchNotifications = (changes: Partial<InstanceConfig['notifications']>) =>
-    patch({ notifications: { ...notifications, ...changes } });
+  const form = useInstanceForm(NOTIFICATIONS);
+  const { config } = useConfig();
+  const { draft, problems, patch } = form;
+  if (!draft || !config) return LOADING;
+  const saved = config.instance.notifications.discordWebhook;
 
   return (
-    <SettingsForm title="Notifications" icon={BellIcon} className="settings" dirty={dirty} pending={pending} onSave={() => void save(draft)}>
-      <Field
-        label="Discord webhook URL"
-        help="Empty turns notifications off. Discord creates one under the channel's settings → Integrations → Webhooks."
-      >
-        <input type="url" value={notifications.discordWebhook} onChange={(event) => patchNotifications({ discordWebhook: event.target.value.trim() })} />
-      </Field>
-      <fieldset className="checks">
-        <legend className="field-label">Events</legend>
-        {EVENT_TYPES.map((type) => (
-          <Check
-            key={type}
-            label={type}
-            checked={notifications.events.includes(type)}
-            onChange={(checked) =>
-              patchNotifications({
-                events: checked
-                  ? EVENT_TYPES.filter((other) => other === type || notifications.events.includes(other))
-                  : notifications.events.filter((other) => other !== type),
-              })
-            }
+    <SettingsForm
+      title="Notifications"
+      icon={BellIcon}
+      className="settings"
+      dirty={form.dirty}
+      invalid={form.invalid}
+      pending={form.pending}
+      onSave={form.save}
+      onDiscard={form.discard}
+    >
+      <FormSection title="Discord">
+        <Field
+          label="Webhook URL"
+          help="Empty turns notifications off. Discord creates one under the channel's settings → Integrations → Webhooks."
+          error={problems.discordWebhook}
+          width="l"
+        >
+          <input
+            type="url"
+            placeholder="https://discord.com/api/webhooks/…"
+            value={draft.discordWebhook}
+            onChange={(event) => patch({ discordWebhook: event.target.value })}
           />
-        ))}
-      </fieldset>
-      <NotificationTest webhook={saved.notifications.discordWebhook} changed={notifications.discordWebhook !== saved.notifications.discordWebhook} />
+        </Field>
+        <NotificationTest webhook={saved} changed={draft.discordWebhook.trim() !== saved} />
+      </FormSection>
+
+      <FormSection title="Events">
+        <fieldset className="checks" aria-label="Events to send">
+          {EVENT_TYPES.map((type) => (
+            <Check
+              key={type}
+              label={type}
+              checked={draft.events.includes(type)}
+              onChange={(checked) =>
+                patch({
+                  events: checked
+                    ? EVENT_TYPES.filter((other) => other === type || draft.events.includes(other))
+                    : draft.events.filter((other) => other !== type),
+                })
+              }
+            />
+          ))}
+        </fieldset>
+      </FormSection>
     </SettingsForm>
   );
 }
