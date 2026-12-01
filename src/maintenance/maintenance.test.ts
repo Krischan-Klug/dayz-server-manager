@@ -251,7 +251,7 @@ describe('Maintenance', () => {
   });
 
   it('does not plan the same update again after it failed to install, but a newer one', async () => {
-    const { steam, server, maintenance, advance, events } = setup();
+    const { steam, server, maintenance, advance, events, logs } = setup();
     server.players = 0;
     steam.latest = '101';
     await maintenance.checkUpdates();
@@ -262,11 +262,33 @@ describe('Maintenance', () => {
     await maintenance.checkUpdates();
     expect(maintenance.status().restart).toBeNull();
     expect(maintenance.updates().game).toMatchObject({ available: true, held: 'Update to build 101 did not install' });
-    expect(events).toContain('update-failed: Update to build 101 did not install');
+    // Logged; the event for a failed update comes from the controller alone.
+    expect(logs).toContain('Update to build 101 did not install');
+    expect(events.filter((event) => event.startsWith('update-failed'))).toEqual([]);
 
     steam.latest = '102';
     await maintenance.checkUpdates();
     expect(maintenance.status().restart?.reasons).toEqual([{ kind: 'game', build: '102' }]);
+  });
+
+  it('plans an update again when its restart failed before the server stopped', async () => {
+    const { steam, server, maintenance, advance } = setup();
+    server.players = 0;
+    steam.latest = '101';
+    const restart = server.restart.bind(server);
+    // The stop fails: the server keeps running as it was.
+    server.restart = async (options) => {
+      server.restarts.push(options);
+      throw new Error('The server did not stop');
+    };
+    await maintenance.checkUpdates();
+    await advance(0);
+    expect(server.restarts).toHaveLength(1);
+    expect(maintenance.updates().game.held).toBeNull();
+
+    server.restart = restart;
+    await maintenance.checkUpdates();
+    expect(maintenance.status().restart?.reasons).toEqual([{ kind: 'game', build: '101' }]);
   });
 
   it('plans no restart for a mod that is not downloaded yet, but applies it on request', async () => {

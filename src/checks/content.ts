@@ -3,17 +3,7 @@ import type { ContentConfig } from '../config/schema.js';
 import { fileKind, parseCeFolders } from '../economy/core.js';
 import { blocks, withoutComments, xmlError } from '../economy/xml.js';
 import type { Finding } from '../shared/types.js';
-
-function jsonError(text: string): { line?: number; message: string } | null {
-  try {
-    JSON.parse(text);
-    return null;
-  } catch (error) {
-    const message = (error as Error).message.replace(/\s+/g, ' ');
-    const line = /line (\d+)/.exec(message)?.[1];
-    return { line: line ? Number(line) : undefined, message };
-  }
-}
+import { syntaxError } from './syntax.js';
 
 /**
  * Syntax of every XML and JSON file the server runs with, in the mission and in profiles/.
@@ -21,12 +11,10 @@ function jsonError(text: string): { line?: number; message: string } | null {
  */
 function checkSyntax(files: ConfigFiles): Finding[] {
   return files.list().flatMap((file): Finding[] => {
-    const extension = file.path.split('.').pop()?.toLowerCase();
-    if (!file.editable || (extension !== 'xml' && extension !== 'json')) return [];
-    const text = files.effective(file.path) ?? '';
-    const problem = extension === 'xml' ? xmlError(text) : jsonError(text);
+    if (!file.editable) return [];
+    const problem = syntaxError(file.path, files.effective(file.path) ?? '');
     if (!problem) return [];
-    return [{ severity: 'error', file: file.path, line: problem.line, message: `Invalid ${extension.toUpperCase()}: ${problem.message}` }];
+    return [{ severity: 'error', file: file.path, line: problem.line, message: `Invalid ${problem.kind}: ${problem.message}` }];
   });
 }
 

@@ -11,14 +11,18 @@ const RUNTIME_FOLDER = /^storage_/;
 const MISSIONS = 'mpmissions';
 const PROFILES = 'profiles';
 
-/** Relative posix paths of all files below `root`. */
+/** Relative posix paths of all files below `root`. Symbolic links are left out, also links to folders. */
 export function walk(root: string): string[] {
-  if (!fs.existsSync(root)) return [];
-  return fs
-    .readdirSync(root, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'))
-    .sort();
+  const found: string[] = [];
+  const visit = (dir: string, prefix: string) => {
+    for (const name of fs.readdirSync(dir)) {
+      const stat = fs.lstatSync(path.join(dir, name));
+      if (stat.isFile()) found.push(`${prefix}${name}`);
+      else if (stat.isDirectory()) visit(path.join(dir, name), `${prefix}${name}/`);
+    }
+  };
+  if (fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) visit(root, '');
+  return found.sort();
 }
 
 /** Joins a user-supplied relative path and refuses anything that leaves `root`. */
@@ -27,6 +31,37 @@ export function resolveInside(root: string, relative: string): string {
   const full = path.resolve(base, relative);
   if (!full.startsWith(base + path.sep)) throw new HttpError(400, 'Invalid path');
   return full;
+}
+
+/**
+ * `resolveInside`, and refuses a path that leads through a symbolic link below `root`. The game
+ * can create links in the server folder; following one would read, replace or delete a file
+ * elsewhere. Checked on the deepest part of the path that exists. `root` itself may be a link.
+ */
+export function resolveWithoutLinks(root: string, relative: string): string {
+  const file = resolveInside(root, relative);
+  const base = path.resolve(root);
+  let existing = file;
+  while (existing !== base && !fs.lstatSync(existing, { throwIfNoEntry: false })) existing = path.dirname(existing);
+  if (existing === base) return file;
+  const real = (target: string) => {
+    try {
+      return fs.realpathSync(target);
+    } catch {
+      return null;
+    }
+  };
+  if (real(existing) !== path.join(real(base) ?? base, path.relative(base, existing))) {
+    throw new HttpError(400, `${relative}: symbolic links are not followed`);
+  }
+  return file;
+}
+
+/** Writes a file by replacing it, so a link planted in its place is replaced rather than followed. */
+function replaceFile(file: string, content: string): void {
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, content);
+  fs.renameSync(temp, file);
 }
 
 /** Deletes a file and the folders this leaves empty, up to but not including `root`. */
@@ -93,7 +128,7 @@ export class ConfigFiles {
   private locate(relative: string): string | null {
     const { path: clean, inMission } = this.area(relative);
     const roots = inMission ? [this.dir, this.serverDir] : [this.serverDir];
-    return roots.map((root) => resolveInside(root, clean)).find((candidate) => fs.existsSync(candidate)) ?? null;
+    return roots.map((root) => resolveWithoutLinks(root, clean)).find((candidate) => fs.existsSync(candidate)) ?? null;
   }
 
   /** The visible profiles/ files on the server. */
@@ -128,7 +163,7 @@ export class ConfigFiles {
   /** Mission files go into the content, profiles/ files straight onto the server. */
   write(relative: string, content: string): void {
     const { path: clean, inMission } = this.area(relative);
-    const file = resolveInside(inMission ? this.dir : this.serverDir, clean);
+    const file = resolveWithoutLinks(inMission ? this.dir : this.serverDir, clean);
     if (!isEditable(file, Buffer.byteLength(content))) throw new HttpError(400, 'File type or size not allowed');
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, content);
@@ -143,7 +178,7 @@ export class ConfigFiles {
     const { path: clean, inMission } = this.area(relative);
     let existed = false;
     for (const root of inMission ? [this.dir, this.serverDir] : [this.serverDir]) {
-      const file = resolveInside(root, clean);
+      const file = resolveWithoutLinks(root, clean);
       existed ||= fs.existsSync(file);
       removeFile(root, file);
     }
@@ -158,7 +193,7 @@ export class ConfigFiles {
 
   /** Text of a file in the installation, as SteamCMD put it there, or null. Any mission, for comparisons. */
   installed(relative: string): string | null {
-    const file = resolveInside(this.serverDir, relative);
+    const file = resolveWithoutLinks(this.serverDir, relative);
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
   }
 
@@ -198,24 +233,47 @@ export class ConfigFiles {
     if (!source) throw new HttpError(404, `${from}: file not found`);
     const { path: target, inMission } = this.area(to);
     if (!inMission) throw new HttpError(400, `${to}: not a mission file`);
-    copyFile(source, resolveInside(this.dir, target));
+    copyFile(source, resolveWithoutLinks(this.dir, target));
     this.removeIfPresent(from);
   }
 
   /** Copies the content's mission files over the installation and deletes those a previous apply left behind. */
   apply(): { copied: number; removed: number } {
     const files = filesIn(this.dir, MISSIONS);
-    for (const relative of files) copyFile(path.join(this.dir, relative), path.join(this.serverDir, relative));
+    for (const relative of files) copyFile(path.join(this.dir, relative), resolveWithoutLinks(this.serverDir, relative));
 
-    const previous: string[] = fs.existsSync(this.manifestFile)
-      ? (JSON.parse(fs.readFileSync(this.manifestFile, 'utf8')) as string[])
-      : [];
     const current = new Set(files);
-    const stale = previous.filter((relative) => !current.has(relative));
-    for (const relative of stale) removeFile(this.serverDir, path.join(this.serverDir, relative));
-    fs.writeFileSync(this.manifestFile, JSON.stringify(files));
+    let removed = 0;
+    for (const relative of this.previouslyApplied()) {
+      if (current.has(relative)) continue;
+      const file = this.staleFile(relative);
+      if (!file) continue;
+      removeFile(this.serverDir, file);
+      removed++;
+    }
+    replaceFile(this.manifestFile, JSON.stringify(files));
 
-    return { copied: files.length, removed: stale.length };
+    return { copied: files.length, removed };
+  }
+
+  /** The paths the last `apply` copied. The game can write the manifest, so it is read with care. */
+  private previouslyApplied(): string[] {
+    try {
+      const list: unknown = JSON.parse(fs.readFileSync(this.manifestFile, 'utf8'));
+      return Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** A mission file a previous apply copied, within the server folder and not through a link; else null. */
+  private staleFile(relative: string): string | null {
+    if (!relative.startsWith(`${MISSIONS}/`)) return null;
+    try {
+      return resolveWithoutLinks(this.serverDir, relative);
+    } catch {
+      return null;
+    }
   }
 
   /** Copies the configuration into `target`, laid out like the server folder: the content's mission files and profiles/ as it is now. */
@@ -247,7 +305,7 @@ export class ConfigFiles {
   compare(source: string, relative: string): FileComparison {
     const clean = path.posix.normalize(relative.replaceAll('\\', '/'));
     if (!(clean.startsWith(`${MISSIONS}/`) || clean.startsWith(`${PROFILES}/`)) || isHidden(clean)) throw new HttpError(400, 'Invalid path');
-    const current = resolveInside(clean.startsWith(`${MISSIONS}/`) ? this.dir : this.serverDir, clean);
+    const current = resolveWithoutLinks(clean.startsWith(`${MISSIONS}/`) ? this.dir : this.serverDir, clean);
     const next = resolveInside(source, clean);
     const text = (file: string) => {
       if (!fs.existsSync(file)) throw new HttpError(404, 'File not found');
@@ -268,6 +326,6 @@ export class ConfigFiles {
     if (missing) throw new HttpError(400, `${missing}: not in the package`);
     fs.rmSync(path.join(this.dir, MISSIONS), { recursive: true, force: true });
     for (const relative of filesIn(source, MISSIONS)) copyFile(path.join(source, relative), path.join(this.dir, relative));
-    for (const relative of profiles) copyFile(path.join(source, relative), path.join(this.serverDir, relative));
+    for (const relative of profiles) copyFile(path.join(source, relative), resolveWithoutLinks(this.serverDir, relative));
   }
 }

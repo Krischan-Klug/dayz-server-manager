@@ -1,6 +1,9 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import readline from 'node:readline';
+import { messageOf } from '../errors.js';
 import type { LogBus } from '../logs.js';
 import { lookup, parseKeyValues, readBlock } from './acf.js';
 
@@ -8,8 +11,24 @@ const SERVER_APP = '223350';
 const GAME_APP = '221100';
 const TARBALL = 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz';
 const MOD_ATTEMPTS = 3;
-/** A login check that takes longer hangs, e.g. at a Steam Guard prompt. */
-const LOGIN_TIMEOUT_MS = 3 * 60_000;
+
+/**
+ * How long each kind of run may stay silent before it is killed. A login waits silently at a
+ * Steam Guard prompt; a Workshop download prints nothing until the item is complete.
+ */
+const IDLE_MS = {
+  login: 3 * 60_000,
+  info: 5 * 60_000,
+  download: 60 * 60_000,
+  install: 5 * 60_000,
+};
+
+/** What Steam allows in an account name. */
+export const STEAM_ACCOUNT_NAME = /^[A-Za-z0-9_]{3,64}$/;
+/** Characters a value in a SteamCMD script cannot contain: it could end its argument or its line. */
+const UNSCRIPTABLE = /["\x00-\x1f\x7f]/;
+/** Values written without quotes */
+const PLAIN = /^[\w./:-]+$/;
 
 const FAILURES: [RegExp, string][] = [
   [/Invalid Password/i, 'Steam login failed: wrong account name or password'],
@@ -29,12 +48,31 @@ export interface SteamOptions {
   serverDir: string;
   /** The Steam account, asked for at every use */
   credentials: () => SteamCredentials;
-  /** Replaces the SteamCMD process, for tests: gets the arguments, resolves with the output. */
-  exec?: (args: string[]) => Promise<string>;
+  /** Replaces the SteamCMD process, for tests: gets the script lines, resolves with the output. */
+  exec?: (script: string[]) => Promise<string>;
 }
 
 /** The problem SteamCMD reports in its output, null when there is none. */
 const failureOf = (output: string) => FAILURES.find(([pattern]) => pattern.test(output))?.[1] ?? null;
+
+/** Why SteamCMD cannot use this account, null when it can. */
+export function steamAccountProblem({ username, password }: SteamCredentials): string | null {
+  if (!STEAM_ACCOUNT_NAME.test(username)) return 'A Steam account name has 3 to 64 letters, digits or _';
+  if (!password || UNSCRIPTABLE.test(password)) return 'Steam passwords with " or control characters cannot be passed to SteamCMD';
+  return null;
+}
+
+/**
+ * One line of a SteamCMD script. Every value stays exactly one argument of this one command: it is
+ * quoted unless it is plain, and a value that could end the quotes or the line is refused.
+ */
+export function scriptLine([command, ...args]: string[]): string {
+  const quoted = args.map((value) => {
+    if (UNSCRIPTABLE.test(value)) throw new Error('A value contains " or a control character and cannot be passed to SteamCMD');
+    return PLAIN.test(value) ? value : `"${value}"`;
+  });
+  return [command, ...quoted].join(' ');
+}
 
 export interface UpdateRequest {
   /** Update the game server. It is installed regardless when it is missing. */
@@ -50,7 +88,84 @@ export function parseLatestBuild(output: string): string {
   return build;
 }
 
-/** Installs and updates the DayZ server and Workshop mods through SteamCMD, one SteamCMD process at a time. */
+export interface ProcessOptions {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  /** Killed and rejected with `idleMessage` after this long without any output */
+  idleMs: number;
+  idleMessage: string;
+  /** Hears every line of output, without colour codes */
+  onLine?: (line: string) => void;
+  /** Rejects on a non-zero exit code */
+  check?: boolean;
+}
+
+/** Runs a command and resolves with its output lines. A process that falls silent for `idleMs` is killed. */
+export function runProcess(command: string, args: string[], options: ProcessOptions): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const lines: string[] = [];
+    const child = spawn(command, args, { cwd: options.cwd, env: options.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let idle = false;
+    const timer = setTimeout(() => {
+      idle = true;
+      child.kill('SIGKILL');
+    }, options.idleMs);
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.on('data', () => timer.refresh());
+      readline.createInterface({ input: stream }).on('line', (raw) => {
+        const line = raw.replace(/\x1b\[[0-9;]*m/g, '');
+        lines.push(line);
+        options.onLine?.(line);
+      });
+    }
+    child.once('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      if (idle) reject(new Error(options.idleMessage));
+      else if (options.check && code !== 0) reject(new Error(`${path.basename(command)} failed (exit code ${code}): ${lines.at(-1) ?? 'no output'}`));
+      else resolve(lines.join('\n'));
+    });
+  });
+}
+
+/** Both parts of SteamCMD are there: the script and the binary it runs. */
+const isComplete = (dir: string) => ['steamcmd.sh', 'linux32/steamcmd'].every((file) => fs.existsSync(path.join(dir, file)));
+
+/**
+ * Downloads and unpacks SteamCMD into `dir`, unless it is complete there. It is unpacked next to
+ * `dir` and moved there only once complete, so a failed attempt leaves nothing behind and the
+ * next one starts clean.
+ */
+export async function installSteamCmd(dir: string, url: string, onLine?: (line: string) => void): Promise<void> {
+  if (isComplete(dir)) return;
+  const staging = `${dir}.partial`;
+  const archive = `${dir}.tar.gz`;
+  const step = { idleMs: IDLE_MS.install, idleMessage: 'the download stalled', check: true, onLine };
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.rmSync(staging, { recursive: true, force: true });
+  fs.mkdirSync(staging, { recursive: true });
+  try {
+    await runProcess('curl', ['-fsSL', '-o', archive, url], step);
+    // Relative to the working folder: GNU tar takes a drive letter for a remote host.
+    await runProcess('tar', ['-xzf', path.relative(staging, archive)], { ...step, cwd: staging });
+    if (!isComplete(staging)) throw new Error('the download is incomplete');
+    fs.renameSync(staging, dir);
+  } catch (error) {
+    throw new Error(`SteamCMD could not be installed: ${messageOf(error)}`);
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+    fs.rmSync(archive, { force: true });
+  }
+}
+
+/**
+ * Installs and updates the DayZ server and Workshop mods through SteamCMD, one SteamCMD process at
+ * a time. Each run gets its commands as a script file, never as command line arguments: SteamCMD
+ * splits its arguments at every `+`, so a password such as `x +quit` would turn into commands.
+ */
 export class SteamCmd {
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -66,7 +181,7 @@ export class SteamCmd {
 
   /** Whether SteamCMD itself is installed; it installs itself on first use. */
   get installed(): boolean {
-    return fs.existsSync(this.executable);
+    return isComplete(this.options.dir);
   }
 
   /** Where SteamCMD puts a downloaded Workshop item. */
@@ -94,16 +209,24 @@ export class SteamCmd {
 
   /** The latest public build of the server, asked anonymously. */
   async latestBuild(): Promise<string> {
-    return parseLatestBuild(await this.run(['+login', 'anonymous', '+app_info_update', '1', '+app_info_print', SERVER_APP, '+quit'], false));
+    const output = await this.run([['login', 'anonymous'], ['app_info_update', '1'], ['app_info_print', SERVER_APP], ['quit']], {
+      idleMs: IDLE_MS.info,
+      logged: false,
+    });
+    return parseLatestBuild(output);
   }
 
   /**
    * Signs in with the given account and nothing else, to check it before it is saved. Throws
    * with Steam's reason when the login fails. Installs SteamCMD first when it is missing.
    */
-  async checkLogin({ username, password }: SteamCredentials): Promise<void> {
+  async checkLogin(account: SteamCredentials): Promise<void> {
     // Not streamed into the log: these credentials are not saved yet, so nothing would hide them.
-    const output = await this.run(['+login', username, password, '+quit'], false, LOGIN_TIMEOUT_MS);
+    const output = await this.run([this.login(account), ['quit']], {
+      idleMs: IDLE_MS.login,
+      idleMessage: 'Steam did not answer in time. Is Steam Guard switched off for this account?',
+      logged: false,
+    });
     const failure = failureOf(output);
     if (failure) throw new Error(failure);
     if (/Logging in user .*\.\.\.OK|Waiting for user info\.\.\.OK/.test(output)) return;
@@ -124,14 +247,16 @@ export class SteamCmd {
     for (let attempt = 1; attempt <= MOD_ATTEMPTS; attempt++) {
       const withGame = game && attempt === 1;
       if (attempt > 1) progress?.(`Downloading mods (attempt ${attempt}/${MOD_ATTEMPTS})`);
-      const { username, password } = this.options.credentials();
-      const output = await this.run([
-        '+force_install_dir', this.options.serverDir,
-        '+login', username, password,
-        ...(withGame ? ['+app_update', SERVER_APP] : []),
-        ...pending.flatMap((id) => ['+workshop_download_item', GAME_APP, id]),
-        '+quit',
-      ]);
+      const output = await this.run(
+        [
+          ['force_install_dir', this.options.serverDir],
+          this.login(this.options.credentials()),
+          ...(withGame ? [['app_update', SERVER_APP]] : []),
+          ...pending.map((id) => ['workshop_download_item', GAME_APP, id]),
+          ['quit'],
+        ],
+        { idleMs: IDLE_MS.download },
+      );
 
       const failure = failureOf(output);
       if (failure) throw new Error(failure);
@@ -148,6 +273,12 @@ export class SteamCmd {
     throw new Error(`Mod download failed: ${pending.join(', ')}`);
   }
 
+  private login(account: SteamCredentials): string[] {
+    const problem = steamAccountProblem(account);
+    if (problem) throw new Error(problem);
+    return ['login', account.username, account.password];
+  }
+
   private readAcf(relative: string) {
     try {
       return parseKeyValues(fs.readFileSync(path.join(this.options.serverDir, relative), 'utf8'));
@@ -156,63 +287,38 @@ export class SteamCmd {
     }
   }
 
-  /** Runs SteamCMD once all earlier runs are done. */
-  private run(args: string[], logged = true, timeoutMs?: number): Promise<string> {
+  /**
+   * Runs SteamCMD with these commands once all earlier runs are done. The output streams into the
+   * log when `logged`. SteamCMD never prompts: it fails instead, e.g. at a Steam Guard code.
+   */
+  private run(commands: string[][], { idleMs, idleMessage, logged = true }: { idleMs: number; idleMessage?: string; logged?: boolean }): Promise<string> {
     const task = async () => {
-      if (this.options.exec) return this.options.exec(args);
-      await this.ensureInstalled();
+      const script = ['@NoPromptForPassword 1', ...commands.map(scriptLine)];
+      if (this.options.exec) return this.options.exec(script);
+      const log = (line: string) => this.log.push('steam', line);
+      if (!this.installed) this.log.push('manager', 'Installing SteamCMD');
+      await installSteamCmd(this.options.dir, TARBALL, log);
       fs.mkdirSync(this.options.homeDir, { recursive: true });
       fs.mkdirSync(this.options.serverDir, { recursive: true });
-      return this.spawn(this.executable, args, logged, timeoutMs);
+      // The script holds the password: in the manager's own temporary folder, readable only by it.
+      const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'steamcmd-'));
+      const file = path.join(temp, 'commands.txt');
+      try {
+        fs.writeFileSync(file, `${script.join('\n')}\n`, { mode: 0o600 });
+        return await runProcess(path.join(this.options.dir, 'steamcmd.sh'), ['+runscript', file], {
+          env: { ...process.env, HOME: this.options.homeDir },
+          idleMs,
+          idleMessage:
+            idleMessage ??
+            `SteamCMD gave no output for ${idleMs / 60_000} minutes and was stopped. Steam may be unreachable, or the account waits for a Steam Guard code.`,
+          onLine: logged ? log : undefined,
+        });
+      } finally {
+        fs.rmSync(temp, { recursive: true, force: true });
+      }
     };
     const result = this.queue.then(task, task);
     this.queue = result.catch(() => {});
     return result;
-  }
-
-  private async ensureInstalled(): Promise<void> {
-    if (fs.existsSync(this.executable)) return;
-    this.log.push('manager', 'Installing SteamCMD');
-    fs.mkdirSync(this.options.dir, { recursive: true });
-    await this.spawn('sh', ['-c', `curl -fsSL ${TARBALL} | tar -xz -C "${this.options.dir}"`], true);
-    if (!fs.existsSync(this.executable)) throw new Error('SteamCMD could not be installed');
-  }
-
-  private get executable(): string {
-    return path.join(this.options.dir, 'steamcmd.sh');
-  }
-
-  /**
-   * Runs a command and resolves with all of its output, streaming it into the log when `logged`.
-   * Killed and rejected after `timeoutMs`, when given.
-   */
-  private spawn(command: string, args: string[], logged: boolean, timeoutMs?: number): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const lines: string[] = [];
-      const child = spawn(command, args, {
-        env: { ...process.env, HOME: this.options.homeDir },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      let timedOut = false;
-      const timer = timeoutMs
-        ? setTimeout(() => {
-            timedOut = true;
-            child.kill('SIGKILL');
-          }, timeoutMs)
-        : undefined;
-      if (logged) {
-        this.log.pipe('steam', child.stdout, (line) => lines.push(line));
-        this.log.pipe('steam', child.stderr, (line) => lines.push(line));
-      } else {
-        child.stdout.on('data', (chunk: Buffer) => lines.push(chunk.toString()));
-        child.stderr.resume();
-      }
-      child.once('error', reject);
-      child.once('close', () => {
-        clearTimeout(timer);
-        if (timedOut) reject(new Error('Steam did not answer in time. Is Steam Guard switched off for this account?'));
-        else resolve(lines.join(logged ? '\n' : ''));
-      });
-    });
   }
 }

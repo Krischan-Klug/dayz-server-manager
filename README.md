@@ -3,10 +3,11 @@
 Runs a DayZ server on Linux in Docker and manages it through a web UI:
 install and update through SteamCMD, start and stop, crash recovery, planned restarts for the
 schedule and for game and mod updates with in-game warnings, RCon, world backups, an event
-history with Discord notifications, a config editor, per-mod economy files, config checks
-and config packages to carry a tested setup from one instance to another.
+history with Discord notifications, crash reports, a config editor, per-mod economy files, config
+checks and config packages to carry a tested setup from one instance to another.
 
-One instance is two containers that share one data volume. The images contain no server content.
+One instance is two containers that share one data volume; a second volume holds the manager's own
+secrets. The images contain no server content.
 
 ## Quick start
 
@@ -17,7 +18,9 @@ One instance is two containers that share one data volume. The images contain no
    ```
 
 2. Open <http://localhost:8080> and follow the setup wizard: manager password, Steam account,
-   optionally a Steam Web API key, server name and passwords.
+   optionally a Steam Web API key, server name and passwords. **Without `UI_PASSWORD`, whoever
+   opens the UI first sets the manager password.** On a server that is reachable from the internet,
+   set `UI_PASSWORD` before the first start (see below).
 3. The server installs and starts; the Overview shows the progress.
    Connect in game to `127.0.0.1:2302`.
 
@@ -33,13 +36,15 @@ containers exist.
 
 | Variable | Default | What |
 | --- | --- | --- |
-| `UI_PASSWORD` | unset | The manager password. **Set it for a server that is reachable from the internet**: until the wizard is finished, the first visitor of the UI chooses the password. With it set, the UI asks for it before the wizard and cannot change it. |
-| `INSTANCE` | `dayz` | Name of the instance, used for the containers and the data volume. |
+| `UI_PASSWORD` | unset | The manager password. **Set it for a server that is reachable from the internet**: without it, the first visitor of the UI sets the password in the setup wizard. With it set, the UI asks for it before the wizard and cannot change it. |
+| `INSTANCE` | `dayz` | Name of the instance, used for the containers and the volumes. |
 | `SERVER_PORTS` | `2302-2305` | Published UDP range of the game; players connect to the first port. |
 | `QUERY_PORT` | `27016` | Steam query port. |
 | `UI_PORT` | `8080` | Local port of the UI (`compose.override.yaml`). |
 | `TZ` | `Europe/Berlin` | Time zone of the restart times. |
-| `RCON_PASSWORD` | random | RCon is only used between the two containers; left empty, one is created and kept in the volume. |
+| `RCON_PASSWORD` | random | RCon is only used between the two containers; left empty, one is created and kept in the volume. At most 32 ASCII characters without spaces, since BattlEye ignores longer passwords; the manager refuses to start with another one. |
+| `TRUST_PROXY` | unset | The reverse proxies whose `X-Forwarded-For` tells the client's address, which the login limit counts by. A number trusts that many proxies (`1` behind a single one, such as Coolify's), else a list of addresses or ranges. Unset, every request counts as coming from the proxy. Never set it when the manager can also be reached without the proxy. |
+| `COOKIE_SECURE` | unset | `true` marks the session cookie `Secure` always. Unset, it is marked when the proxy reports HTTPS in `X-Forwarded-Proto`. |
 
 A second instance on the same machine gets its own env file with another `INSTANCE`,
 `SERVER_PORTS`, `QUERY_PORT` and `UI_PORT`: `docker compose --env-file .env.second up -d`.
@@ -48,7 +53,7 @@ A second instance on the same machine gets its own env file with another `INSTAN
 
 | Service | What it does |
 | --- | --- |
-| `manager` | Web UI and API, config, SteamCMD downloads into the shared volume, schedule, backups, RCon. |
+| `manager` | Web UI and API, config, SteamCMD downloads into the shared volume, schedule, backups, RCon. The only one to mount the secrets volume. |
 | `server` | The runner (`runner/`): a small script whose only job is to own the `DayZServer` process. It publishes the game ports. |
 
 The manager starts and stops the game through the runner's HTTP API, which is reachable only
@@ -66,29 +71,38 @@ output reaches the Console through the runner's event stream. RCon goes from the
   If the game still runs after 30 s, the runner sends SIGTERM, after another 30 s SIGKILL. Once the
   runner is back, the manager decides as on boot whether to start the server.
 - While the runner does not answer, the status shows **Unreachable** and start and stop fail with
-  that message.
+  that message. When the answer to a start gets lost although the runner started the game, or the
+  runner already runs one, the manager asks the runner and takes that game over.
+- Both containers log to Docker with rotation, at most five files of 10 MB each. The game's output
+  is in the `server` container's log only; the manager's log has the manager and SteamCMD. After
+  a manager restart the Console replays recent game output with the times it was written.
 
 ## How an instance is organised
 
-Everything an instance owns lives in its data volume (`/data`):
+Everything an instance owns lives in its data volume (`/data`), which both containers mount, except
+the manager's own secrets. Those are in a second volume (`/secrets`) that only the `manager`
+service mounts, so the game process, which runs mods and their scripts, cannot read them:
 
 | Path | What |
 | --- | --- |
+| `/secrets/secrets.json` | Accounts from the setup wizard: Steam account, Steam Web API key, in-game admin password and a salted scrypt hash of the manager password. Never exported, never sent to the browser. Its existence means the setup is done. |
+| `/secrets/session-key` | Signs the login cookies. Replaced when the manager password changes and on "sign out everywhere" (`POST /api/logout/all`), which signs every browser out. |
 | `instance.yaml` | Settings of this installation: name, player limit, join password, restarts, updates, notifications. Never exported. |
-| `secrets.json` | Accounts from the setup wizard: Steam account, Steam Web API key, in-game admin password and a salted scrypt hash of the manager password. Only the manager can read it; never exported, never sent to the browser. Its existence means the setup is done. |
-| `session-key` | Signs the login cookies. Replaced when the manager password changes, which signs every browser out. |
-| `events.jsonl` | Event history: starts, stops, restarts, crashes, updates, backups, restores, imports. The newest 500. |
+| `events.jsonl` | Event history: starts, stops, restarts, crashes, failed starts, updates, backups, restores, imports. The newest 500. |
+| `crashes/` | Crash reports, the newest 10, see below. |
 | `content/content.yaml` | What the server is: mission, mods, `serverDZ.cfg` entries. |
 | `content/files/` | Our versions of mission files (`mpmissions/<mission>/...`). Only what differs from a plain installation. |
 | `applied-files.json` | The mission files the last start copied onto the server. |
 | `packages/` | Config packages: the history of the configuration, and the exports. |
 | `backups/` | World backups: world state, mod data and access lists, see below. |
 | `server/` | The DayZ server installation, including Workshop downloads and `profiles/`. |
-| `runner-token`, `rcon-password` | Secrets the two containers share, created on first start. `RCON_PASSWORD` replaces the second. |
+| `runner-token`, `rcon-password` | Secrets the two containers share by design, created on first start. `RCON_PASSWORD` replaces the second. |
 
-Before each start the manager copies `content/files/` over the installation, deletes the mission
-files a previous start copied that have left the content since, and writes `serverDZ.cfg`.
-Changes therefore take effect with the next restart.
+Before each start the manager deletes old logs (see below), copies `content/files/` over the
+installation, deletes the mission files a previous start copied that have left the content since,
+and writes `serverDZ.cfg`. Changes therefore take effect with the next restart. The game can write
+to the data volume, so the manager reads what it finds there with care: it never follows a
+symbolic link below `profiles/` or the mission, and it deletes only files inside the server folder.
 
 ### Config files
 
@@ -105,6 +119,10 @@ server folder. It holds two areas, each with one source of truth:
 
 Runtime data is not shown: the world state folders `storage_*` and logs and dumps
 (`.log`, `.RPT`, `.ADM`, `.mdmp`). Other mission folders are not shown either.
+
+Saving an XML or JSON file that is not well-formed is refused with the line and the problem
+(`422`); the editor shows it and offers to save anyway, since some mods read files the strict
+parsers reject.
 
 ### Mods
 
@@ -139,13 +157,37 @@ One coordinator owns every planned restart, so restarts never overlap or loop:
 The Overview shows the planned restart with its reasons, the update state and the event history.
 
 The state is `starting` from launch until RCon answers (players can join then), at most three
-minutes.
+minutes. When RCon does not connect, the reason is logged once per run, a wrong password for
+instance.
+
+### Crash recovery
+
+While the server is wanted (started and not stopped on purpose), the manager keeps it running:
+
+- A crash is restarted after 10 seconds.
+- A start nobody waits for that fails, on boot, after a crash or after a restart, is retried with a
+  growing pause (10 s, 20 s, 40 s, up to 5 minutes) and recorded as `start-failed`.
+- Crashes and failed starts count together: after five within ten minutes the manager stops
+  trying and says so in one last event.
+- A stop that fails while the game still runs leaves everything as it was: the game stays
+  supervised and wanted.
 
 ### Events and notifications
 
-Starts, stops, restarts, crashes, updates, failed updates, backups, restores and package imports
-are kept in the event history. With `notifications.discordWebhook` set, the event types listed in
-`notifications.events` are also posted to that Discord channel.
+Starts, stops, restarts, crashes, failed starts, updates, failed updates, backups, restores and
+package imports are kept in the event history. With `notifications.discordWebhook` set, the event
+types listed in `notifications.events` are also posted to that Discord channel. When the history
+cannot be written, for instance on a full disk, it lives on in memory and the notifications still
+go out; the write failure is logged once.
+
+### Crash reports
+
+When the game exits unexpectedly, the manager writes a crash report: one Markdown file in
+`crashes/`, the newest 10 kept. It collects what is known, without interpreting it: time, uptime,
+exit code or signal, game build, mission, the mods with their Workshop ids, the last 300 lines of
+that run's server log (`profiles/*.RPT`), that run's crash log if the game wrote one, and the names
+of the dump files written during the run. The Checks card on the Overview lists them, to copy as
+text or to download (`GET /api/crashes`, `/api/crashes/<name>`, `/api/crashes/<name>/download`).
 
 ### World backups
 
@@ -213,8 +255,9 @@ versions stay importable.
 ### Logs
 
 The game and mods write logs and dumps on every start: `.RPT`, `.ADM`, `.log` and `.mdmp` in
-`profiles/`, and an `error_*.log` in the server folder. Before each start the manager deletes the
-older ones: of every kind of file (the same name with other numbers), the newest `keepLogs`
+`profiles/`, and an `error_*.log` in the server folder. First thing on each start, before
+downloads and config, the manager deletes the older ones, so a volume that logs have filled up
+recovers: of every kind of file (the same name with other numbers), the newest `keepLogs`
 (Config → General, default 20) stay, by modification time.
 
 ### Economy files
@@ -243,23 +286,45 @@ ignores; comment those out, and the comparison treats them as deliberately left 
 
 ### Checks
 
-Two checks in the Checks card on the Overview, both read-only:
+The Checks card on the Overview checks the **config files**, read-only, as the server will run
+with them: XML and JSON syntax of the mission and of `profiles/`, every file registered in
+`cfgeconomycore.xml` exists in exactly that spelling and matches its type, loot types defined
+more than once, usage, value, category, tag and user flags that `cfglimitsdefinition.xml` or
+`cfglimitsdefinitionuser.xml` do not define, a shutdown message in `db/messages.xml` that would
+collide with the scheduled restarts, mods that load before a mod they require or require one
+that is not in the list. Runs before every start as well. The card also lists the crash reports.
 
-- **Config files**, as the server will run with them: XML and JSON syntax of the mission and of
-  `profiles/`, every file registered in
-  `cfgeconomycore.xml` exists in exactly that spelling and matches its type, loot types defined
-  more than once, usage, value, category, tag and user flags that `cfglimitsdefinition.xml` or
-  `cfglimitsdefinitionuser.xml` do not define, a shutdown message in `db/messages.xml` that would
-  collide with the scheduled restarts, mods that load before a mod they require or require one
-  that is not in the list. Runs before every start as well.
-- **Last server start**: what the game itself reported in its `.RPT` log, grouped. Unknown
-  classes, missing presets, unknown usage flags and files it failed to read all show up here.
+### SteamCMD
+
+SteamCMD gets its commands as a script file in the manager's temporary folder, readable only by
+the manager and deleted after the run, never as command line arguments: SteamCMD splits its
+arguments at every `+`, so a password like `x +quit` would turn into commands. Account names
+are checked against Steam's rules (3 to 64 letters, digits or `_`); passwords with `"` or control
+characters cannot be passed and are refused. SteamCMD never waits for input: with Steam Guard on,
+the login fails at once. A run that prints nothing for too long is stopped with a message saying
+so: 3 minutes for a login check, 5 for the update check, 60 for downloads, since a Workshop item
+prints nothing until it is complete. SteamCMD installs itself on first use; a failed or
+incomplete download leaves nothing behind and is retried cleanly the next time.
+
+### Security
+
+- Every response carries a Content Security Policy (scripts, styles and data from the manager
+  only, images also from Steam's Workshop preview hosts, no framing), `X-Content-Type-Options:
+  nosniff` and `Referrer-Policy: no-referrer`.
+- Requests that change something are refused unless they come from the UI itself
+  (`Sec-Fetch-Site: same-origin`, or a matching `Origin`). Clients that send neither, such as
+  scripts, still need the session cookie.
+- Wrong manager passwords are limited to 10 per client address in five minutes, and to 100 from
+  all addresses together. Behind a reverse proxy, set `TRUST_PROXY` so the client's address
+  counts, not the proxy's.
+- Routes reachable without a session accept small request bodies only.
+- Unexpected errors reach the browser as "Internal error"; the details are in the manager log.
 
 ## Deploying
 
 Any Docker host works. With Coolify: build pack Docker Compose, file `compose.yaml`, set
-`UI_PASSWORD` and whatever else from `.env.example` differs from the defaults, give the `manager`
-service a domain on port `8080` and open the
+`UI_PASSWORD`, `TRUST_PROXY=1` and whatever else from `.env.example` differs from the defaults,
+give the `manager` service a domain on port `8080` and open the
 UDP range of `SERVER_PORTS` and the UDP `QUERY_PORT` in the firewall. The game ports are
 published by the `server` service.
 

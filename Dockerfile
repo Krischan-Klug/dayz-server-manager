@@ -17,7 +17,7 @@ RUN apt-get update \
       ca-certificates curl tzdata \
       lib32gcc-s1 lib32stdc++6 \
  && rm -rf /var/lib/apt/lists/* \
- && mkdir /data && chown node:node /data
+ && mkdir /data /secrets && chown node:node /data /secrets && chmod 700 /secrets
 
 WORKDIR /app
 COPY --from=build /app/package.json ./
@@ -27,6 +27,8 @@ COPY --from=build /app/dist ./dist
 USER node
 # Everything an instance owns lives here: installation, content, backups. Shared with the runner.
 VOLUME /data
+# The manager's own secrets: accounts and the session key. Never shared with the runner.
+VOLUME /secrets
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD curl -fsS http://127.0.0.1:8080/api/health || exit 1

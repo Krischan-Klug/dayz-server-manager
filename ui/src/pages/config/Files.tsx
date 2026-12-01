@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import type { ConfigFile } from '../../../../src/shared/types';
-import { api } from '../../api';
+import { api, ApiError } from '../../api';
 import { Button, Card, Empty, formatBytes, IconButton, Loading } from '../../components';
 import { useConfirm } from '../../confirm';
-import { useAction, useLoad, useRouteQuery } from '../../hooks';
+import { useAction, useLoad, useNotify, useRouteQuery } from '../../hooks';
 import { FileTreeIcon, PlusIcon, SaveIcon } from '../../icons';
 
 // The editor is by far the largest part of the UI, so it loads only when a file is opened.
@@ -52,7 +52,8 @@ export function Files() {
   const create = async () => {
     const path = window.prompt('Path of the new file, relative to the server folder:', 'profiles/');
     if (!path) return;
-    if (await run(() => api.writeFile(path, ''), 'File created')) {
+    // An empty file is not well-formed XML or JSON yet, and is meant to be filled in.
+    if (await run(() => api.writeFile(path, '', true), 'File created')) {
       await reload();
       setSelected(path);
     }
@@ -133,6 +134,7 @@ function Editor({ file, onChanged, onRemoved }: EditorProps) {
   const [draft, setDraft] = useState('');
   const { run, pending } = useAction();
   const confirm = useConfirm();
+  const notify = useNotify();
 
   useEffect(() => {
     if (!file.editable) return;
@@ -145,11 +147,25 @@ function Editor({ file, onChanged, onRemoved }: EditorProps) {
 
   const dirty = saved !== undefined && draft !== saved;
 
-  const save = async () => {
-    if (await run(() => api.writeFile(file.path, draft), 'Saved')) {
-      setSaved(draft);
-      await onChanged();
+  /** XML or JSON that is not well-formed is refused at first; the problem is shown and can be overruled. */
+  const save = async (force = false): Promise<void> => {
+    const outcome: { rejected?: ApiError } = {};
+    const ok = await run(() =>
+      api.writeFile(file.path, draft, force).catch((error: unknown) => {
+        if (!(error instanceof ApiError && error.status === 422)) throw error;
+        outcome.rejected = error;
+      }),
+    );
+    const { rejected } = outcome;
+    if (rejected) {
+      const confirmed = await confirm({ title: 'This file is not well-formed', message: rejected.message, action: 'Save anyway', danger: true });
+      if (confirmed) await save(true);
+      return;
     }
+    if (!ok) return;
+    notify('Saved');
+    setSaved(draft);
+    await onChanged();
   };
 
   const remove = async () => {

@@ -26,6 +26,10 @@ export class RunnerClient implements ProcessHost {
 
   constructor(private readonly options: RunnerOptions) {}
 
+  status(): Promise<HostStatus> {
+    return this.request('GET', '/status');
+  }
+
   start(args: string[]): Promise<HostStatus> {
     return this.request('POST', '/start', { args });
   }
@@ -70,7 +74,7 @@ export class RunnerClient implements ProcessHost {
     let reported = false;
     while (!this.closed) {
       try {
-        await this.stream(await this.request<HostStatus>('GET', '/status'));
+        await this.stream(await this.status());
         throw new Error('The server container closed the connection');
       } catch (error) {
         if (this.closed) return;
@@ -120,7 +124,7 @@ export class RunnerClient implements ProcessHost {
     const data = JSON.parse(fields.get('data') ?? '{}') as { text?: string } & HostExit;
     switch (fields.get('event')) {
       case 'line':
-        return this.listener?.line(data.text ?? '');
+        return this.listener?.line(data.text ?? '', data.at);
       case 'exit':
         return this.listener?.exit({ code: data.code, signal: data.signal, at: data.at });
       case 'stopping':

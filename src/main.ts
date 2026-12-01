@@ -4,9 +4,9 @@ import { Backups } from './backups.js';
 import { checkContent } from './checks/content.js';
 import { ConfigFiles } from './config/files.js';
 import { ConfigStore } from './config/store.js';
+import { CrashReports } from './crashes.js';
 import { Economy } from './economy/economy.js';
 import { loadEnv } from './env.js';
-import { messageOf } from './errors.js';
 import { EventLog } from './events.js';
 import { buildApp } from './http/app.js';
 import { Auth } from './http/auth.js';
@@ -72,6 +72,7 @@ const backups = new Backups({
   keep: () => store.load().instance.backup.keep,
   record: events.record,
 });
+const crashes = new CrashReports({ dir: env.crashesDir, profilesDir: path.join(env.serverDir, 'profiles'), origin, log: logManager });
 const workshop = new Workshop(() => secrets.values.steamApiKey);
 const economy = new Economy(files, () => store.load().content, (id) => steam.modDir(id));
 const controller = new ServerController({
@@ -85,6 +86,7 @@ const controller = new ServerController({
   files,
   steam,
   backups,
+  crashes,
   log,
   record: events.record,
   checkContent: () => checkContent(files, store.load().content),
@@ -113,8 +115,9 @@ const app = buildApp({
     envPassword: env.secrets.uiPassword,
     checkPassword: (candidate) => secrets.checkUiPassword(candidate),
   }),
+  trustProxy: env.trustProxy,
+  secureCookies: env.secureCookies,
   secrets,
-  profilesDir: path.join(env.serverDir, 'profiles'),
   store,
   files,
   economy,
@@ -126,6 +129,7 @@ const app = buildApp({
   events,
   notifier,
   backups,
+  crashes,
   log,
 });
 

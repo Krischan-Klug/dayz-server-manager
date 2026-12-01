@@ -1,3 +1,4 @@
+import { HttpError } from '../errors.js';
 import { rootElement, withoutComments } from './xml.js';
 
 // cfgeconomycore.xml can load extra economy files next to the mission's own db/ files:
@@ -68,7 +69,7 @@ export function parseCeFolders(core: string): CeFolder[] {
 export function writeCeFolders(core: string, folders: CeFolder[]): string {
   const stripped = core.replace(/[ \t]*<ce\s[\s\S]*?<\/ce>[ \t]*\r?\n?/g, '');
   const closing = stripped.lastIndexOf('</economycore>');
-  if (closing < 0) throw new Error('cfgeconomycore.xml has no <economycore> root');
+  if (closing < 0) throw new HttpError(409, 'cfgeconomycore.xml has no <economycore> root');
 
   const eol = core.includes('\r\n') ? '\r\n' : '\n';
   const blocks = folders

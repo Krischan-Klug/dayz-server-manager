@@ -22,7 +22,8 @@ export interface HostListener {
   connected(status: HostStatus): void;
   /** The host is not reachable. Reported once per outage, also when it never was reachable. */
   disconnected(reason: string): void;
-  line(text: string): void;
+  /** A line of the game's output and when it was written */
+  line(text: string, at: string): void;
   exit(exit: HostExit): void;
   /** The host is shutting down and stops the process on its own unless it ends first. */
   stopping(): void;
@@ -31,6 +32,7 @@ export interface HostListener {
 /** Runs the DayZ server process on the manager's behalf, so the game outlives manager restarts. */
 export interface ProcessHost {
   readonly reachable: boolean;
+  status(): Promise<HostStatus>;
   start(args: string[]): Promise<HostStatus>;
   stop(signal: StopSignal): Promise<void>;
   /** Follows the host until `close`, reconnecting quietly. */

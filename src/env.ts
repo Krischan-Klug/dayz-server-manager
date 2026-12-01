@@ -20,6 +20,10 @@ export interface Ports {
 export interface Env {
   port: number;
   ports: Ports;
+  /** TRUST_PROXY: which proxies may tell the client's address, as Fastify's `trustProxy` takes it */
+  trustProxy: boolean | number | string;
+  /** COOKIE_SECURE: always mark the session cookie Secure, not only when the proxy reports HTTPS */
+  secureCookies: boolean;
   /** The runner in the server container, which runs the game process */
   runnerUrl: string;
   /** DayZ server installation */
@@ -35,10 +39,12 @@ export interface Env {
   manifestFile: string;
   /** Event history, JSON lines */
   eventsFile: string;
-  /** Accounts: Steam, Steam Web API key, admin password, UI password hash */
+  /** Accounts: Steam, Steam Web API key, admin password, UI password hash. In the manager-only volume. */
   secretsFile: string;
-  /** Signing secret of the session cookies */
+  /** Signing secret of the session cookies. In the manager-only volume. */
   sessionKeyFile: string;
+  /** Crash reports, Markdown */
+  crashesDir: string;
   uiDir: string;
   secrets: EnvSecrets;
 }
@@ -54,6 +60,24 @@ function parsePorts(range: string, queryPort: string): Ports {
   if (!Number.isInteger(query) || query <= 0 || (query >= game && query <= last + 1)) throw new Error(`QUERY_PORT is invalid: ${queryPort}`);
   // RCon is only used between the two containers and sits right after the published range.
   return { game, query, rcon: last + 1 };
+}
+
+/**
+ * BattlEye silently ignores RCon logins with a password longer than 32 characters, the password
+ * goes over the wire as ASCII, and beserver_x64.cfg ends a value at a space.
+ */
+function checkRconPassword(password: string, source: string): string {
+  if (!/^[\x21-\x7e]{1,32}$/.test(password)) {
+    throw new Error(`${source} must be 1 to 32 ASCII characters without spaces: BattlEye ignores longer passwords and cannot use others`);
+  }
+  return password;
+}
+
+/** TRUST_PROXY: empty or `false` trusts no proxy, `true` every one, a number that many hops, else a list of addresses. */
+function parseTrustProxy(value: string): boolean | number | string {
+  if (value === '' || value === 'false') return false;
+  if (value === 'true') return true;
+  return /^\d+$/.test(value) ? Number(value) : value;
 }
 
 /**
@@ -78,10 +102,14 @@ function readOrCreateSecret(file: string): string {
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   const dataDir = source.DATA_DIR ?? '/data';
+  // The manager's own secrets live in a volume the server container, and so the game, cannot see.
+  const secretsDir = source.SECRETS_DIR ?? '/secrets';
 
   return {
     port: Number(source.PORT ?? 8080),
     ports: parsePorts(source.SERVER_PORTS ?? '2302-2305', source.QUERY_PORT ?? '27016'),
+    trustProxy: parseTrustProxy(source.TRUST_PROXY ?? ''),
+    secureCookies: source.COOKIE_SECURE === 'true',
     runnerUrl: source.RUNNER_URL ?? 'http://server:8090',
     serverDir: path.join(dataDir, 'server'),
     steamcmdDir: path.join(dataDir, 'steamcmd'),
@@ -93,12 +121,15 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     instanceFile: path.join(dataDir, 'instance.yaml'),
     manifestFile: path.join(dataDir, 'applied-files.json'),
     eventsFile: path.join(dataDir, 'events.jsonl'),
-    secretsFile: path.join(dataDir, 'secrets.json'),
-    sessionKeyFile: path.join(dataDir, 'session-key'),
+    secretsFile: path.join(secretsDir, 'secrets.json'),
+    sessionKeyFile: path.join(secretsDir, 'session-key'),
+    crashesDir: path.join(dataDir, 'crashes'),
     uiDir: path.join(import.meta.dirname, 'ui'),
     secrets: {
       // Kept in the volume, so a restarted manager can still talk to the running game.
-      rconPassword: source.RCON_PASSWORD || readOrCreateSecret(path.join(dataDir, 'rcon-password')),
+      rconPassword: source.RCON_PASSWORD
+        ? checkRconPassword(source.RCON_PASSWORD, 'RCON_PASSWORD')
+        : checkRconPassword(readOrCreateSecret(path.join(dataDir, 'rcon-password')), 'The rcon-password file in the data volume'),
       uiPassword: source.UI_PASSWORD ?? '',
       runnerToken: readOrCreateSecret(path.join(dataDir, 'runner-token')),
     },

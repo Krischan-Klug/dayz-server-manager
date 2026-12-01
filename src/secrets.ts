@@ -54,7 +54,7 @@ export async function verifyPassword(candidate: string, hash: string): Promise<b
 const sha256 = (value: string) => createHash('sha256').update(value).digest();
 
 /**
- * The accounts of this instance in one file in the data volume. The instance counts as set up once
+ * The accounts of this instance in one file in the manager's secrets volume. The instance counts as set up once
  * the file exists. Everything that uses a value reads it here when it needs it, so changes apply
  * without a restart. `UI_PASSWORD`, when set, is the UI password instead of the stored one.
  */

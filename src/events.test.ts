@@ -32,6 +32,27 @@ describe('EventLog', () => {
     expect(reloaded.list(1)[0]?.text).toBe('Backup created: 499');
     expect(fs.readFileSync(file, 'utf8').trim().split('\n')).toHaveLength(500);
   });
+
+  it('never throws: keeps the events in memory, tells the listeners and logs a failing write once', () => {
+    const blocker = tmpFile();
+    fs.writeFileSync(blocker, '');
+    // The history's folder is a file: every write fails.
+    const file = path.join(blocker, 'events.jsonl');
+    const logs: string[] = [];
+    const heard: string[] = [];
+    const events = new EventLog(file, (text) => logs.push(text));
+    events.subscribe((event) => heard.push(event.text));
+    events.subscribe(() => {
+      throw new Error('listener broke');
+    });
+
+    expect(() => events.record('crashed', 'Crashed, restarting in 10 s')).not.toThrow();
+    expect(() => events.record('started', 'Server started')).not.toThrow();
+    expect(heard).toEqual(['Crashed, restarting in 10 s', 'Server started']);
+    expect(events.list(5).map((event) => event.type)).toEqual(['started', 'crashed']);
+    expect(logs.filter((text) => text.startsWith('Event history could not be written'))).toHaveLength(1);
+    expect(logs.filter((text) => text === 'Event listener failed: listener broke')).toHaveLength(2);
+  });
 });
 
 describe('DiscordNotifier', () => {

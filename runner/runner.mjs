@@ -8,8 +8,9 @@
  *   GET  /status              { running, pid, startedAt, exit: { code, signal, at } | null, stopping }
  *   POST /start { args }      starts /data/server/DayZServer; 409 when it is running
  *   POST /stop  { signal }    sends SIGTERM or SIGKILL; 409 when it is not running
- *   GET  /events?after=<id>   Server-Sent Events `line`, `exit` and `stopping`, numbered. Events
- *                             after `id` are replayed from a ring of the last 2000 first.
+ *   GET  /events?after=<id>   Server-Sent Events `line` { stream, text, at }, `exit` { code, signal, at }
+ *                             and `stopping`, numbered. Events after `id` are replayed from a ring
+ *                             of the last 2000 first.
  *
  * On SIGTERM it announces `stopping`, gives the manager 30 s to shut the game down cleanly, then
  * sends SIGTERM, then SIGKILL after another 30 s, and exits.
@@ -148,8 +149,10 @@ export function createRunner({ dataDir = DATA_DIR, launch, graceMs = 30_000 } = 
       readline.createInterface({ input }).on('line', (line) => {
         // BattlEye prints its config, password included, when it starts.
         const text = line.replace(/(RConPassword )\S+/, '$1***');
+        // The game's output goes to this container's log, and only here.
         console.log(text);
-        emit('line', { stream, text });
+        // A replay after a manager restart keeps the time the line was written.
+        emit('line', { stream, text, at: new Date().toISOString() });
       });
     }
     exited = new Promise((resolve) =>

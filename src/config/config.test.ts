@@ -52,6 +52,15 @@ describe('ConfigStore', () => {
     put('content/content.yaml', 'mission: "../x"\nfuture: 1\n');
     expect(() => readContent(at('content/content.yaml'))).toThrow();
   });
+
+  it('accepts only mission folder names that stay one folder', () => {
+    for (const mission of ['.', '..', '...', '.hidden', 'trailing.', 'a..b', 'a/b', '']) {
+      expect(() => store().saveContent({ ...DEFAULT_CONTENT, mission }), mission).toThrow();
+    }
+    for (const mission of ['empty.sahrani', 'dayzOffline.chernarusplus', 'my_mission-2']) {
+      expect(store().saveContent({ ...DEFAULT_CONTENT, mission }).mission).toBe(mission);
+    }
+  });
 });
 
 describe('renderServerCfg', () => {
@@ -152,6 +161,39 @@ describe('ConfigFiles', () => {
     fs.rmSync(at('content/files/mpmissions/m/types.xml'));
     expect(files().apply()).toEqual({ copied: 0, removed: 1 });
     expect(exists('install/mpmissions/m/types.xml')).toBe(false);
+  });
+
+  it('removes only mission files inside the server folder that the manifest names', () => {
+    put('outside.txt', 'not ours');
+    put('install/profiles/admin.json', 'not ours');
+    put('install/mpmissions/m/old.xml', 'stale');
+    // The game can write the manifest.
+    put('applied.json', JSON.stringify(['../outside.txt', at('outside.txt'), 'profiles/admin.json', 'mpmissions/../../outside.txt', 42, 'mpmissions/m/old.xml']));
+    expect(files().apply()).toEqual({ copied: 0, removed: 1 });
+    expect(exists('outside.txt')).toBe(true);
+    expect(exists('install/profiles/admin.json')).toBe(true);
+    expect(exists('install/mpmissions/m/old.xml')).toBe(false);
+
+    put('applied.json', 'not json');
+    expect(files().apply()).toEqual({ copied: 0, removed: 0 });
+  });
+
+  it('does not follow symbolic links below profiles/ or the mission', () => {
+    put('outside/secret.json', '{"secret":1}');
+    put('install/profiles/real.json', '{}');
+    // A junction needs no privileges on Windows; elsewhere it is a plain directory link.
+    fs.symlinkSync(at('outside'), at('install/profiles/link'), 'junction');
+    fs.mkdirSync(at('install/mpmissions/m'), { recursive: true });
+    fs.symlinkSync(at('outside'), at('install/mpmissions/m/db'), 'junction');
+
+    expect(files().read('profiles/real.json')).toBe('{}');
+    expect(() => files().read('profiles/link/secret.json')).toThrow('symbolic links are not followed');
+    expect(() => files().write('profiles/link/secret.json', '{}')).toThrow('symbolic links are not followed');
+    expect(() => files().write('profiles/link/new/file.json', '{}')).toThrow('symbolic links are not followed');
+    expect(() => files().remove('profiles/link/secret.json')).toThrow('symbolic links are not followed');
+    expect(() => files().read('mpmissions/m/db/secret.json')).toThrow('symbolic links are not followed');
+    expect(text('outside/secret.json')).toBe('{"secret":1}');
+    expect(files().list().map((file) => file.path)).toEqual(['profiles/real.json']);
   });
 
   it('lists the mission folders of content and installation', () => {

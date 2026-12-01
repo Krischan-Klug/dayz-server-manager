@@ -6,9 +6,10 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { z, ZodError } from 'zod';
 import type { Backups } from '../backups.js';
 import { checkContent } from '../checks/content.js';
-import { latestLogReport } from '../checks/log.js';
+import { syntaxError } from '../checks/syntax.js';
 import type { ConfigFiles } from '../config/files.js';
 import type { ConfigStore } from '../config/store.js';
+import type { CrashReports } from '../crashes.js';
 import type { Economy } from '../economy/economy.js';
 import { HttpError, messageOf } from '../errors.js';
 import type { EventLog } from '../events.js';
@@ -24,6 +25,7 @@ import {
   type Backup,
   type Checks,
   type ConfigPackage,
+  type CrashReport,
   type FileComparison,
   type LogEntry,
   type RestoreRequest,
@@ -34,14 +36,17 @@ import {
 import type { SteamCmd } from '../steam/steamcmd.js';
 import type { Workshop } from '../steam/workshop.js';
 import type { Auth } from './auth.js';
+import { securityHooks } from './security.js';
 import { sessionRoutes } from './session.js';
 
 export interface AppOptions {
   uiDir: string;
   auth: Auth;
+  /** TRUST_PROXY, see the README */
+  trustProxy: boolean | number | string;
+  /** COOKIE_SECURE, see the README */
+  secureCookies: boolean;
   secrets: SecretStore;
-  /** Where the game writes its logs */
-  profilesDir: string;
   store: ConfigStore;
   files: ConfigFiles;
   economy: Economy;
@@ -53,10 +58,15 @@ export interface AppOptions {
   events: EventLog;
   notifier: DiscordNotifier;
   backups: Backups;
+  crashes: CrashReports;
   log: LogBus;
 }
 
 const SSE_HEARTBEAT_MS = 25_000;
+/** Default body limit: settings and small requests */
+const BODY_LIMIT = 1024 * 1024;
+/** Routes that carry a whole config file: room for the largest editable one, JSON-encoded */
+const FILE_BODY = { bodyLimit: 16 * 1024 * 1024 };
 
 const pathQuery = z.object({ path: z.string().min(1) });
 const nameParams = z.object({ name: z.string() });
@@ -66,9 +76,9 @@ const text = z.string().trim().min(1).max(500);
 const START_SETTINGS = ['name', 'maxPlayers', 'password', 'launchArgs'] as const;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-const download = (reply: FastifyReply, file: string) =>
+const download = (reply: FastifyReply, file: string, type = 'application/gzip') =>
   reply
-    .header('content-type', 'application/gzip')
+    .header('content-type', type)
     .header('content-disposition', `attachment; filename="${path.basename(file)}"`)
     .send(fs.createReadStream(file));
 
@@ -79,21 +89,31 @@ function uploaded(request: FastifyRequest): Readable {
 }
 
 export function buildApp(options: AppOptions): FastifyInstance {
-  const { store, files, economy, packages, controller, maintenance, workshop, events, notifier, backups, log } = options;
-  // Room for the largest editable file once it is JSON-encoded.
-  const app = Fastify({ bodyLimit: 16 * 1024 * 1024 });
+  const { store, files, economy, packages, controller, maintenance, workshop, events, notifier, backups, crashes, log } = options;
+  const { trustProxy } = options;
+  const app = Fastify({
+    bodyLimit: BODY_LIMIT,
+    // A number trusts that many proxies in front of the manager.
+    trustProxy: typeof trustProxy === 'number' ? (_address: string, hop: number) => hop < trustProxy : trustProxy,
+  });
 
-  // Uploaded archives arrive as the raw file and are streamed to disk by their route.
+  securityHooks(app);
+
+  // Uploaded archives arrive as the raw file and are streamed to disk by their route, which limits their size.
   app.addContentTypeParser('application/gzip', (_request, payload, done) => done(null, payload));
 
-  app.setErrorHandler((error, _request, reply) => {
-    if (error instanceof HttpError) return reply.status(error.status).send({ error: error.message });
+  app.setErrorHandler((error, request, reply) => {
+    if (error instanceof HttpError) return reply.status(error.status).send({ ...error.details, error: error.message });
     if (error instanceof ZodError) {
       const issue = error.issues[0];
       return reply.status(400).send({ error: `${issue?.path.join('.') || 'input'}: ${issue?.message}` });
     }
-    log.push('manager', `HTTP error: ${messageOf(error)}`);
-    return reply.status(500).send({ error: messageOf(error) });
+    // Fastify's own refusals of a request, such as a body that is too large or not JSON.
+    const status = (error as { statusCode?: number }).statusCode;
+    if (status !== undefined && status >= 400 && status < 500) return reply.status(status).send({ error: messageOf(error) });
+    // Anything else is a fault of the manager: the details go to the log, not to the browser.
+    log.push('manager', `HTTP error in ${request.method} ${request.url.split('?')[0]}: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
+    return reply.status(500).send({ error: 'Internal error, see the manager log' });
   });
 
   /** Every write the next start applies goes through here. */
@@ -103,6 +123,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   sessionRoutes(app, {
     auth: options.auth,
+    secureCookies: options.secureCookies,
     secrets: options.secrets,
     steam: options.steam,
     workshop,
@@ -228,9 +249,16 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   app.get('/api/files/content', async (request) => ({ content: files.read(pathQuery.parse(request.query).path) }));
 
-  app.put('/api/files/content', async (request) => {
-    const { content } = z.object({ content: z.string() }).parse(request.body);
-    files.write(pathQuery.parse(request.query).path, content);
+  /** XML and JSON that is not well-formed is refused with the problem, unless `force` saves it anyway. */
+  app.put('/api/files/content', FILE_BODY, async (request) => {
+    const { content, force } = z.object({ content: z.string(), force: z.boolean().default(false) }).parse(request.body);
+    const { path: file } = pathQuery.parse(request.query);
+    const problem = force ? null : syntaxError(file, content);
+    if (problem) {
+      const where = problem.line === undefined ? '' : `Line ${problem.line}: `;
+      throw new HttpError(422, `Invalid ${problem.kind}. ${where}${problem.message}`, { line: problem.line ?? null });
+    }
+    files.write(file, content);
     restartNeeded();
     return { ok: true };
   });
@@ -247,7 +275,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   app.get('/api/economy', async () => economy.overview());
 
-  app.post('/api/economy/files', async (request) => {
+  app.post('/api/economy/files', FILE_BODY, async (request) => {
     const { folder, name, content } = economyFile.extend({ content: z.string() }).parse(request.body);
     const type = economy.addFile(folder, name, content);
     restartNeeded();
@@ -285,10 +313,19 @@ export function buildApp(options: AppOptions): FastifyInstance {
     return added;
   });
 
-  app.get('/api/checks', async (): Promise<Checks> => ({
-    content: checkContent(files, store.load().content),
-    log: latestLogReport(options.profilesDir),
-  }));
+  app.get('/api/checks', async (): Promise<Checks> => ({ content: checkContent(files, store.load().content) }));
+
+  // --- Crash reports -------------------------------------------------------
+
+  app.get('/api/crashes', async (): Promise<CrashReport[]> => crashes.list());
+
+  app.get('/api/crashes/:name', async (request, reply) =>
+    reply.type('text/markdown; charset=utf-8').send(crashes.read(nameParams.parse(request.params).name)),
+  );
+
+  app.get('/api/crashes/:name/download', async (request, reply) =>
+    download(reply, crashes.fileOf(nameParams.parse(request.params).name), 'text/markdown; charset=utf-8'),
+  );
 
   // --- Config packages -----------------------------------------------------
 
@@ -362,8 +399,10 @@ export function buildApp(options: AppOptions): FastifyInstance {
   if (fs.existsSync(options.uiDir)) {
     app.register(fastifyStatic, { root: options.uiDir, wildcard: false });
   }
+  // Only a page address falls back to the app; a missing asset, any path with a file extension, is a 404.
   app.setNotFoundHandler((request, reply) => {
-    if (request.method === 'GET' && !request.url.startsWith('/api/') && fs.existsSync(options.uiDir)) {
+    const route = request.url.split('?')[0]!;
+    if (request.method === 'GET' && !route.startsWith('/api/') && path.posix.extname(route) === '' && fs.existsSync(options.uiDir)) {
       return reply.sendFile('index.html');
     }
     return reply.status(404).send({ error: 'Not found' });

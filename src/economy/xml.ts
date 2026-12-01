@@ -1,8 +1,25 @@
 import { XMLValidator } from 'fast-xml-parser';
 
-const COMMENT = /<!--[\s\S]*?-->/g;
+/*
+ * The helpers below scan with indexOf instead of lazy regular expressions: on broken or hostile
+ * files, such as thousands of unterminated comments or elements, a lazy pattern retries from every
+ * start position and takes quadratic time, which would block the event loop. These stay linear.
+ */
 
-export const withoutComments = (xml: string) => xml.replace(COMMENT, '');
+/** Removes every `open ... close` section. An unterminated one stays in place, as text. */
+function without(text: string, open: string, close: string): string {
+  let result = '';
+  let position = 0;
+  for (let start = text.indexOf(open); start >= 0; start = text.indexOf(open, position)) {
+    const end = text.indexOf(close, start + open.length);
+    if (end < 0) break;
+    result += text.slice(position, start);
+    position = end + close.length;
+  }
+  return result + text.slice(position);
+}
+
+export const withoutComments = (xml: string) => without(xml, '<!--', '-->');
 
 /**
  * The first well-formedness problem of an XML document, or null. Blank lines in front of the
@@ -17,13 +34,33 @@ export function xmlError(xml: string): { line: number; message: string } | null 
 
 /** Name of the document's root element. */
 export function rootElement(xml: string): string | null {
-  return /<([A-Za-z_][\w.-]*)/.exec(withoutComments(xml).replace(/<\?[\s\S]*?\?>/g, ''))?.[1] ?? null;
+  return /<([A-Za-z_][\w.-]*)/.exec(without(withoutComments(xml), '<?', '?>'))?.[1] ?? null;
 }
 
 /** The complete `<tag name="...">...</tag>` elements of a document, in document order. */
 export function blocks(xml: string, tag: string): { name: string; text: string }[] {
-  const pattern = new RegExp(`<${tag}\\s+name="([^"]+)"[^>]*?(?:/>|>[\\s\\S]*?</${tag}>)`, 'g');
-  return [...withoutComments(xml).matchAll(pattern)].map((match) => ({ name: match[1]!, text: match[0] }));
+  const text = withoutComments(xml);
+  const opening = `<${tag}`;
+  const closing = `</${tag}>`;
+  const head = new RegExp(`^<${tag}\\s+name="([^"]+)"`);
+  const found: { name: string; text: string }[] = [];
+  /** Position of the next closing tag, -1 once there is none; only ever moves forward */
+  let closeAt = 0;
+
+  for (let start = text.indexOf(opening); start >= 0; ) {
+    const headEnd = text.indexOf('>', start);
+    if (headEnd < 0) break;
+    const name = head.exec(text.slice(start, headEnd))?.[1];
+    let end = headEnd + 1;
+    if (name !== undefined && text[headEnd - 1] !== '/') {
+      if (closeAt >= 0 && closeAt < headEnd) closeAt = text.indexOf(closing, headEnd);
+      // Without a closing tag further on, only self-closing elements can still be complete.
+      end = closeAt < 0 ? -1 : closeAt + closing.length;
+    }
+    if (name !== undefined && end > 0) found.push({ name, text: text.slice(start, end) });
+    start = text.indexOf(opening, end > 0 ? end : headEnd + 1);
+  }
+  return found;
 }
 
 /** Names of all `<tag name="...">` elements, including those that are commented out. */

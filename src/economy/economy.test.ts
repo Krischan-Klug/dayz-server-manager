@@ -3,11 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { checkContent, checkModOrder } from '../checks/content.js';
-import { inspectLog } from '../checks/log.js';
 import { ConfigFiles } from '../config/files.js';
 import { DEFAULT_CONTENT, type ContentConfig } from '../config/schema.js';
 import { fileKind, parseCeFolders, writeCeFolders } from './core.js';
 import { Economy } from './economy.js';
+import { blocks, rootElement, withoutComments } from './xml.js';
 
 const CORE = `<?xml version="1.0" encoding="UTF-8"?>
 <economycore>
@@ -322,24 +322,21 @@ describe('checkContent unknown flags', () => {
   });
 });
 
-describe('inspectLog', () => {
-  it('groups what the game reported and collects the names', () => {
-    const findings = inspectLog(`
-16:34:29 [CE][Hive] :: Initializing OFFLINE
-16:34:30 !!! [CE][offlineDB] :: Type 'Landrover_Hood' will be ignored. (Type does not exist. (Typo?))
-16:34:30 !!! [CE][offlineDB] :: Type 'Landrover_Trunk' will be ignored. (Type does not exist. (Typo?))
-16:34:30 !!! [CE][offlineDB] :: Type 'Landrover_Hood' will be ignored. (Type does not exist. (Typo?))
-16:34:34 [CE] :: WARNING :: Preset (attachments) with name 'headtorches' was not found.
-16:34:35 !!! [CE][offlineDB] :: No Shutdown message present.
-16:34:43 SCRIPT    (E): Virtual Machine Exception
-
-Reason: [::GetData] :: [ERROR] :: Cannot load data from "$mission:cfgundergroundtriggers.json":
-16:34:44 [CE][Storage] ver:27 stamp:390, valid:yes, name:"/data/storage_1/data/vehicles.bin"
-`);
-    expect(findings).toEqual([
-      { severity: 'warning', message: 'Type … will be ignored. (Type does not exist. (Typo?))', count: 3, items: ['Landrover_Hood', 'Landrover_Trunk'] },
-      { severity: 'warning', message: 'Preset (attachments) with name … was not found.', count: 1, items: ['headtorches'] },
-      { severity: 'error', message: 'Cannot load data from …:', count: 1, items: ['$mission:cfgundergroundtriggers.json'] },
+describe('XML helpers', () => {
+  it('find elements as before, in linear time on broken or hostile files', () => {
+    const xml = `<types><!-- <type name="Gone"/> --><type name="A"><x/></type><type name="B"/><typex name="C"/><type name="D">open`;
+    expect(blocks(xml, 'type')).toEqual([
+      { name: 'A', text: '<type name="A"><x/></type>' },
+      { name: 'B', text: '<type name="B"/>' },
     ]);
+    expect(withoutComments('a<!--b-->c<!--d')).toBe('ac<!--d');
+    expect(rootElement('<?xml version="1.0"?><!-- <x> --><types/>')).toBe('types');
+
+    const started = Date.now();
+    blocks('<type name="a">'.repeat(100_000), 'type');
+    blocks(`${'<type name="a"/>'.repeat(50_000)}${'<type name="b">'.repeat(50_000)}`, 'type');
+    withoutComments('<!--'.repeat(200_000));
+    rootElement('<?'.repeat(200_000));
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 });

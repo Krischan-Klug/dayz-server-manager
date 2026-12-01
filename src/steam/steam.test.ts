@@ -1,11 +1,13 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { HttpError } from '../errors.js';
 import { LogBus } from '../logs.js';
 import { lookup, parseKeyValues, readBlock } from './acf.js';
-import { parseLatestBuild, SteamCmd } from './steamcmd.js';
+import { installSteamCmd, parseLatestBuild, runProcess, scriptLine, steamAccountProblem, SteamCmd } from './steamcmd.js';
 import { folderName, parseWorkshopId, Workshop, type Fetch } from './workshop.js';
 
 const APP_INFO = `Redirecting stderr to '/home/steam/logs/stderr.txt'
@@ -106,21 +108,21 @@ describe('SteamCmd', () => {
     expect(cmd.installedMods()).toEqual(new Map([['3508468461', 1764000000]]));
 
     await expect(cmd.latestBuild()).resolves.toBe('26900000');
-    expect(runs[0]).toEqual(['+login', 'anonymous', '+app_info_update', '1', '+app_info_print', '223350', '+quit']);
+    expect(runs[0]).toEqual(['@NoPromptForPassword 1', 'login anonymous', 'app_info_update 1', 'app_info_print 223350', 'quit']);
   });
 
   it('updates the game only when asked or missing, and retries mods', async () => {
     const serverDir = tmp();
     let modRuns = 0;
-    const { cmd, runs } = steam(serverDir, (args) => {
-      const lines = args.includes('+app_update') ? ["Success! App '223350' fully installed."] : [];
-      if (args.includes('+workshop_download_item') && ++modRuns > 1) lines.push('Success. Downloaded item 7 to "..."');
+    const { cmd, runs } = steam(serverDir, (script) => {
+      const lines = script.includes('app_update 223350') ? ["Success! App '223350' fully installed."] : [];
+      if (script.includes('workshop_download_item 221100 7') && ++modRuns > 1) lines.push('Success. Downloaded item 7 to "..."');
       return lines.join('\n');
     });
 
     // Not installed: the game comes along even when not asked for.
     await cmd.update({ game: false, modIds: [] });
-    expect(runs.at(-1)).toContain('+app_update');
+    expect(runs.at(-1)).toEqual(['@NoPromptForPassword 1', expect.stringMatching(/^force_install_dir /), 'login user pass', 'app_update 223350', 'quit']);
 
     installGame(serverDir, '1');
     runs.length = 0;
@@ -130,7 +132,7 @@ describe('SteamCmd', () => {
     const steps: string[] = [];
     await cmd.update({ game: false, modIds: ['7'] }, (step) => steps.push(step));
     expect(runs).toHaveLength(2);
-    expect(runs.some((args) => args.includes('+app_update'))).toBe(false);
+    expect(runs.some((script) => script.includes('app_update 223350'))).toBe(false);
     expect(steps).toEqual(['Downloading mods (attempt 2/3)']);
   });
 
@@ -151,7 +153,7 @@ describe('SteamCmd', () => {
     let output = "Logging in user 'someone' [U:1:1] to Steam Public...OK\nWaiting for user info...OK";
     const { cmd, runs } = steam(tmp(), () => output);
     await cmd.checkLogin({ username: 'someone', password: 'candidate' });
-    expect(runs[0]).toEqual(['+login', 'someone', 'candidate', '+quit']);
+    expect(runs[0]).toEqual(['@NoPromptForPassword 1', 'login someone candidate', 'quit']);
 
     output = "Logging in user 'someone' to Steam Public...FAILED (Invalid Password)";
     await expect(cmd.checkLogin({ username: 'someone', password: 'x' })).rejects.toThrow('wrong account name or password');
@@ -172,7 +174,70 @@ describe('SteamCmd', () => {
     Object.assign(credentials, { username: 'changed', password: 'secret' });
     expect(cmd.configured).toBe(true);
     await cmd.update({ game: true, modIds: [] });
-    expect(runs[0]).toContain('changed');
+    expect(runs[0]).toContain('login changed secret');
+  });
+
+  it('passes every value as one argument of its own command, and refuses what cannot be', async () => {
+    const { cmd, runs } = steam(tmp(), () => "Logging in user 'someone' to Steam Public...OK");
+    await cmd.checkLogin({ username: 'someone', password: 'pa ss +quit;app_update 1' });
+    expect(runs[0]![1]).toBe('login someone "pa ss +quit;app_update 1"');
+    expect(scriptLine(['force_install_dir', '/data/server'])).toBe('force_install_dir /data/server');
+
+    for (const account of [
+      { username: 'someone +quit', password: 'x' },
+      { username: 'so', password: 'x' },
+      { username: 'someone', password: 'x" +app_update 1' },
+      { username: 'someone', password: 'x\nquit' },
+    ]) {
+      await expect(cmd.checkLogin(account)).rejects.toThrow(/Steam account name|cannot be passed to SteamCMD/);
+    }
+    expect(runs).toHaveLength(1);
+    expect(steamAccountProblem({ username: 'some_one1', password: 'any thing+;' })).toBeNull();
+  });
+});
+
+describe('runProcess', () => {
+  const node = (code: string) => ['-e', code];
+  const options = { idleMs: 300, idleMessage: 'silent too long' };
+
+  it('kills a process that stays silent, but not one that keeps talking', async () => {
+    await expect(runProcess(process.execPath, node('setInterval(() => {}, 1000)'), options)).rejects.toThrow('silent too long');
+    const talking = "let n = 0; const t = setInterval(() => { console.log('tick ' + n); if (++n === 6) clearInterval(t); }, 100)";
+    await expect(runProcess(process.execPath, node(talking), options)).resolves.toBe('tick 0\ntick 1\ntick 2\ntick 3\ntick 4\ntick 5');
+  });
+
+  it('rejects on a non-zero exit code when asked to check it', async () => {
+    await expect(runProcess(process.execPath, node("console.log('bad'); process.exit(3)"), { ...options, check: true })).rejects.toThrow('exit code 3');
+    await expect(runProcess(process.execPath, node('process.exit(3)'), options)).resolves.toBe('');
+  });
+});
+
+describe('installSteamCmd', () => {
+  /** A .tar.gz of the given files, as a file:// URL. */
+  function tarball(files: string[]): string {
+    const source = fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-'));
+    for (const file of files) {
+      fs.mkdirSync(path.dirname(path.join(source, file)), { recursive: true });
+      fs.writeFileSync(path.join(source, file), '#!/bin/sh\n');
+    }
+    execFileSync('tar', ['-czf', 'steamcmd.tar.gz', ...files], { cwd: source });
+    return pathToFileURL(path.join(source, 'steamcmd.tar.gz')).href;
+  }
+
+  it('fails on a failed download or an incomplete archive, leaves nothing behind and starts clean next time', async () => {
+    const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-')), 'steamcmd');
+    // A previous attempt left a partial installation behind.
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'steamcmd.sh'), '');
+
+    await expect(installSteamCmd(dir, pathToFileURL(path.join(dir, 'missing.tar.gz')).href)).rejects.toThrow('SteamCMD could not be installed');
+    expect(fs.existsSync(dir)).toBe(false);
+    await expect(installSteamCmd(dir, tarball(['steamcmd.sh']))).rejects.toThrow('the download is incomplete');
+    expect(fs.existsSync(dir)).toBe(false);
+
+    await installSteamCmd(dir, tarball(['steamcmd.sh', 'linux32/steamcmd']));
+    expect(fs.readdirSync(dir).sort()).toEqual(['linux32', 'steamcmd.sh']);
+    expect(fs.readdirSync(path.dirname(dir))).toEqual(['steamcmd']);
   });
 });
 

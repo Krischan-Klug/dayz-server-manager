@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { messageOf } from './errors.js';
 import type { EventType, ServerEvent } from './shared/types.js';
 
 const CAPACITY = 500;
 
-/** Records an event: one sentence for the event history and the manager log alike. */
+/** Records an event: one sentence for the event history and the manager log alike. Never throws. */
 export type RecordEvent = (type: EventType, text: string) => void;
 
 type Listener = (event: ServerEvent) => void;
@@ -12,10 +13,16 @@ type Listener = (event: ServerEvent) => void;
 /**
  * Append-only history of what happened to the server, kept as JSON lines and capped to the
  * newest entries. Every event is also a manager log line with the same text.
+ *
+ * Recording never throws: it runs in the middle of crash recovery and failed operations, where a
+ * full disk must not replace the real error or stop a restart. The history then lives on in
+ * memory and the listeners still hear every event; the write failure is logged once.
  */
 export class EventLog {
   private readonly entries: ServerEvent[];
   private readonly listeners = new Set<Listener>();
+  /** Whether the last write failed, so a lasting failure is logged only once */
+  private failing = false;
 
   constructor(
     private readonly file: string,
@@ -41,14 +48,16 @@ export class EventLog {
     const event: ServerEvent = { at: this.now().toISOString(), type, text };
     this.log(text);
     this.entries.push(event);
-    fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    if (this.entries.length > CAPACITY) {
-      this.entries.shift();
-      fs.writeFileSync(this.file, this.entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''));
-    } else {
-      fs.appendFileSync(this.file, `${JSON.stringify(event)}\n`);
+    const trimmed = this.entries.length > CAPACITY;
+    if (trimmed) this.entries.shift();
+    this.write(event, trimmed);
+    for (const listener of this.listeners) {
+      try {
+        listener(event);
+      } catch (error) {
+        this.log(`Event listener failed: ${messageOf(error)}`);
+      }
     }
-    for (const listener of this.listeners) listener(event);
   };
 
   /** Newest first. */
@@ -59,5 +68,19 @@ export class EventLog {
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  /** Appends the event, or rewrites the file once the oldest entry has been dropped. */
+  private write(event: ServerEvent, rewrite: boolean): void {
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      // After a failed write the file misses events: write it whole again.
+      if (rewrite || this.failing) fs.writeFileSync(this.file, this.entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''));
+      else fs.appendFileSync(this.file, `${JSON.stringify(event)}\n`);
+      this.failing = false;
+    } catch (error) {
+      if (!this.failing) this.log(`Event history could not be written, keeping it in memory: ${messageOf(error)}`);
+      this.failing = true;
+    }
   }
 }

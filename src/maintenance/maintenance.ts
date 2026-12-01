@@ -222,19 +222,29 @@ export class Maintenance {
   private async execute(reasons: RestartReason[], settings: InstanceConfig): Promise<void> {
     const named = (kind: RestartReason['kind']) => reasons.some((reason) => reason.kind === kind);
     const update = { game: settings.updates.game || named('game'), mods: settings.updates.mods || named('mods') };
-    for (const [item, target] of this.targets(reasons)) this.guard.attempt(item, target);
+    const targets = this.targets(reasons);
+    for (const [item, target] of targets) this.guard.attempt(item, target);
     this.attempted = reasons;
     const text = reasonText(reasons);
     this.options.log(`Restart: ${text}`);
+    const startedAt = this.options.server.status().startedAt;
     try {
       await this.options.server.restart({ backup: settings.backup.onRestart, update });
       this.options.record('restarted', `Restarted: ${text}`);
     } catch {
-      // The controller reports its own errors.
+      // The controller reports its own errors. A restart that failed to stop the server never got
+      // to install anything: its updates may be planned again.
+      if (startedAt !== null && this.options.server.status().startedAt === startedAt) {
+        for (const [item] of targets) this.guard.release(item);
+        this.attempted = [];
+      }
     }
   }
 
-  /** After each start: re-reads the installed versions and reports updates that did not install. */
+  /**
+   * After each start: re-reads the installed versions and logs updates that did not install. The
+   * Updates card shows them as held; the event for a failed download comes from the controller.
+   */
   private noticeStart(): void {
     const { startedAt } = this.options.server.status();
     if (startedAt === this.seenStart) return;
@@ -244,10 +254,10 @@ export class Maintenance {
 
     const { game, mods } = this.updates();
     for (const reason of this.attempted) {
-      if (reason.kind === 'game' && game.held && game.latest === reason.build) this.options.record('update-failed', game.held);
+      if (reason.kind === 'game' && game.held && game.latest === reason.build) this.options.log(game.held);
       if (reason.kind !== 'mods') continue;
       const failed = mods.filter((mod) => mod.held && reason.mods.some(({ id }) => id === mod.id));
-      if (failed.length > 0) this.options.record('update-failed', `Mod update did not install: ${failed.map((mod) => mod.title).join(', ')}`);
+      if (failed.length > 0) this.options.log(`Mod update did not install: ${failed.map((mod) => mod.title).join(', ')}`);
     }
     this.attempted = [];
   }

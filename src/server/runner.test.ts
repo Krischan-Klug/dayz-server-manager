@@ -19,11 +19,14 @@ const GAME = ['-e', "console.log('args ' + process.argv.slice(1).join(' ')); set
 
 /** Records what the client reports. */
 function recorder() {
-  const seen = { connected: [] as HostStatus[], disconnected: [] as string[], lines: [] as string[], exits: [] as HostExit[], stopping: 0 };
+  const seen = { connected: [] as HostStatus[], disconnected: [] as string[], lines: [] as string[], times: [] as string[], exits: [] as HostExit[], stopping: 0 };
   const listener: HostListener = {
     connected: (status) => seen.connected.push(status),
     disconnected: (reason) => seen.disconnected.push(reason),
-    line: (text) => seen.lines.push(text),
+    line: (text, at) => {
+      seen.lines.push(text);
+      seen.times.push(at);
+    },
     exit: (exit) => seen.exits.push(exit),
     stopping: () => seen.stopping++,
   };
@@ -67,12 +70,16 @@ describe('RunnerClient', () => {
     await expect(client.stop('SIGTERM')).rejects.toMatchObject({ status: 409 });
   });
 
-  it('replays what happened before it connected and reports the runner shutting down', async () => {
+  it('replays what happened before it connected, with the original times, and reports the runner shutting down', async () => {
     const { runner, client, seen, listener } = await setup();
-    await client.start([]);
+    const { startedAt } = await client.start([]);
+    expect(await client.status()).toMatchObject({ running: true, startedAt });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const watched = new Date().toISOString();
     client.watch(listener);
     await vi.waitFor(() => expect(seen.lines).toEqual(['args ']));
     expect(seen.connected[0]).toMatchObject({ running: true });
+    expect(seen.times[0]! >= startedAt! && seen.times[0]! < watched).toBe(true);
 
     await runner.shutdown();
     expect(seen.stopping).toBe(1);

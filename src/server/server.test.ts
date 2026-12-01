@@ -106,9 +106,18 @@ class FakeHost implements ProcessHost {
   game?: { pid: number; startedAt: string };
   readonly starts: string[][] = [];
   readonly signals: StopSignal[] = [];
+  /** The next starts fail with this error, without starting anything */
+  failStarts = 0;
+  /** The next start starts the game, but its answer is lost */
+  loseAnswer = false;
 
-  status(): HostStatus {
+  current(): HostStatus {
     return { running: Boolean(this.game), pid: this.game?.pid ?? null, startedAt: this.game?.startedAt ?? null, exit: null, stopping: false };
+  }
+
+  async status(): Promise<HostStatus> {
+    if (!this.reachable) throw new HttpError(503, 'The server container is not reachable');
+    return this.current();
   }
 
   watch(listener: HostListener): void {
@@ -121,7 +130,7 @@ class FakeHost implements ProcessHost {
 
   connect(status: Partial<HostStatus> = {}): void {
     this.reachable = true;
-    this.listener!.connected({ ...this.status(), ...status });
+    this.listener!.connected({ ...this.current(), ...status });
   }
 
   disconnect(): void {
@@ -132,8 +141,17 @@ class FakeHost implements ProcessHost {
   async start(args: string[]): Promise<HostStatus> {
     if (!this.reachable) throw new HttpError(503, 'The server container is not reachable');
     this.starts.push(args);
+    if (this.failStarts > 0) {
+      this.failStarts--;
+      throw new HttpError(500, 'Server container: Could not start the server');
+    }
+    if (this.game) throw new HttpError(409, 'Server container: The server is already running');
     this.game = { pid: 100 + this.starts.length, startedAt: new Date().toISOString() };
-    return this.status();
+    if (this.loseAnswer) {
+      this.loseAnswer = false;
+      throw new HttpError(503, 'The server container is not reachable');
+    }
+    return this.current();
   }
 
   async stop(signal: StopSignal): Promise<void> {
@@ -154,7 +172,9 @@ describe('ServerController', () => {
   afterEach(() => controllers.splice(0).forEach((controller) => controller.detach()));
 
   /** A controller around a fake host, with a fake Steam that records its update requests. */
-  function setup(options: { updates?: Partial<UpdatePolicy>; autoStart?: boolean; rconPort?: number; readyTimeoutMs?: number } = {}) {
+  function setup(
+    options: { updates?: Partial<UpdatePolicy>; autoStart?: boolean; rconPort?: number; readyTimeoutMs?: number; onUpdate?: () => void } = {},
+  ) {
     const root = tmp();
     const serverDir = path.join(root, 'server');
     fs.mkdirSync(serverDir);
@@ -179,11 +199,13 @@ describe('ServerController', () => {
       installedMods: () => new Map(),
       update: async (request) => {
         updates.push(request);
+        options.onUpdate?.();
         fs.mkdirSync(modDir('2'), { recursive: true });
       },
     };
     const host = new FakeHost();
     const log = new LogBus();
+    const crashes: { startedAt: string; exit: HostExit }[] = [];
     let adminPassword = 'admin-one';
     const controller = new ServerController({
       serverDir,
@@ -196,6 +218,7 @@ describe('ServerController', () => {
       files: new ConfigFiles(path.join(root, 'content/files'), serverDir, path.join(root, 'applied.json'), () => store.load().content.mission),
       steam,
       backups: { create: async () => Promise.reject(new Error('no backups in these tests')) },
+      crashes: { record: (startedAt, exit) => void crashes.push({ startedAt, exit }) },
       log,
       record: (type, text) => events.push(`${type}: ${text}`),
       checkContent: () => [],
@@ -210,6 +233,8 @@ describe('ServerController', () => {
       serverDir,
       updates,
       events,
+      crashes,
+      managerLog: () => log.history().filter((entry) => entry.source === 'manager').map((entry) => entry.text),
       rmMod: () => fs.rmSync(modDir('2'), { recursive: true }),
       setAdminPassword: (value: string) => (adminPassword = value),
     };
@@ -309,7 +334,7 @@ describe('ServerController', () => {
   });
 
   it('takes over a running server on boot and supervises it', async () => {
-    const { controller, host, events } = setup({ autoStart: true });
+    const { controller, host, events, crashes, log } = setup({ autoStart: true });
     const startedAt = new Date(Date.now() - 5000).toISOString();
     host.game = { pid: 42, startedAt };
     host.connect();
@@ -317,10 +342,97 @@ describe('ServerController', () => {
     expect(host.starts).toEqual([]);
     expect(events).toEqual([]);
 
-    // A crash of the adopted server is restarted like any other.
+    // Game output keeps the time it was written, also when it is replayed later.
+    host.listener!.line('Mission read.', '2026-12-01T10:00:00.000Z');
+    expect(log.history().at(-1)).toMatchObject({ source: 'server', text: 'Mission read.', time: '2026-12-01T10:00:00.000Z' });
+
+    // A crash of the adopted server is reported and restarted like any other.
     host.exit({ code: 1 });
     await vi.waitFor(() => expect(host.starts).toHaveLength(1));
     expect(events).toEqual(['crashed: Crashed, restarting in 0.01 s', 'started: Server started']);
+    expect(crashes).toEqual([{ startedAt, exit: expect.objectContaining({ code: 1 }) }]);
+  });
+
+  it('retries a failed unattended start with growing pauses, then gives up at the crash limit', async () => {
+    const failing = 'Start failed: Server container: Could not start the server';
+    const retried = setup({ autoStart: true });
+    retried.host.failStarts = 2;
+    retried.host.connect();
+    await vi.waitFor(() => expect(retried.events.at(-1)).toBe('started: Server started'));
+    expect(retried.events).toEqual([`start-failed: ${failing}. Retrying in 0.01 s`, `start-failed: ${failing}. Retrying in 0.02 s`, 'started: Server started']);
+
+    const hopeless = setup({ autoStart: true });
+    hopeless.host.failStarts = 100;
+    hopeless.host.connect();
+    await vi.waitFor(() => expect(hopeless.events.at(-1)).toMatch(/^start-failed: Automatic start stopped after 5 failures/));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(hopeless.host.starts).toHaveLength(5);
+    expect(hopeless.controller.status().lastError).toContain('Automatic start stopped');
+  });
+
+  it('retries the start when a restart could not start the server again', async () => {
+    const { controller, host, events } = setup();
+    host.connect();
+    await controller.start();
+    host.failStarts = 1;
+    await expect(controller.restart({ backup: false })).rejects.toThrow('Could not start the server');
+    await vi.waitFor(() => expect(events.at(-1)).toBe('started: Server started'));
+    expect(events).toEqual(['started: Server started', 'start-failed: Start failed: Server container: Could not start the server. Retrying in 0.01 s', 'started: Server started']);
+    await controller.stop();
+  });
+
+  it('takes the game over when the answer to the start got lost, or the container already runs one', async () => {
+    const { controller, host, events } = setup();
+    host.connect();
+    host.loseAnswer = true;
+    await controller.start();
+    expect(controller.status()).toMatchObject({ state: 'starting', startedAt: host.game!.startedAt });
+    await controller.stop();
+    expect(host.signals).toEqual(['SIGTERM']);
+    expect(host.game).toBeUndefined();
+
+    // Started later than the last exit, as a real one would be.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    host.game = { pid: 7, startedAt: new Date().toISOString() };
+    await controller.start();
+    expect(controller.status().startedAt).toBe(host.game.startedAt);
+    await controller.stop();
+    expect(host.game).toBeUndefined();
+    expect(events).toEqual(['started: Server started', 'stopped: Server stopped', 'started: Server started', 'stopped: Server stopped']);
+  });
+
+  it('lets an operation in progress finish when the server container shuts down', async () => {
+    const { controller, host, events } = setup();
+    host.connect();
+    await controller.start();
+    const stopping = controller.stop();
+    host.listener!.stopping();
+    await stopping;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(events).toEqual(['started: Server started', 'stopped: Server stopped']);
+    expect(host.signals).toEqual(['SIGTERM']);
+
+    // A restart cannot start the game again while the container shuts down, and nothing retries.
+    host.disconnect();
+    host.connect();
+    await controller.start();
+    const restarting = controller.restart({ backup: false });
+    host.listener!.stopping();
+    await expect(restarting).rejects.toThrow('The server container is shutting down');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(host.starts).toHaveLength(2);
+    expect(events.filter((event) => event.startsWith('start-failed'))).toEqual([]);
+  });
+
+  it('logs a failing RCon login once per run', async () => {
+    const rcon = await fakeRconServer('another password');
+    const { controller, host, managerLog } = setup({ rconPort: rcon.port });
+    host.connect();
+    await controller.start();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(managerLog().filter((text) => text.startsWith('RCon not connected'))).toEqual(['RCon not connected: RCon login rejected']);
+    await controller.stop();
+    rcon.close();
   });
 
   it('counts a long-running server it takes over as running', () => {
@@ -398,20 +510,23 @@ describe('ServerController', () => {
     expect(events).toEqual(['started: Server started']);
   });
 
-  it('deletes old logs before each start', async () => {
-    const { controller, host, serverDir } = setup();
+  it('deletes old logs first on each start, before downloads and config', async () => {
+    let duringUpdate = -1;
+    const logs = () => fs.readdirSync(instance.serverDir).filter((name) => name.startsWith('error_')).length;
+    const instance = setup({ onUpdate: () => (duringUpdate = logs()) });
     for (let index = 1; index <= 25; index++) {
-      const file = path.join(serverDir, `error_${index}.log`);
+      const file = path.join(instance.serverDir, `error_${index}.log`);
       fs.writeFileSync(file, '');
       fs.utimesSync(file, index, index);
     }
-    host.connect();
-    await controller.start();
-    expect(fs.readdirSync(serverDir).filter((name) => name.startsWith('error_'))).toHaveLength(DEFAULT_INSTANCE.keepLogs);
-    await controller.stop();
+    instance.host.connect();
+    await instance.controller.start();
+    expect(duringUpdate).toBe(DEFAULT_INSTANCE.keepLogs);
+    expect(logs()).toBe(DEFAULT_INSTANCE.keepLogs);
+    await instance.controller.stop();
   });
 
-  it('fails clearly while the server container is unreachable', async () => {
+  it('fails clearly while the server container is unreachable, and keeps a server it could not stop', async () => {
     const { controller, host, events } = setup();
     await expect(controller.start()).rejects.toThrow('The server container is not reachable');
     expect(controller.status()).toMatchObject({ state: 'stopped', runnerConnected: false, lastError: 'The server container is not reachable' });
@@ -420,12 +535,25 @@ describe('ServerController', () => {
     await controller.start();
     host.disconnect();
     await expect(controller.stop()).rejects.toThrow('not reachable');
-    expect(controller.status()).toMatchObject({ runnerConnected: false, state: 'stopping' });
+    // The game still runs: everything as it was, still supervised.
+    expect(controller.status()).toMatchObject({ runnerConnected: false, state: 'starting', activity: 'Waiting for the server to accept players' });
 
-    // Back again: the server ended meanwhile.
-    host.game = undefined;
     host.connect();
+    await controller.stop();
     expect(controller.status()).toMatchObject({ state: 'stopped', startedAt: null });
-    expect(events).toEqual(['started: Server started']);
+    expect(events).toEqual(['started: Server started', 'stopped: Server stopped']);
+  });
+
+  it('still wants a server it could not stop: a later crash is restarted', async () => {
+    const { controller, host, events } = setup();
+    host.connect();
+    await controller.start();
+    host.disconnect();
+    await expect(controller.stop()).rejects.toThrow('not reachable');
+    host.connect();
+    host.exit({ code: 1 });
+    await vi.waitFor(() => expect(events.at(-1)).toBe('started: Server started'));
+    expect(events).toEqual(['started: Server started', 'crashed: Crashed, restarting in 0.01 s', 'started: Server started']);
+    await controller.stop();
   });
 });

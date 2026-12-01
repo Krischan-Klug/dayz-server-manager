@@ -162,7 +162,19 @@ export interface WorkshopSearch {
   items: WorkshopSearchItem[];
 }
 
-export const EVENT_TYPES = ['started', 'stopped', 'restarted', 'crashed', 'updated', 'update-failed', 'backup', 'restored', 'imported'] as const;
+export const EVENT_TYPES = [
+  'started',
+  'stopped',
+  'restarted',
+  'crashed',
+  /** A start nobody waited for failed: auto-start, a crash restart, the start after a restart */
+  'start-failed',
+  'updated',
+  'update-failed',
+  'backup',
+  'restored',
+  'imported',
+] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
 /** Something that happened to the server. */
@@ -280,29 +292,36 @@ export interface FileComparison {
   package: string;
 }
 
-/** A problem found in the config files or reported by the game in its log. */
+/** A problem found in the config files. */
 export interface Finding {
   severity: 'error' | 'warning';
   message: string;
   file?: string;
   line?: number;
-  /** How often the game reported it */
-  count?: number;
   /** The names the message applies to */
   items?: string[];
-}
-
-export interface LogReport {
-  file: string;
-  modifiedAt: string;
-  findings: Finding[];
 }
 
 export interface Checks {
   /** Config files as they are now */
   content: Finding[];
-  /** What the game reported on its last start, null before the first one */
-  log: LogReport | null;
+}
+
+/** A crash report as listed; the report itself is Markdown text. */
+export interface CrashReport {
+  name: string;
+  /** When the game exited */
+  at: string;
+  /** How long it ran, e.g. "2 h 13 min" */
+  uptime: string;
+  /** "code 1" or "signal SIGSEGV" */
+  exit: string;
+}
+
+/** The body of a 422 for a config file that is not well-formed. */
+export interface SyntaxRejection {
+  error: string;
+  line: number | null;
 }
 
 /**

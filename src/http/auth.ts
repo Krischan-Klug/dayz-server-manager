@@ -6,27 +6,48 @@ import { writeSecretFile } from '../secrets.js';
 const COOKIE = 'dzm_session';
 const MAX_AGE_S = 30 * 24 * 3600;
 const WINDOW_MS = 5 * 60_000;
+/** Wrong passwords per client address within five minutes */
+const CLIENT_LIMIT = 10;
+/** Wrong passwords from all clients together: a ceiling for an attack from many addresses */
+const GLOBAL_LIMIT = 100;
+/** Past this many tracked addresses, the expired ones are swept out */
+const SWEEP_AT = 1000;
 
-/** At most `limit` counted attempts within five minutes. */
+/**
+ * At most `limit` attempts per key within five minutes. An attempt is taken before the work it
+ * guards, so parallel requests cannot slip through while that work is awaited.
+ */
 export class RateLimit {
-  private times: number[] = [];
+  private readonly attempts = new Map<string, number[]>();
 
   constructor(private readonly limit: number) {}
 
-  /** Throws once the limit is reached. */
-  check(): void {
+  /** Takes an attempt for `key`; throws once the limit is reached. */
+  take(key = ''): void {
     const now = Date.now();
-    this.times = this.times.filter((time) => now - time < WINDOW_MS);
-    if (this.times.length >= this.limit) throw new HttpError(429, 'Too many attempts, try again in a few minutes');
+    if (this.attempts.size > SWEEP_AT) this.sweep(now);
+    const times = (this.attempts.get(key) ?? []).filter((time) => now - time < WINDOW_MS);
+    if (times.length >= this.limit) throw new HttpError(429, 'Too many attempts, try again in a few minutes');
+    times.push(now);
+    this.attempts.set(key, times);
   }
 
-  count(): void {
-    this.times.push(Date.now());
+  /** Gives back an attempt that turned out to be fine. */
+  refund(key = ''): void {
+    const times = this.attempts.get(key);
+    times?.pop();
+    if (times?.length === 0) this.attempts.delete(key);
+  }
+
+  private sweep(now: number): void {
+    for (const [key, times] of this.attempts) {
+      if (times.every((time) => now - time >= WINDOW_MS)) this.attempts.delete(key);
+    }
   }
 }
 
 export interface AuthOptions {
-  /** Random signing secret in the data volume, created on first use */
+  /** Random signing secret in the manager's secrets volume, created on first use */
   keyFile: string;
   checkPassword: (candidate: string) => Promise<boolean>;
   /** UI_PASSWORD, empty when unset. Mixed into the signing key, so changing it ends all sessions. */
@@ -35,27 +56,41 @@ export interface AuthOptions {
 
 /**
  * Single-password login with a stateless session cookie (`expiry.signature`). Sessions survive
- * manager restarts and end when the password changes: the UI rotates the signing secret then.
+ * manager restarts and end when the password changes or on "sign out everywhere": the signing
+ * secret is replaced then.
  */
 export class Auth {
   private key: Buffer;
-  private readonly failures = new RateLimit(10);
+  private readonly perClient = new RateLimit(CLIENT_LIMIT);
+  private readonly overall = new RateLimit(GLOBAL_LIMIT);
 
   constructor(private readonly options: AuthOptions) {
     this.key = this.loadKey();
   }
 
-  /** Checks the UI password; wrong attempts are limited. */
-  async check(candidate: string): Promise<boolean> {
-    this.failures.check();
+  /**
+   * Checks the UI password. Wrong attempts are limited per client address, and for all clients
+   * together with a higher ceiling, so one client cannot lock the others out.
+   */
+  async check(candidate: string, client: string): Promise<boolean> {
+    this.perClient.take(client);
+    try {
+      this.overall.take();
+    } catch (error) {
+      this.perClient.refund(client);
+      throw error;
+    }
     const ok = await this.options.checkPassword(candidate);
-    if (!ok) this.failures.count();
+    if (ok) {
+      this.perClient.refund(client);
+      this.overall.refund();
+    }
     return ok;
   }
 
   /** Returns the Set-Cookie value, or null for a wrong password. */
-  async login(candidate: string, secure: boolean): Promise<string | null> {
-    return (await this.check(candidate)) ? this.issue(secure) : null;
+  async login(candidate: string, client: string, secure: boolean): Promise<string | null> {
+    return (await this.check(candidate, client)) ? this.issue(secure) : null;
   }
 
   /** Set-Cookie value of a new session. */

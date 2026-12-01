@@ -7,6 +7,7 @@ import type {
   ConfigFile,
   ConfigPackage,
   ContentConfig,
+  CrashReport,
   EconomyOverview,
   FileComparison,
   InstanceConfig,
@@ -32,6 +33,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The whole error body, for errors that carry more than the message */
+    readonly body: Record<string, unknown> | null = null,
   ) {
     super(message);
   }
@@ -41,8 +44,16 @@ async function send<T>(method: string, url: string, init: RequestInit = {}): Pro
   const response = await fetch(`/api${url}`, { method, ...init });
   const data = (await response.json().catch(() => null)) as (T & { error?: string }) | null;
   if (response.status === 401 && url !== '/login') window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
-  if (!response.ok) throw new ApiError(response.status, data?.error ?? response.statusText);
+  if (!response.ok) throw new ApiError(response.status, data?.error ?? response.statusText, data);
   return data as T;
+}
+
+/** A plain text resource. */
+async function text(url: string): Promise<string> {
+  const response = await fetch(`/api${url}`);
+  if (response.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  if (!response.ok) throw new ApiError(response.status, response.statusText);
+  return response.text();
 }
 
 const request = <T = unknown>(method: string, url: string, body?: unknown) =>
@@ -89,7 +100,8 @@ export const api = {
 
   files: () => request<ConfigFile[]>('GET', '/files'),
   readFile: (path: string) => request<{ content: string }>('GET', `/files/content${query(path)}`),
-  writeFile: (path: string, content: string) => request('PUT', `/files/content${query(path)}`, { content }),
+  /** Refused with 422 and a `SyntaxRejection` for XML or JSON that is not well-formed, unless `force` */
+  writeFile: (path: string, content: string, force = false) => request('PUT', `/files/content${query(path)}`, { content, force }),
   deleteFile: (path: string) => request('DELETE', `/files${query(path)}`),
 
   economy: () => request<EconomyOverview>('GET', '/economy'),
@@ -103,6 +115,10 @@ export const api = {
   vanilla: () => request<VanillaReport>('GET', '/economy/vanilla'),
   addVanilla: () => request<{ file: string; count: number }>('POST', '/economy/vanilla'),
   checks: () => request<Checks>('GET', '/checks'),
+  crashes: () => request<CrashReport[]>('GET', '/crashes'),
+  /** A crash report as Markdown */
+  crash: (name: string) => text(`/crashes/${name}`),
+  crashUrl: (name: string) => `/api/crashes/${name}/download`,
 
   packages: () => request<ConfigPackage[]>('GET', '/packages'),
   createPackage: (label?: string) => request<ConfigPackage>('POST', '/packages', { label }),

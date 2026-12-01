@@ -5,23 +5,36 @@
 # needs before that come from the environment, see .env.example.
 name: ${INSTANCE:-dayz}
 
+# Container logs are rotated: at most 5 files of 10 MB per container.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   manager:
     build: .
     init: true
     restart: unless-stopped
     stop_grace_period: 90s
+    logging: *logging
     environment:
       UI_PASSWORD: ${UI_PASSWORD:-}
       RCON_PASSWORD: ${RCON_PASSWORD:-}
       SERVER_PORTS: ${SERVER_PORTS:-2302-2305}
       QUERY_PORT: ${QUERY_PORT:-27016}
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-}
       TZ: ${TZ:-Europe/Berlin}
     expose:
       # Manager UI. Publish it through a reverse proxy with HTTPS.
       - "8080"
     volumes:
       - data:/data
+      # The manager's own secrets: accounts and the session key. Only this service mounts it, so
+      # the game process cannot read them.
+      - secrets:/secrets
 
   server:
     build: runner
@@ -29,6 +42,7 @@ services:
     restart: unless-stopped
     # Time for a clean shutdown that saves the world state
     stop_grace_period: 90s
+    logging: *logging
     # `docker compose down` stops the server first, while the manager is still there to shut the
     # game down cleanly through RCon. Recreating the manager does not touch this container.
     depends_on:
@@ -44,3 +58,4 @@ services:
 
 volumes:
   data:
+  secrets:

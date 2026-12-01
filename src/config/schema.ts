@@ -75,7 +75,7 @@ export const instanceSchema = z.strictObject({
  */
 export const contentSchema = z.object({
   /** Mission folder inside mpmissions/, e.g. dayzOffline.chernarusplus */
-  mission: z.string().regex(/^[\w.-]+$/),
+  mission: z.string().regex(/^[\w-]+(\.[\w-]+)*$/, 'A folder name: letters, digits, _ and -, parts separated by single dots'),
   mods: z.array(mod),
   serverMods: z.array(mod),
   /** serverDZ.cfg entries, passed through as they are */
@@ -102,7 +102,7 @@ export const DEFAULT_INSTANCE: InstanceConfig = {
   restart: { times: ['04:00', '10:00', '16:00', '22:00'], warnMinutes: [15, 5, 1], message: 'Server restart in {minutes} min: {reason}.' },
   updates: { checkMinutes: 10, game: true, mods: true, restartDelayMinutes: 5 },
   backup: { onRestart: true, keep: 14 },
-  notifications: { discordWebhook: '', events: ['crashed', 'update-failed', 'updated', 'restarted'] },
+  notifications: { discordWebhook: '', events: ['crashed', 'start-failed', 'update-failed', 'updated', 'restarted'] },
 };
 
 export const DEFAULT_CONTENT: ContentConfig = {

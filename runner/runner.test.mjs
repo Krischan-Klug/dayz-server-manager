@@ -100,9 +100,10 @@ describe('runner', () => {
 
     const lines = await collect(0, (events) => events.length >= 2);
     expect(lines.map((event) => event.data).sort((a, b) => a.stream.localeCompare(b.stream))).toEqual([
-      { stream: 'stderr', text: 'err' },
-      { stream: 'stdout', text: 'args -port=2302' },
+      { stream: 'stderr', text: 'err', at: expect.any(String) },
+      { stream: 'stdout', text: 'args -port=2302', at: expect.any(String) },
     ]);
+    expect(lines[0].data.at >= started.body.startedAt).toBe(true);
 
     expect((await call('POST', '/stop', { signal: 'SIGHUP' })).status).toBe(400);
     expect((await call('POST', '/stop', { signal: 'SIGTERM' })).status).toBe(200);

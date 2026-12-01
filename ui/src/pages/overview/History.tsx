@@ -15,6 +15,7 @@ const EVENT_TONES: Record<EventType, Tone> = {
   stopped: 'muted',
   restarted: 'info',
   crashed: 'error',
+  'start-failed': 'error',
   updated: 'info',
   'update-failed': 'error',
   backup: 'muted',

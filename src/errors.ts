@@ -3,6 +3,8 @@ export class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** More fields of the response body, next to `error` */
+    readonly details: Record<string, unknown> = {},
   ) {
     super(message);
   }

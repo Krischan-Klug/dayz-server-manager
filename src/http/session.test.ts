@@ -2,7 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { ConfigFiles } from '../config/files.js';
 import { ConfigStore } from '../config/store.js';
+import { CrashReports } from '../crashes.js';
 import { HttpError } from '../errors.js';
 import { LogBus } from '../logs.js';
 import type { Maintenance } from '../maintenance/maintenance.js';
@@ -16,28 +18,46 @@ import { Auth } from './auth.js';
 const GOOD_KEY = 'test-key-accepted';
 
 const SETUP: SetupRequest = {
-  steamUsername: 'steam-user',
+  steamUsername: 'steam_user',
   steamPassword: 'steam-pass-1',
   steamApiKey: '',
   adminPassword: 'admin-pass-1',
   server: { name: 'Wizard Server', maxPlayers: 40, password: '' },
 };
 
-/** The app with fakes for Steam and the server; everything else is not touched by these routes. */
-function manager(envPassword = '') {
+interface CallOptions {
+  cookie?: string;
+  headers?: Record<string, string>;
+  /** The client's address */
+  from?: string;
+}
+
+/** The app with fakes for Steam and the server, and real config files and crash reports. */
+function manager(envPassword = '', secureCookies = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-'));
   const secrets = new SecretStore(path.join(dir, 'secrets.json'), envPassword);
   const store = new ConfigStore(path.join(dir, 'instance.yaml'), path.join(dir, 'content/content.yaml'));
   const server = { installed: false, busy: false, state: 'stopped', restartNotes: 0, markRestartNeeded: () => server.restartNotes++ };
   const steamChecks: string[] = [];
   const actions: ServerAction[] = [];
+  const logs = new LogBus();
   let steamFailure: string | null = null;
+  const crashes = new CrashReports({
+    dir: path.join(dir, 'crashes'),
+    profilesDir: path.join(dir, 'server/profiles'),
+    origin: () => ({ instance: 'Test', mission: 'empty.sahrani', gameBuild: '100', mods: [{ id: '1559212036', name: 'cf', title: 'CF' }] }),
+    log: () => {},
+  });
+  fs.mkdirSync(path.join(dir, 'ui/assets'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'ui/index.html'), '<div id="root"></div>');
+  fs.writeFileSync(path.join(dir, 'ui/assets/app.js'), 'run()');
 
   const app = buildApp({
     uiDir: path.join(dir, 'ui'),
     auth: new Auth({ keyFile: path.join(dir, 'session-key'), envPassword, checkPassword: (candidate) => secrets.checkUiPassword(candidate) }),
+    trustProxy: false,
+    secureCookies,
     secrets,
-    profilesDir: dir,
     store,
     steam: {
       installed: true,
@@ -53,23 +73,40 @@ function manager(envPassword = '') {
     } as unknown as Workshop,
     controller: server as unknown as ServerController,
     maintenance: { act: async (action: ServerAction) => void actions.push(action) } as unknown as Maintenance,
-    files: {} as never,
+    files: new ConfigFiles(path.join(dir, 'content/files'), path.join(dir, 'server'), path.join(dir, 'applied.json'), () => store.load().content.mission),
     economy: {} as never,
     packages: {} as never,
     events: {} as never,
     notifier: {} as never,
     backups: {} as never,
-    log: new LogBus(),
+    crashes,
+    log: logs,
   });
 
-  const call = async (method: 'GET' | 'POST' | 'PUT', url: string, payload?: object, cookie?: string) => {
-    const response = await app.inject({ method, url, payload, headers: cookie ? { cookie } : {} });
+  const call = async (method: 'GET' | 'POST' | 'PUT', url: string, payload?: object | string, cookie?: string | CallOptions) => {
+    const options = typeof cookie === 'object' ? cookie : { cookie };
+    const headers = { ...(options.cookie ? { cookie: options.cookie } : {}), ...options.headers };
+    const response = await app.inject({ method, url, payload, headers, remoteAddress: options.from });
     const setCookie = response.headers['set-cookie'];
-    return { status: response.statusCode, body: response.json(), cookie: typeof setCookie === 'string' ? setCookie.split(';')[0] : undefined };
+    const json = response.headers['content-type']?.toString().startsWith('application/json');
+    return {
+      status: response.statusCode,
+      body: json ? response.json() : response.body,
+      headers: response.headers,
+      cookie: typeof setCookie === 'string' ? setCookie.split(';')[0] : undefined,
+      setCookie,
+    };
   };
-  const login = async (password: string) => (await call('POST', '/api/login', { password })).cookie;
+  const login = async (password: string, from?: string) => (await call('POST', '/api/login', { password }, { from })).cookie;
 
-  return { app, dir, secrets, store, server, steamChecks, actions, call, login, failSteam: (message: string | null) => (steamFailure = message) };
+  return { app, dir, secrets, store, server, steamChecks, actions, crashes, logs, call, login, failSteam: (message: string | null) => (steamFailure = message) };
+}
+
+/** A manager that is set up, with a session. */
+async function setUp(envPassword = '', secureCookies = false) {
+  const instance = manager(envPassword, secureCookies);
+  const { cookie } = await instance.call('POST', '/api/setup', { ...SETUP, uiPassword: 'ui-pass-123' });
+  return { ...instance, cookie: cookie! };
 }
 
 describe('first-run setup', () => {
@@ -78,8 +115,8 @@ describe('first-run setup', () => {
     expect((await call('GET', '/api/session')).body).toEqual({ authenticated: false, setupRequired: true, passwordFromEnv: false });
     expect((await call('GET', '/api/config')).status).toBe(401);
     expect((await call('GET', '/api/setup')).body).toMatchObject({ serverInstalled: false, steamcmdInstalled: true, server: { name: 'DayZ Server' } });
-    expect((await call('POST', '/api/verify/steam', { username: 'steam-user', password: 'steam-pass-1' })).body).toEqual({ ok: true });
-    expect(steamChecks).toEqual(['steam-user']);
+    expect((await call('POST', '/api/verify/steam', { username: 'steam_user', password: 'steam-pass-1' })).body).toEqual({ ok: true });
+    expect(steamChecks).toEqual(['steam_user']);
 
     expect((await call('POST', '/api/setup', SETUP)).body).toEqual({ error: 'Choose a manager password' });
     expect((await call('POST', '/api/setup', { ...SETUP, uiPassword: 'short' })).status).toBe(400);
@@ -114,14 +151,14 @@ describe('first-run setup', () => {
 
     const cookie = await login('env-pass-123');
     expect((await call('POST', '/api/setup', SETUP, cookie)).status).toBe(200);
-    expect(secrets.summary()).toMatchObject({ uiPasswordFromEnv: true, steamUsername: 'steam-user' });
+    expect(secrets.summary()).toMatchObject({ uiPasswordFromEnv: true, steamUsername: 'steam_user' });
     expect((await call('PUT', '/api/accounts', { uiPassword: { current: 'env-pass-123', next: 'new-pass-123' } }, cookie)).status).toBe(409);
   });
 
   it('shows what Steam says about an account or key', async () => {
     const { call, failSteam } = manager();
     failSteam('Steam login failed: Steam Guard is switched on for this account');
-    expect(await call('POST', '/api/verify/steam', { username: 'steam-user', password: 'steam-pass-1' })).toMatchObject({
+    expect(await call('POST', '/api/verify/steam', { username: 'steam_user', password: 'steam-pass-1' })).toMatchObject({
       status: 422,
       body: { error: 'Steam login failed: Steam Guard is switched on for this account' },
     });
@@ -137,16 +174,10 @@ describe('first-run setup', () => {
 });
 
 describe('accounts', () => {
-  async function setUp() {
-    const instance = manager();
-    const { cookie } = await instance.call('POST', '/api/setup', { ...SETUP, uiPassword: 'ui-pass-123' });
-    return { ...instance, cookie: cookie! };
-  }
-
   it('never sends secrets to the browser', async () => {
     const { call, cookie } = await setUp();
     const { body } = await call('GET', '/api/accounts', undefined, cookie);
-    expect(body).toEqual({ steamUsername: 'steam-user', steamPassword: true, steamApiKey: false, adminPassword: true, uiPasswordFromEnv: false });
+    expect(body).toEqual({ steamUsername: 'steam_user', steamPassword: true, steamApiKey: false, adminPassword: true, uiPasswordFromEnv: false });
     expect(JSON.stringify(body)).not.toMatch(/steam-pass-1|admin-pass-1/);
   });
 
@@ -154,14 +185,18 @@ describe('accounts', () => {
     const { call, cookie, secrets, steamChecks, failSteam } = await setUp();
 
     failSteam('Steam login failed: wrong account name or password');
-    expect((await call('PUT', '/api/accounts', { steam: { username: 'other-user', password: 'other-pass' } }, cookie)).status).toBe(422);
-    expect(secrets.values.steamUsername).toBe('steam-user');
+    expect((await call('PUT', '/api/accounts', { steam: { username: 'other_user', password: 'other-pass' } }, cookie)).status).toBe(422);
+    expect(secrets.values.steamUsername).toBe('steam_user');
+
+    // What SteamCMD could take for commands never reaches it.
+    expect((await call('PUT', '/api/accounts', { steam: { username: 'user +quit', password: 'x' } }, cookie)).status).toBe(400);
+    expect((await call('PUT', '/api/accounts', { steam: { username: 'other_user', password: 'a"b' } }, cookie)).status).toBe(400);
 
     failSteam(null);
-    const saved = await call('PUT', '/api/accounts', { steam: { username: 'other-user', password: 'other-pass' }, adminPassword: '' }, cookie);
-    expect(saved.body).toMatchObject({ steamUsername: 'other-user', adminPassword: false });
-    expect(steamChecks.at(-1)).toBe('other-user');
-    expect(secrets.values).toMatchObject({ steamUsername: 'other-user', steamPassword: 'other-pass', adminPassword: '' });
+    const saved = await call('PUT', '/api/accounts', { steam: { username: 'other_user', password: 'other-pass' }, adminPassword: '' }, cookie);
+    expect(saved.body).toMatchObject({ steamUsername: 'other_user', adminPassword: false });
+    expect(steamChecks.at(-1)).toBe('other_user');
+    expect(secrets.values).toMatchObject({ steamUsername: 'other_user', steamPassword: 'other-pass', adminPassword: '' });
 
     expect((await call('PUT', '/api/accounts', { steamApiKey: 'test-key-rejected' }, cookie)).status).toBe(422);
     expect((await call('PUT', '/api/accounts', { steamApiKey: GOOD_KEY }, cookie)).body).toMatchObject({ steamApiKey: true });
@@ -196,5 +231,148 @@ describe('accounts', () => {
     expect((await call('GET', '/api/accounts', undefined, changed.cookie)).status).toBe(200);
     expect(await login('ui-pass-123')).toBeUndefined();
     expect(await login('new-pass-123')).toMatch(/^dzm_session=/);
+  });
+
+  it('signs out everywhere on request', async () => {
+    const { call, login, cookie } = await setUp();
+    const other = await login('ui-pass-123');
+    const out = await call('POST', '/api/logout/all', undefined, cookie);
+    expect(out.status).toBe(200);
+    expect(out.setCookie).toMatch(/^dzm_session=;.*Max-Age=0/);
+    expect((await call('GET', '/api/accounts', undefined, cookie)).status).toBe(401);
+    expect((await call('GET', '/api/accounts', undefined, other)).status).toBe(401);
+    expect((await call('POST', '/api/logout/all')).status).toBe(401);
+  });
+
+  it('marks the cookie Secure behind HTTPS, or always with COOKIE_SECURE', async () => {
+    const plain = manager();
+    expect((await plain.call('POST', '/api/setup', { ...SETUP, uiPassword: 'ui-pass-123' })).setCookie).not.toContain('Secure');
+    expect((await plain.call('POST', '/api/login', { password: 'ui-pass-123' }, { headers: { 'x-forwarded-proto': 'https' } })).setCookie).toContain('; Secure');
+    const forced = await setUp('', true);
+    expect((await forced.call('POST', '/api/login', { password: 'ui-pass-123' })).setCookie).toContain('; Secure');
+  });
+});
+
+describe('login throttling', () => {
+  it('counts parallel attempts and limits each client address on its own', async () => {
+    const { call } = await setUp();
+    const attempts = await Promise.all(Array.from({ length: 15 }, () => call('POST', '/api/login', { password: 'wrong-pass' }, { from: '10.0.0.1' })));
+    expect(attempts.filter((attempt) => attempt.status === 401)).toHaveLength(10);
+    expect(attempts.filter((attempt) => attempt.status === 429)).toHaveLength(5);
+    expect((await call('POST', '/api/login', { password: 'ui-pass-123' }, { from: '10.0.0.1' })).status).toBe(429);
+    // Someone else is not locked out.
+    expect((await call('POST', '/api/login', { password: 'ui-pass-123' }, { from: '10.0.0.2' })).status).toBe(200);
+  });
+
+  it('has a ceiling for all addresses together', async () => {
+    const { call } = await setUp();
+    for (let client = 0; client < 10; client++) {
+      await Promise.all(Array.from({ length: 10 }, () => call('POST', '/api/login', { password: 'wrong-pass' }, { from: `10.0.1.${client}` })));
+    }
+    expect((await call('POST', '/api/login', { password: 'ui-pass-123' }, { from: '10.0.2.1' })).status).toBe(429);
+  });
+});
+
+describe('HTTP hardening', () => {
+  it('refuses state-changing requests from other sites, but not non-browser clients', async () => {
+    const { call, cookie } = await setUp();
+    const post = (headers: Record<string, string>) => call('POST', '/api/logout', undefined, { cookie, headers });
+    expect((await post({ 'sec-fetch-site': 'same-site' })).status).toBe(403);
+    expect((await post({ 'sec-fetch-site': 'cross-site' })).status).toBe(403);
+    expect((await post({ origin: 'https://evil.example', host: 'manager.example' })).status).toBe(403);
+    expect((await post({ origin: 'https://manager.example', host: 'manager.example' })).status).toBe(200);
+    expect((await post({ 'sec-fetch-site': 'same-origin' })).status).toBe(200);
+    expect((await post({})).status).toBe(200);
+    // The login too: a foreign page cannot sign the browser in.
+    expect((await call('POST', '/api/login', { password: 'ui-pass-123' }, { headers: { 'sec-fetch-site': 'cross-site' } })).status).toBe(403);
+    expect((await call('GET', '/api/accounts', undefined, { cookie, headers: { 'sec-fetch-site': 'cross-site' } })).status).toBe(200);
+  });
+
+  it('sends security headers and serves the app only for page addresses', async () => {
+    const { call } = manager();
+    const health = await call('GET', '/api/health');
+    expect(health.headers).toMatchObject({ 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
+    const policy = String(health.headers['content-security-policy']);
+    for (const part of ["default-src 'self'", "frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'", 'https://images.steamusercontent.com']) {
+      expect(policy).toContain(part);
+    }
+
+    const page = await call('GET', '/');
+    expect(page).toMatchObject({ status: 200, body: '<div id="root"></div>' });
+    expect(page.headers['content-security-policy']).toBe(policy);
+    expect((await call('GET', '/overview')).status).toBe(200);
+    expect((await call('GET', '/assets/app.js')).status).toBe(200);
+    expect((await call('GET', '/assets/missing.js')).status).toBe(404);
+    expect((await call('GET', '/favicon.ico')).status).toBe(404);
+  });
+
+  it('keeps internal error details in the log', async () => {
+    const { call, cookie, logs } = await setUp();
+    // The event log is a stub without methods here: the route fails inside.
+    const failed = await call('GET', '/api/events', undefined, cookie);
+    expect(failed).toMatchObject({ status: 500, body: { error: 'Internal error, see the manager log' } });
+    expect(logs.history().some((entry) => entry.text.startsWith('HTTP error in GET /api/events: TypeError'))).toBe(true);
+  });
+
+  it('limits request bodies, small where no session is needed', async () => {
+    const { call, cookie, store } = await setUp();
+    expect((await call('POST', '/api/login', { password: 'x'.repeat(20_000) })).status).toBe(413);
+    const { instance } = store.load();
+    expect((await call('PUT', '/api/config/instance', { ...instance, name: 'x'.repeat(2_000_000) }, cookie)).status).toBe(413);
+    // A large config file still fits.
+    expect((await call('PUT', '/api/files/content?path=profiles/big.txt', { content: 'x'.repeat(3_000_000) }, cookie)).status).toBe(200);
+  });
+});
+
+describe('config file syntax on save', () => {
+  it('refuses XML and JSON that is not well-formed, unless saved anyway', async () => {
+    const { call, cookie, dir } = await setUp();
+    const save = (file: string, content: string, force?: boolean) => call('PUT', `/api/files/content?path=${file}`, { content, force }, cookie);
+
+    expect(await save('profiles/test.xml', '<types>\n<type name="a">\n</types>')).toMatchObject({
+      status: 422,
+      body: { error: expect.stringMatching(/^Invalid XML\. Line \d+: /), line: expect.any(Number) },
+    });
+    expect(fs.existsSync(path.join(dir, 'server/profiles/test.xml'))).toBe(false);
+    expect(await save('profiles/test.json', '{"a": }')).toMatchObject({ status: 422, body: { error: expect.stringContaining('Invalid JSON') } });
+
+    expect((await save('profiles/test.xml', '<types>\n<type name="a">\n</types>', true)).status).toBe(200);
+    expect(fs.readFileSync(path.join(dir, 'server/profiles/test.xml'), 'utf8')).toContain('<type name="a">');
+    expect((await save('profiles/test.json', '{"a": 1}')).status).toBe(200);
+    expect((await save('profiles/notes.txt', '<not xml')).status).toBe(200);
+  });
+});
+
+describe('crash reports', () => {
+  it('lists, shows and downloads the reports', async () => {
+    const { call, cookie, crashes, dir } = await setUp();
+    const profiles = path.join(dir, 'server/profiles');
+    fs.mkdirSync(profiles, { recursive: true });
+    const startedAt = new Date(Date.now() - 3_600_000);
+    const old = path.join(profiles, 'DayZServer_x64_old.RPT');
+    fs.writeFileSync(old, 'an earlier run');
+    fs.utimesSync(old, new Date(startedAt.getTime() - 60_000), new Date(startedAt.getTime() - 60_000));
+    fs.writeFileSync(path.join(profiles, 'DayZServer_x64_now.RPT'), Array.from({ length: 400 }, (_, index) => `line ${index}`).join('\n'));
+    fs.writeFileSync(path.join(profiles, 'crash_2026-12-01_10-00-00.log'), 'Access violation ```');
+    fs.writeFileSync(path.join(profiles, 'DayZServer_x64.mdmp'), 'dump');
+    crashes.record(startedAt.toISOString(), { code: null, signal: 'SIGSEGV', at: new Date().toISOString() });
+
+    const list = await call('GET', '/api/crashes', undefined, cookie);
+    expect(list.body).toEqual([{ name: expect.stringMatching(/\.md$/), at: expect.any(String), uptime: '1 h 0 min', exit: 'signal SIGSEGV' }]);
+    const { name } = (list.body as { name: string }[])[0]!;
+
+    const report = await call('GET', `/api/crashes/${name}`, undefined, cookie);
+    expect(report.headers['content-type']).toContain('text/markdown');
+    const text = String(report.body);
+    for (const part of ['- Game build: 100', '- Mission: empty.sahrani', 'CF (@cf, 1559212036)', 'line 100\n', 'line 399', 'Access violation', '- DayZServer_x64.mdmp']) {
+      expect(text).toContain(part);
+    }
+    expect(text).not.toContain('line 99\n');
+    expect(text).not.toContain('an earlier run');
+    expect(text).toContain('````text\nAccess violation ```\n````');
+
+    const file = await call('GET', `/api/crashes/${name}/download`, undefined, cookie);
+    expect(file.headers['content-disposition']).toBe(`attachment; filename="${name}"`);
+    expect((await call('GET', '/api/crashes/..%2Fsecrets.json', undefined, cookie)).status).toBe(404);
   });
 });
