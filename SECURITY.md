@@ -4,16 +4,18 @@
 
 Security fixes go into the latest release only. Update to it before reporting, if you can.
 
-## Reporting a vulnerability
+## Reporting a problem
 
-Please do not open a public issue. Report it privately through GitHub:
-**Security → Report a vulnerability** on
-<https://github.com/Krischan-Klug/dayz-server-manager/security/advisories/new>.
+Open an [issue](https://github.com/Krischan-Klug/dayz-server-manager/issues), as for any other
+bug; there is no separate private channel. Describe what an attacker can do, what they need for it
+(no account, a moderator account, access to the game server, ...) and how to reproduce it. Leave
+out passwords, Steam credentials, server addresses and other real data.
 
-Describe what an attacker can do, what they need for it (no account, a moderator account, access
-to the game server, ...) and how to reproduce it. Leave out passwords, Steam credentials and other
-real secrets. You get an answer as soon as possible, usually within a week; a fix is released as soon as it is ready, and you
-are credited in the advisory unless you prefer not to be.
+If you have a fix, a pull request that names the issue is welcome.
+
+Issues and pull requests are gone through in batches, so an answer can take a while. Fixes are
+released as patches, which may combine or rework several reports and pull requests; their authors
+are credited.
 
 ## Scope
 

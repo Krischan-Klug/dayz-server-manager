@@ -122,11 +122,16 @@ npm run dev    # UI with hot reload against the running manager container
 ```
 
 TypeScript on Node 24 with Fastify, UI in React with Vite. See [Development](docs/development.md).
-Issues and pull requests are welcome; please read the docs page for the area you change first.
 
-## Security
+## Contributing
 
-Please report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
+Bugs, security problems and ideas all go into an
+[issue](https://github.com/Krischan-Klug/dayz-server-manager/issues). Pull requests are welcome
+too, best for an issue and after reading the docs page for the area you change.
+
+Issues and pull requests are gone through in batches. A change may land as a patch that combines
+or reworks several of them instead of a direct merge; its authors are credited. For security
+problems, [SECURITY.md](SECURITY.md) says what to include and what is in scope.
 
 ## License
 
