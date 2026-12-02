@@ -17,13 +17,13 @@ const backups = (keep = 5) =>
   new Backups({ dir: at('backups'), serverDir: at('server'), origin: () => origin, keep: () => keep, record: (type, line) => events.push(`${type}: ${line}`) });
 
 /** A hand-made .tar.gz, for archives `tar` would not write. */
-function tarGz(entries: { name: string; type?: string; content?: string; link?: string }[]): Buffer {
+function tarGz(entries: { name: string; type?: string; content?: string; link?: string; mode?: string }[]): Buffer {
   const blocks: Buffer[] = [];
   for (const entry of entries) {
     const content = Buffer.from(entry.content ?? '');
     const header = Buffer.alloc(512);
     header.write(entry.name, 0, 100);
-    header.write('0000644\0', 100);
+    header.write(`${entry.mode ?? (entry.type === '5' ? '0000755' : '0000644')}\0`, 100);
     header.write('0000000\0', 108);
     header.write('0000000\0', 116);
     header.write(`${content.length.toString(8).padStart(11, '0')}\0`, 124);
@@ -195,6 +195,19 @@ describe('Backups', () => {
       ]),
     );
     expect(backup.manifest).toMatchObject({ reason: 'upload', instance: 'Elsewhere', createdAt: '2026-11-01T10:00:00.000Z', parts: ['world', 'access'] });
+  });
+
+  it('takes over an upload whose folders and files not even their owner may open', async () => {
+    const backup = await upload(
+      tarGz([
+        { name: 'backup.json', content: manifest() },
+        { name: 'world/storage_1/', type: '5', mode: '0000000' },
+        { name: 'world/storage_1/players.db', content: 'locked players', mode: '0000000' },
+      ]),
+    );
+    // Nothing of the unpacked copy is left behind.
+    expect(fs.readdirSync(at('backups'))).toEqual([backup.name]);
+    expect(await entriesOf(backups().fileOf(backup.name))).toContain('world/storage_1/players.db');
   });
 
   it.each([

@@ -36,9 +36,26 @@ export function tar(mode: string, archive: string, args: string[] = []): Promise
   });
 }
 
-/** Unpacks an archive, or the given members of it, into `target`. Only for archives `validate` accepted. */
-export const extract = (archive: string, target: string, members: string[] = []) =>
-  tar('-xzf', archive, ['--no-same-owner', '--no-same-permissions', '-C', target, ...members]);
+/**
+ * Unpacks an archive, or the given members of it, into `target`. Only for archives `validate` accepted.
+ * An archive can carry any file mode, also a folder its owner cannot open; whatever was unpacked can
+ * afterwards be read, moved and removed by the manager, also when tar failed halfway.
+ */
+export async function extract(archive: string, target: string, members: string[] = []): Promise<void> {
+  try {
+    await tar('-xzf', archive, ['--no-same-owner', '--no-same-permissions', '-C', target, ...members]);
+  } finally {
+    grantOwnerAccess(target);
+  }
+}
+
+function grantOwnerAccess(dir: string): void {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    fs.chmodSync(file, fs.statSync(file).mode | (entry.isDirectory() ? 0o700 : 0o600));
+    if (entry.isDirectory()) grantOwnerAccess(file);
+  }
+}
 
 /** Manifest fields describing where an archive comes from. */
 export const originFields = {
