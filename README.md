@@ -1,58 +1,110 @@
 # DayZ Server Manager
 
-Runs a DayZ server on Linux in Docker and manages it through a web UI. It is meant for server
-admins who want to install, update, configure and moderate their server from the browser, without
-a shell. One instance is two containers that share one data volume; the images contain no server
-content.
+A self-hosted web UI to install, run, update and moderate a DayZ server in Docker.
+
+![The Overview page: server status with start and stop controls, the next planned restart, available updates, performance charts and the activity history](docs/images/overview.png)
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Docker Compose](https://img.shields.io/badge/runs%20on-Docker%20Compose-2496ED.svg)
+![Node 24](https://img.shields.io/badge/node-24-339933.svg)
+
+## What it is
+
+For people who run a community DayZ server and want to manage it from the browser instead of a
+shell: install the server and Workshop mods, schedule restarts, edit the config files, handle
+players and take backups. Moderators and admins get their own accounts with fitting rights.
+
+What it deliberately is not:
+
+- **One server per manager.** Each instance is its own pair of containers; run a second instance
+  for a second server.
+- **The Linux server build, in Docker.** The game runs as DayZ's Linux dedicated server inside a
+  container; a Linux machine or Docker Desktop on Windows works as a host (x86-64).
+- **No server content.** It ships no missions, mod lists or configs; you bring your own or start
+  from the stock mission.
 
 ## Features
 
-- Install and update the server and Workshop mods through SteamCMD.
-- Start, stop and restart, with crash recovery and crash reports.
-- Planned restarts for fixed times, game updates and mod updates, with in-game warnings.
-- Mods with load order, Workshop search and required mods.
-- Config editor for mission and `profiles/` files, per-mod economy files and a config check.
-- Players: kick, ban, whitelist, priority queue, welcome and scheduled messages.
-- World backups, restores and wipes.
-- Config packages to carry a tested setup from one instance to another, with a diff preview.
-- Event history, live log, log file viewer and performance charts.
-- Hooks to Discord and other web services, with a kill feed and a live status message.
-- Users with the roles moderator, admin and owner.
+**Server**
+- Installs and updates the server and mods through SteamCMD; mod updates download while the game
+  runs.
+- Planned restarts (fixed times, game and mod updates, manual) merged into one plan with in-game
+  warnings.
+- Clean stops that let the world save, crash recovery and copyable crash reports.
+
+**Mods and config**
+- Workshop mods in load order, collections, Workshop search and required mods.
+- Editor for the mission and `profiles/` files, per-mod economy files, missing vanilla items.
+- A read-only config check for broken XML/JSON, economy registrations, duplicate types and mod
+  order.
+
+**Players**
+- Online list, known players, kick, ban (BattlEye), whitelist and priority queue.
+- Welcome, recurring and direct in-game messages.
+
+**Data**
+- World backups and restores by part, with uploads and downloads; wipes.
+- Config packages to move a tested setup from a test to a live instance, with a diff preview.
+
+**Monitoring**
+- Status, live log, log file viewer, CPU, memory, player and disk charts.
+- Event history and hooks to Discord or any webhook, with a kill feed and a live status message.
+
+**Access**
+- Users with the roles moderator, admin and owner; every change is attributed in the history.
 
 ## Quick start
 
-Requirements: Docker with Compose, and a Steam account that owns DayZ with Steam Guard off.
+You need Docker with Compose and a Steam account that owns DayZ with Steam Guard turned off.
 
 ```sh
-cp .env.example .env    # optional: ports, time zone, UI_PASSWORD
+git clone https://github.com/Krischan-Klug/dayz-server-manager.git
+cd dayz-server-manager
+cp .env.example .env    # optional: UI_PASSWORD, ports, time zone
 docker compose up -d --build
 ```
 
-Open <http://localhost:8080> and follow the setup wizard: owner, Steam account, optional Steam
-Web API key, server name and passwords. The server then installs and starts; connect in game to
-`127.0.0.1:2302`.
+Open <http://localhost:8080>. The setup wizard asks for an owner account, the Steam account, an
+optional Steam Web API key and the server name and passwords. It then installs and starts the
+server; connect in game to `127.0.0.1:2302`.
 
-> **Without `UI_PASSWORD`, whoever opens the UI first becomes the owner.** On a machine that is
-> reachable from the internet, set `UI_PASSWORD` in `.env` before the first start.
+> **Set `UI_PASSWORD` on any machine reachable from the internet.** Without it, whoever opens the
+> UI first becomes the owner.
 
-To update the manager, run `docker compose up -d --build` again; the game keeps running.
+To update the manager, pull the new version and run `docker compose up -d --build` again; the game
+keeps running. Details: [Getting started](docs/getting-started.md).
+
+## How it works
+
+```text
+ browser ──HTTP──► manager ──runner API, RCon──► server ◄──UDP── players
+                   UI, API, SteamCMD,            runner, owns the
+                   schedule, backups, hooks      DayZServer process
+                      │                             │
+                      └──── data volume (/data) ────┘
+                            server, mods, mission, backups, history
+```
+
+The `manager` container holds the UI and does the work; the small `server` container only owns the
+game process, so updating the manager never stops the game. Both share one data volume; the
+manager's secrets sit in a second volume the game cannot read. See
+[Architecture](docs/architecture.md).
 
 ## Documentation
 
-| Page | What it covers |
+| Page | For |
 | --- | --- |
-| [Getting started](docs/getting-started.md) | Requirements, install, `.env` settings, setup wizard, joining the server. |
-| [Configuration](docs/configuration.md) | Config sections: game settings, restarts, messages, updates, backups and logs, accounts. |
-| [Mods](docs/mods.md) | Adding, ordering and updating Workshop mods, required mods. |
-| [Config files and economy](docs/config-files-and-economy.md) | The file editor, per-mod economy files, vanilla items and the config check. |
-| [Players](docs/players.md) | Online players, known players, bans, whitelist and priority queue. |
-| [Backups and config packages](docs/backups-and-config-packages.md) | World backups, restores, wipes, and moving configuration between instances. |
-| [Logs and monitoring](docs/logs-and-monitoring.md) | Overview, live log, log files, performance, history, crash recovery and crash reports. |
-| [Hooks](docs/hooks.md) | Discord and webhook notifications, kill feed, live status message, payload reference. |
-| [Users and roles](docs/users-and-roles.md) | Roles, the built-in owner, managing users, sessions and audit. |
-| [Deploying](docs/deploying.md) | Running on a public server: reverse proxy, firewall, Coolify, security notes. |
-| [Architecture](docs/architecture.md) | The two containers, volumes and files, what a start does, events, SteamCMD. |
-| [Development](docs/development.md) | Code layout, tests, contracts and conventions. |
+| [Getting started](docs/getting-started.md) | Start here: requirements, `.env`, setup wizard, joining. |
+| [Running the server](docs/server.md) | Starts, stops, planned restarts, updates, crashes, logs and monitoring. |
+| [Mods and config](docs/mods-and-config.md) | Mods, game settings, config files, economy files, config check. |
+| [Players](docs/players.md) | Online and known players, bans, whitelist, priority queue, in-game messages. |
+| [Backups and config packages](docs/backups-and-config-packages.md) | Backups, restores, wipes, moving a setup between instances. |
+| [Hooks](docs/hooks.md) | Discord and webhooks, live status message, kill feed. |
+| [Users and roles](docs/users-and-roles.md) | Roles, the first owner, sessions, audit. |
+| [Deploying](docs/deploying.md) | Public servers: reverse proxy, firewall, Coolify, security. |
+| [Architecture](docs/architecture.md) | Containers, volumes and files, events, SteamCMD. |
+| [Reference](docs/reference.md) | HTTP API, events and webhook payload, archive layouts. |
+| [Development](docs/development.md) | Commands, code layout, rules. |
 
 ## Development
 
@@ -63,8 +115,8 @@ npm run typecheck
 npm run dev    # UI with hot reload against the running manager container
 ```
 
-Backend: TypeScript on Node 24 with Fastify. UI: React with Vite. See
-[Development](docs/development.md).
+TypeScript on Node 24 with Fastify, UI in React with Vite. See [Development](docs/development.md).
+Issues and pull requests are welcome; please read the docs page for the area you change first.
 
 ## License
 

@@ -1,0 +1,102 @@
+# Mods and config
+
+What the server runs: Workshop mods, game settings, the config files of the mission and
+`profiles/`, per-mod economy files, and the config check. All of it is content of the instance
+and travels in [config packages](backups-and-config-packages.md#config-packages); changes take
+effect with the [next start](server.md#what-a-start-does).
+
+## Mods
+
+- **Client + Server** mods are loaded with `-mod`, **Server only** mods with `-servermod`, after
+  the others. The order of each list is the load order; mods others depend on, such as CF, belong
+  at the top.
+- A Workshop link or ID adds one mod; a collection link adds every DayZ mod in it, in the
+  collection's order. Items that are not DayZ items are dropped.
+- The folder name (`@<folder name>` on the server) comes from the title. When two mods would get
+  the same folder, the second gets its Workshop ID appended.
+- A new mod is downloaded at the next start and plans no restart. A removed mod's `@` folder is
+  deleted at the next start. How updates work: [Updates](server.md#updates).
+
+### Steam Web API key
+
+With a key set (see [Getting started](getting-started.md#setup-wizard)) the Mods page can search the
+Workshop, and each mod records the Workshop items it requires:
+
+- Adding a mod also adds the mods it requires that are not in a list yet, in front of it.
+- A mod that loads before a mod it requires, or requires one that is missing, shows a **Load
+  order** badge; the config check reports the same.
+
+Without a key, add required mods by hand.
+
+## Game settings
+
+- **Mission**: a folder inside `mpmissions/`.
+- **serverDZ.cfg**: the entries as text, one `key = value;` per line. The manager writes
+  `hostname`, `password`, `passwordAdmin`, `maxPlayers`, `steamQueryPort` and the mission from
+  other settings, so these cannot be set here. Comments and an entry set twice are refused.
+- Name, max players, join password and **Start automatically** (start the server when the manager
+  comes up and finds it stopped) belong to the instance, not the content, see
+  [Architecture](architecture.md#instance-and-content).
+
+## Config files
+
+Config → Files shows the current mission folder (`mpmissions/<mission>/`) and `profiles/` as one
+tree with the real file names. **The files on the server are the only truth**: the manager reads,
+writes and deletes them in place and keeps no copy. Mods write to the same files at runtime
+(upgraded settings, trader stock, roles given in game), so edit files a mod writes itself while the
+server is stopped; the mod may overwrite them while it runs or when it shuts down.
+
+- Not shown: the world folders `storage_*`, logs and dumps (`.log`, `.RPT`, `.ADM`, `.mdmp`) and
+  other mission folders. Only files up to 6 MB with one of the extensions `.xml`, `.json`, `.c`,
+  `.cfg`, `.txt`, `.yaml`, `.yml`, `.ini`, `.csv`, `.md` and `.map` can be opened.
+- XML or JSON that is not well-formed is refused with the line and the problem. **Save anyway**
+  exists because some mods read files that strict parsers reject.
+- **Game updates**: SteamCMD would replace the files of a mission Steam ships, such as
+  `dayzOffline.chernarusplus`. While it installs or updates the game, the mission folder is set
+  aside (`server/mpmissions.aside/`) and put back afterwards in place of whatever the update
+  delivered. If the manager stops in between, it puts the folder back when it comes up. On a first
+  install the delivered mission is used. Mission files cannot be changed during the update.
+
+## Economy files
+
+Mods bring their own loot, event and spawnable-type tables. Instead of pasting them into
+`db/types.xml`, Config → Economy keeps each mod's files in the mission folder `mods/<folder name>/`
+and registers them in `cfgeconomycore.xml`. **That file is the only truth for which files the game
+loads**; the manager edits only its `<ce>` blocks and keeps no state of its own. A folder belongs to
+a mod by its name alone.
+
+- **From the Workshop download**: XML files a mod ships can be copied into its folder and
+  registered. The type is read from the file's root element.
+- **Upload**: XML files from your computer go into the selected group's folder.
+- **Not loadable separately**: files such as `cfgeventspawns.xml` are not added; the list names the
+  mission file to merge them into by hand.
+- **Move a folder**: a registered folder that is not a mod's (for instance one a mission brings)
+  can be moved into a mod's folder. Its files keep their order and types; the old folder and its
+  `<ce>` block are removed. Nothing moves when a file of the same name is already there.
+- Removing a file deletes it and its registration. A registered file that does not exist is marked
+  "missing".
+
+### Vanilla items
+
+The **Vanilla items** card compares the mission with the stock missions SteamCMD installs with the
+server (Chernarus, Livonia, Sakhal, Nasdara, except the instance's own), so it always matches the
+installed game version. It lists the loot types the mission lacks and adds them as a new economy
+file under `vanilla/`. The stock tables contain entries the game itself ignores; comment those out,
+and the comparison treats them as left out on purpose.
+
+## Config check
+
+The config check reads the config files as the server will run with them and reports; it never
+changes a file and never stops a start. It runs after every start (its result also goes to the
+manager log) and on request from the Activity card. It reports:
+
+- XML and JSON that is not well-formed, in the mission and in `profiles/`.
+- A missing mission folder or `cfgeconomycore.xml`.
+- Registered economy files that do not exist in exactly that spelling (Linux is case-sensitive),
+  or whose content does not match the type they are registered as.
+- Loot types defined more than once; the game uses the definition it loads last.
+- Usage, value, category, tag and user flags that `cfglimitsdefinition.xml` or
+  `cfglimitsdefinitionuser.xml` do not define; the game ignores them.
+- A shutdown message in `db/messages.xml`, which would stop the server next to the planned
+  restarts.
+- Mods that load before a mod they require, or require one that is not in the mod list.

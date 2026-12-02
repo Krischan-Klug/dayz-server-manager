@@ -1,0 +1,214 @@
+# Reference
+
+The HTTP API, the events with their webhook payload, and the archive layouts. The types are in
+`src/shared/types.ts` and, for hooks, `src/shared/hooks.ts`. The `instance.yaml` keys and the files
+of an instance are in [Architecture](architecture.md#volumes-and-files).
+
+## API
+
+Every `/api` route declares who may use it, and the manager refuses to start with a route that
+does not. The levels are `public`, `session` (any signed-in user), `setup` (anyone while the
+first-run setup is open, afterwards the `accounts` permission) and the
+[permissions](users-and-roles.md#roles). A request without a valid session gets `401`, one the
+role does not allow `403`. Errors are `{ error }`. Bodies are JSON, at most 1 MB (16 MB for file
+contents, 16 KB on routes open without a session); archive uploads are the raw
+`application/gzip` file. Routes answering `202` start a long operation whose outcome shows in
+`GET /api/status`.
+
+### Session, setup, accounts and users
+
+| Route | Access | Purpose |
+| --- | --- | --- |
+| `GET /api/health` | public | `{ ok: true }`, for the container health check. |
+| `GET /api/session` | public | `{ user: { name, role, builtIn } \| null, setupRequired, builtInOwner }` |
+| `POST /api/login` | public | `{ name, password }`; sets the session cookie. |
+| `POST /api/logout` | session | Ends this session. |
+| `POST /api/logout/all` | session | Ends all of the caller's sessions. |
+| `PUT /api/account/password` | session | `{ current, next }`; not for the built-in owner. |
+| `GET /api/setup` | setup | Whether server and SteamCMD are installed, current server name, max players and join password. |
+| `POST /api/verify/steam` | setup | Signs in to Steam with `{ username, password }`, nothing else. |
+| `POST /api/verify/api-key` | setup | `{ key }`: one Workshop search with it. |
+| `POST /api/setup` | setup | Saves the wizard, signs in, starts the server. `409` once set up. |
+| `GET /api/accounts` | accounts | The Steam account name and which secrets are set, never their values. |
+| `PUT /api/accounts` | accounts | `{ steam?: { username, password }, steamApiKey?, adminPassword? }`, checked like in the wizard; an empty key or admin password removes it. Steam failures give `422` with Steam's reason. |
+| `GET /api/users` | users | The users. |
+| `POST /api/users` | users | `{ name, role, password }`. |
+| `PUT /api/users/<name>` | users | `{ role }` and/or `{ password }`. |
+| `DELETE /api/users/<name>` | users | Removes a user. |
+
+Each `/api/users` route answers with the whole list.
+
+### Server and monitoring
+
+| Route | Access | Purpose |
+| --- | --- | --- |
+| `GET /api/status` | view | State, players, plan and updates. |
+| `POST /api/server/<action>` | server | `start`, `stop` or `restart`. `202`; `409` while another operation runs. |
+| `POST /api/restart/plan` | server | `{ minutes }` (1 to 1440): a manual restart with warnings. |
+| `DELETE /api/restart/plan` | server | Cancel the plan. |
+| `POST /api/updates/check` | server | Ask Steam now. |
+| `POST /api/updates/apply` | server | Restart to install what was found. |
+| `POST /api/rcon` | server | `{ command }`, answers `{ response }`. |
+| `GET /api/events?limit=&group=` | view | The history, newest first, 50 by default, at most 2000, optionally of one [group](#events); a crash with `report` while the report is kept. |
+| `GET /api/checks` | view | The config check's findings. |
+| `GET /api/metrics?range=1h\|24h\|7d` | view | Performance samples. |
+| `GET /api/logs/live` | view | Manager log and game output as Server-Sent Events: the retained lines first, then live. |
+| `GET /api/logs` | view | The log files. |
+| `GET /api/logs/<name>?before=&limit=` | view | Whole lines ending at byte `before` (the end without it), 256 KB by default, at most 1 MB. |
+| `GET /api/logs/<name>/search?q=` | view | First 500 matching lines. |
+| `GET /api/logs/<name>/download` | view | Download a log file. |
+| `GET /api/crashes/<name>` | data | A crash report as Markdown. |
+| `GET /api/crashes/<name>/download` | data | Download a crash report. |
+
+A log file is named by its file name alone and accepted only while it is in the listing; links
+are never followed.
+
+### Config, mods and files
+
+| Route | Access | Purpose |
+| --- | --- | --- |
+| `GET /api/config` | config | `{ instance, content, revisions }`. |
+| `PUT /api/config/instance` | config | `{ revision, instance }`; `409` with `stale: true` when the file changed since that revision. |
+| `PUT /api/config/content` | config | `{ revision, content }`, the same way. |
+| `GET /api/missions` | config | The mission folders in `mpmissions/`. |
+| `POST /api/mods/resolve` | config | `{ input }`: a Workshop link or ID, or a collection, as `{ items }`. |
+| `GET /api/workshop/search?q=&page=` | config | Search the DayZ Workshop; `configured: false` without an API key. |
+| `GET /api/files` | config | The tree of config files. |
+| `GET /api/files/content?path=` | config | `{ content }` of a file. |
+| `PUT /api/files/content?path=` | config | `{ content, force? }`; malformed XML or JSON gives `422` with `line` unless `force`. |
+| `DELETE /api/files?path=` | config | Delete a file. |
+| `GET /api/economy` | config | `{ groups, files }`: the mods and other registered folders, and the registered files. |
+| `POST /api/economy/files` | config | `{ folder, name, content }`: add and register a file; answers its `type`. |
+| `POST /api/economy/mods/<id>/files` | config | `{ path }`: add a file from a mod's Workshop download. |
+| `DELETE /api/economy/files?folder=&name=` | config | Delete a file and its registration. |
+| `POST /api/economy/folders/move` | config | `{ from, modId }`: move a folder into a mod's folder. |
+| `GET /api/economy/vanilla` | config | Loot types of the stock missions the mission lacks. |
+| `POST /api/economy/vanilla` | config | Add them as a new file under `vanilla/`. |
+
+### Hooks
+
+A hook is returned with the host of its URL and `secretSet`, never with the URL or the secret.
+
+| Route | Access | Purpose |
+| --- | --- | --- |
+| `GET /api/hooks` | config | List hooks. |
+| `POST /api/hooks` | config | `{ name, kind, url, events, enabled, secret?, status? }`. |
+| `PUT /api/hooks/<id>` | config | Left-out fields stay; an empty `secret` removes it. |
+| `DELETE /api/hooks/<id>` | config | Remove a hook. |
+| `POST /api/hooks/<id>/test` | config | Send a `test` event; answers with the delivery. |
+
+### Players
+
+| Route | Access | Purpose |
+| --- | --- | --- |
+| `GET /api/players/known?q=` | players | Search known players by name or GUID, at most 100 results. |
+| `POST /api/players/message` | players | `{ message }` to everyone. |
+| `POST /api/players/<slot>/message` | players | `{ guid, message }` to one player. |
+| `POST /api/players/<slot>/kick` | players | `{ guid, reason }`. |
+| `GET /api/players/bans` | players | The ban list. |
+| `POST /api/players/bans` | players | `{ player, minutes, reason }`; `player` is a GUID or Steam64 ID, `minutes: 0` is permanent. |
+| `DELETE /api/players/bans/<index>?id=` | players | Removes entry `index`; `id` is the GUID or IP address it must still hold. |
+| `GET /api/players/whitelist` | players | `{ enabled, entries }`. |
+| `PUT /api/players/whitelist` | players | The whole list as `[{ id, note }]`. |
+| `PUT /api/players/whitelist/enabled` | players | `{ enabled }`. |
+| `GET /api/players/priority` | players | The priority queue. |
+| `PUT /api/players/priority` | players | The whole queue as a list of Steam64 IDs. |
+
+### Backups and config packages
+
+| Route | Access | Purpose |
+| --- | --- | --- |
+| `GET /api/backups` | data | List backups. |
+| `POST /api/backups` | data | Create a manual backup. `202`. |
+| `POST /api/backups/upload` | data | Upload a backup. |
+| `GET /api/backups/<name>/download` | data | Download a backup. |
+| `POST /api/backups/<name>/restore` | data | `{ parts }`: any of `world`, `profiles`, `access`. `202`. |
+| `DELETE /api/backups/<name>` | data | Delete a backup. |
+| `POST /api/world/wipe` | data | `{ scope }`: `players`, `world` or `all`. `202`. |
+| `GET /api/packages` | data | The history. |
+| `POST /api/packages` | data | `{ label? }` (at most 40 characters): create a package. |
+| `GET /api/packages/<name>/download` | data | Download a package. |
+| `DELETE /api/packages/<name>` | data | Delete a package. |
+| `POST /api/packages/<name>/stage` | data | Stage a package from the history. |
+| `POST /api/packages/staged` | data | Stage an uploaded package. |
+| `GET /api/packages/staged` | data | `{ preview }` of the staged package, `null` when none. |
+| `GET /api/packages/staged/compare?path=` | data | Current and staged version of a changed file. |
+| `POST /api/packages/staged/apply` | data | `{ profiles, keepWorld }`: `profiles` lists the files to take over. `202`. |
+| `DELETE /api/packages/staged` | data | Discard the staged package. |
+
+## Events
+
+Events in the history are also sent to hooks; the three signals at the end reach only hooks. The
+table is `EVENT_INFO` in `src/shared/hooks.ts`. The group is the tag and filter in the Activity
+card and a section of a hook's events; the colour is the severity, in the history and in Discord;
+the label is the title of a Discord embed.
+
+| Event | Label | Group | Colour | Fields in `data` |
+| --- | --- | --- | --- | --- |
+| `started` | Server started | Server | green | |
+| `stopped` | Server stopped | Server | grey | |
+| `restarted` | Server restarted | Server | green | |
+| `crashed` | Server crashed | Server | red | `report`: crash report file name, if written |
+| `start-failed` | Start failed | Server | red | |
+| `killed` | Server killed | Server | red | |
+| `unresponsive` | Server not responding | Server | amber | |
+| `responsive` | Server responds again | Server | green | |
+| `updated` | Updated | Updates | green | `build` for a game update, `mods` (Workshop IDs) |
+| `update-failed` | Update failed | Updates | red | |
+| `backup` | Backup created | Data | grey | `backup`: file name |
+| `restored` | Backup restored | Data | amber | `backup`, `parts` |
+| `imported` | Config imported | Data | grey | |
+| `wiped` | World wiped | Data | amber | `scope`: `players`, `world` or `all` |
+| `kicked` | Player kicked | Players | amber | `name`, `guid`, `reason` if given |
+| `banned` | Player banned | Players | amber | `guid`, `name` if known, `minutes` (`0` permanent), `reason` if given |
+| `unbanned` | Player unbanned | Players | grey | `guid` and `name` if known; nothing for an IP ban |
+| `changed` | Config changed | Config | grey | see [Audit](users-and-roles.md#audit) |
+| `disk-low` | Low disk space | System | amber | |
+| `player-joined` | Player joined | Players | grey | `name`, `guid` (signal) |
+| `player-left` | Player left | Players | grey | `name`, `guid` (signal) |
+| `player-killed` | Player killed | Players | amber | `victim`, and where known `killer`, `weapon`, `distance` in metres (signal) |
+
+Every event a request caused also has `by`, the user. `data` never contains an IP address. The
+test event of a hook is `test`.
+
+### Webhook payload
+
+A `POST` with `Content-Type: application/json` and `User-Agent: dayz-server-manager`, signed as
+described under [Hooks](hooks.md#webhook) when a secret is set. `instance` is the server name.
+
+```json
+{
+  "event": "player-killed",
+  "text": "PlayerA was killed by PlayerB with M4-A1 from 120 m",
+  "at": "2026-01-01T12:00:00.000Z",
+  "instance": "My Server",
+  "data": { "victim": "PlayerA", "killer": "PlayerB", "weapon": "M4-A1", "distance": 120.46 }
+}
+```
+
+## Archive layouts
+
+A world backup is one `.tar.gz`, independent of the mission folder's name:
+
+```text
+backup.json          manifest, first entry: format, createdAt, reason, cleanStop, instance,
+                     mission, gameBuild, mods, parts. Without cleanStop (older backups) it
+                     counts as clean.
+world/storage_<n>/…  every storage_* folder of the current mission
+profiles/…           mod data and config, without logs and dumps
+access/…             ban.txt, whitelist.txt, priority.txt, battleye/bans.txt, those that exist
+```
+
+Reasons: `restart`, `manual`, `before-restore`, `before-wipe`, `upload`. Parts: `world`,
+`profiles`, `access`.
+
+A config package:
+
+```text
+manifest.json   first entry: format, createdAt, label, automatic, instance, managerVersion,
+                gameBuild, mission, mods. Missing in packages of older versions, whose origin
+                is unknown. Without automatic a package counts as made by a person.
+content.yaml    mission, mods, server mods, serverDZ.cfg entries
+files/…         laid out like the server folder: the mission folder and the profiles/ config
+                files, without runtime data
+```
