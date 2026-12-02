@@ -1,13 +1,13 @@
 import { lazy, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { ApplyRequest, FileComparison, ModListChange, PackagePreview, SettingChange } from '../../../src/shared/types';
-import { api } from '../api';
-import { Badge, Button, Card, Check, Empty, formatBytes, formatDateTime, Help, Lazy, Loading, RetryBanner } from '../components';
-import { Dialog, useConfirm } from '../confirm';
-import { useAction, useConfig, useLoad, useServerOperation, useStatusOf } from '../hooks';
-import { DownloadIcon, HistoryIcon, PlusIcon, TransferIcon, UploadIcon } from '../icons';
+import type { ApplyRequest, FileComparison, ModListChange, PackagePreview, SettingChange } from '../../../../src/shared/types';
+import { api } from '../../api';
+import { Badge, Button, Card, Check, Empty, formatBytes, formatDateTime, Help, Lazy, Loading, RetryBanner } from '../../components';
+import { Dialog, useConfirm } from '../../confirm';
+import { useAction, useConfig, useLoad, useServerOperation, useStatusOf } from '../../hooks';
+import { DownloadIcon, HistoryIcon, PlusIcon, TransferIcon, UploadIcon } from '../../icons';
 
 // The comparison view loads only when it is opened, like the editor.
-const CompareView = lazy(() => import('../CompareView'));
+const CompareView = lazy(() => import('../../CompareView'));
 
 export function ExportImport() {
   const server = useStatusOf(({ status }) => ({ busy: status?.busy ?? false, running: status?.state !== 'stopped' }));

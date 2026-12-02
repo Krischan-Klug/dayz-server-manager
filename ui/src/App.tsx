@@ -5,12 +5,11 @@ import { api, UNAUTHORIZED_EVENT } from './api';
 import { Button, ErrorBoundary, Field, NotAllowed } from './components';
 import { Dialog, useConfirmDiscard } from './confirm';
 import { ConfigProvider, StatusContext, StatusStore, useAction, UserContext, useStatusOf, useUser } from './hooks';
-import { BackupsIcon, ConfigIcon, ConsoleIcon, ModsIcon, OverviewIcon, TransferIcon, UsersIcon, type Icon } from './icons';
+import { BackupsIcon, ConfigIcon, ConsoleIcon, ModsIcon, OverviewIcon, UsersIcon, type Icon } from './icons';
 import { guardLeaving, hasUnsaved, useRoute } from './navigation';
 import { Backups } from './pages/Backups';
 import { Config } from './pages/Config';
 import { Console } from './pages/Console';
-import { ExportImport } from './pages/ExportImport';
 import { Mods } from './pages/Mods';
 import { Overview } from './pages/Overview';
 import { Players } from './pages/Players';
@@ -36,7 +35,6 @@ const PAGES: Page[] = [
   { id: 'mods', label: 'Mods', icon: ModsIcon, component: Mods, permission: 'config' },
   { id: 'config', label: 'Config', icon: ConfigIcon, component: Config, permission: 'config', full: true },
   { id: 'backups', label: 'Backups', icon: BackupsIcon, component: Backups, permission: 'data' },
-  { id: 'export-import', label: 'Export / Import', icon: TransferIcon, component: ExportImport, permission: 'data' },
 ];
 
 export function App() {

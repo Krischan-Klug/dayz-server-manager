@@ -63,7 +63,7 @@ snapshot of the mission folder and the `profiles/` config files as they are on t
 runtime data (`storage_*`, logs, dumps). It does not carry instance settings, accounts, users or
 hooks. The typical flow: export on a test instance, import on production.
 
-The history on the Export / Import page holds snapshots, exports and the automatic `before-import`
+The history under Config → Export / Import holds snapshots, exports and the automatic `before-import`
 packages. Of the automatic ones the newest 30 are kept; the others stay until deleted.
 
 ### Import
