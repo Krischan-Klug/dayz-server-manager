@@ -20,15 +20,15 @@ contents, 16 KB on routes open without a session); archive uploads are the raw
 | Route | Access | Purpose |
 | --- | --- | --- |
 | `GET /api/health` | public | `{ ok: true }`, for the container health check. |
-| `GET /api/session` | public | `{ user: { name, role, builtIn } \| null, setupRequired, builtInOwner }` |
+| `GET /api/session` | public | `{ user: { name, role, builtIn } \| null, setupRequired, builtInOwner, version }` |
 | `POST /api/login` | public | `{ name, password }`; sets the session cookie. |
-| `POST /api/logout` | session | Ends this session. |
+| `POST /api/logout` | session | Removes the session cookie from this browser. |
 | `POST /api/logout/all` | session | Ends all of the caller's sessions. |
 | `PUT /api/account/password` | session | `{ current, next }`; not for the built-in owner. |
-| `GET /api/setup` | setup | Whether server and SteamCMD are installed, current server name, max players and join password. |
-| `POST /api/verify/steam` | setup | Signs in to Steam with `{ username, password }`, nothing else. |
-| `POST /api/verify/api-key` | setup | `{ key }`: one Workshop search with it. |
-| `POST /api/setup` | setup | Saves the wizard, signs in, starts the server. `409` once set up. |
+| `GET /api/setup` | setup | `codeRequired`, whether server and SteamCMD are installed, current server name, max players and join password. Prints the setup code to the log again while it is required. |
+| `POST /api/verify/steam` | setup | Signs in to Steam with `{ username, password, code? }`, nothing else. |
+| `POST /api/verify/api-key` | setup | `{ key, code? }`: one Workshop search with it. |
+| `POST /api/setup` | setup | Saves the wizard (with `code` while required), signs in, starts the server. `409` once set up. |
 | `GET /api/accounts` | accounts | The Steam account name and which secrets are set, never their values. |
 | `PUT /api/accounts` | accounts | `{ steam?: { username, password }, steamApiKey?, adminPassword? }`, checked like in the wizard; an empty key or admin password removes it. Steam failures give `422` with Steam's reason. |
 | `GET /api/users` | users | The users. |
@@ -43,7 +43,7 @@ Each `/api/users` route answers with the whole list.
 | Route | Access | Purpose |
 | --- | --- | --- |
 | `GET /api/status` | view | State, the running operation (`operation`, the current step while busy or starting), players, plan and updates. |
-| `POST /api/server/<action>` | server | `start`, `stop` or `restart`. `202`; `409` while another operation runs. |
+| `POST /api/server/<action>` | server | `start`, `stop` or `restart`. `202`; `409` while another operation runs or mod updates are being downloaded ahead of a planned restart (also for the other `202` routes below). |
 | `POST /api/restart/plan` | server | `{ minutes }` (1 to 1440): a manual restart with warnings. |
 | `DELETE /api/restart/plan` | server | Cancel the plan. |
 | `POST /api/updates/check` | server | Ask Steam now. |
@@ -67,15 +67,15 @@ are never followed.
 
 | Route | Access | Purpose |
 | --- | --- | --- |
-| `GET /api/config` | config | `{ instance, content, revisions }`. |
+| `GET /api/config` | config | `{ instance, content, revisions }`; `422` naming the problem while a file is invalid on disk (the rest of the manager goes on with its last valid version). |
 | `PUT /api/config/instance` | config | `{ revision, instance }`; `409` with `stale: true` when the file changed since that revision. |
 | `PUT /api/config/content` | config | `{ revision, content }`, the same way. |
 | `GET /api/missions` | config | The mission folders in `mpmissions/`. |
 | `POST /api/mods/resolve` | config | `{ input }`: a Workshop link or ID, or a collection, as `{ items }`. |
 | `GET /api/workshop/search?q=&page=` | config | Search the DayZ Workshop; `configured: false` without an API key. |
 | `GET /api/files` | config | The tree of config files. |
-| `GET /api/files/content?path=` | config | `{ content }` of a file. |
-| `PUT /api/files/content?path=` | config | `{ content, force? }`; malformed XML or JSON gives `422` with `line` unless `force`. |
+| `GET /api/files/content?path=` | config | `{ content, revision }` of a file. |
+| `PUT /api/files/content` | config | `{ path, content, revision, force? }`: `revision` is the one the editor loaded, `409` with `stale: true` when the file changed since; `null` creates a file, `409` when it exists. Answers the new `revision`. Malformed XML or JSON gives `422` with `line` unless `force`. |
 | `DELETE /api/files?path=` | config | Delete a file. |
 | `GET /api/economy` | config | `{ mods, misc, unsorted, vanilla }`: every mod in load order with `{ id, title, folder, files, shipped }`, `misc` and every other registered folder as `{ folder, files }`, and the vanilla check `{ references, missing }`. A file is `{ name, type, path, exists, entries }`; a shipped file `{ path }` with its `type` or the `mergeInto` file. |
 | `POST /api/economy/files` | config | `{ modId, name, content }`: add and register a file in the mod's folder, or in `misc/` for `modId: null`; answers its `type`. `409` when the folder has a file of that name. |
@@ -128,12 +128,12 @@ A hook is returned with the host of its URL and `secretSet`, never with the URL 
 | `POST /api/packages` | data | `{ label? }` (at most 40 characters): create a package. |
 | `GET /api/packages/<name>/download` | data | Download a package. |
 | `DELETE /api/packages/<name>` | data | Delete a package. |
-| `POST /api/packages/<name>/stage` | data | Stage a package from the history. |
-| `POST /api/packages/staged` | data | Stage an uploaded package. |
+| `POST /api/packages/<name>/stage` | data | Stage a package from the history; `409` while a staged package is being imported. |
+| `POST /api/packages/staged` | data | Stage an uploaded package; `409` likewise. |
 | `GET /api/packages/staged` | data | `{ preview }` of the staged package, `null` when none. |
 | `GET /api/packages/staged/compare?path=` | data | Current and staged version of a changed file. |
 | `POST /api/packages/staged/apply` | data | `{ profiles, keepWorld }`: `profiles` lists the files to take over. `202`. |
-| `DELETE /api/packages/staged` | data | Discard the staged package. |
+| `DELETE /api/packages/staged` | data | Discard the staged package; `409` likewise. |
 
 ## Events
 
@@ -155,8 +155,10 @@ the label is the title of a Discord embed.
 | `updated` | Updated | Updates | green | `build` for a game update, `mods` (Workshop IDs) |
 | `update-failed` | Update failed | Updates | red | |
 | `backup` | Backup created | Data | grey | `backup`: file name |
+| `backup-failed` | Backup failed | Data | red | |
 | `restored` | Backup restored | Data | amber | `backup`, `parts` |
 | `imported` | Config imported | Data | grey | |
+| `operation-failed` | Operation failed | Data | red | |
 | `wiped` | World wiped | Data | amber | `scope`: `players`, `world` or `all` |
 | `kicked` | Player kicked | Players | amber | `name`, `guid`, `reason` if given |
 | `banned` | Player banned | Players | amber | `guid`, `name` if known, `minutes` (`0` permanent), `reason` if given |
@@ -167,7 +169,7 @@ the label is the title of a Discord embed.
 | `player-left` | Player left | Players | grey | `name`, `guid` (signal) |
 | `player-killed` | Player killed | Players | amber | `victim`, and where known `killer`, `weapon`, `distance` in metres (signal) |
 
-Every event a request caused also has `by`, the user. `data` never contains an IP address. The
+Every event a request caused also has `by`, the user; what the manager notices on its own (a server that stops responding, low disk space) has none. `data` never contains an IP address. The
 test event of a hook is `test`.
 
 ### Webhook payload
@@ -193,7 +195,7 @@ A world backup is one `.tar.gz`, independent of the mission folder's name:
 backup.json          manifest, first entry: format, createdAt, reason, cleanStop, instance,
                      mission, gameBuild, mods, parts
 world/storage_<n>/…  every storage_* folder of the current mission
-profiles/…           mod data and config, without logs and dumps
+profiles/…           mod data and config, without logs, dumps and native code
 access/…             ban.txt, whitelist.txt, priority.txt, battleye/bans.txt, those that exist
 ```
 
@@ -209,3 +211,7 @@ content.yaml    mission, mods, server mods, serverDZ.cfg entries
 files/…         laid out like the server folder: the mission folder and the profiles/ config
                 files, without runtime data
 ```
+
+Neither may contain links or native code (`.so`, `.dll`, `.exe` and other executables and
+scripts): an upload or import with one is refused, and the manager leaves them out of what it packs.
+Each new archive is checked like an upload before it gets its name.

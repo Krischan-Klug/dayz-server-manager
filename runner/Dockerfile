@@ -3,6 +3,11 @@
 # The runner owns the DayZ server process for the manager. It changes almost never, so rebuilding
 # the manager does not touch this image and the game keeps running.
 FROM node:24-bookworm-slim
+# No version label: a new label is a new image, and a new image would restart the game on every
+# manager release. The manager's version is the one that counts.
+LABEL org.opencontainers.image.title="dayz-server-manager-runner" \
+      org.opencontainers.image.source="https://github.com/Krischan-Klug/dayz-server-manager" \
+      org.opencontainers.image.licenses="MIT"
 ENV NODE_ENV=production \
     TZ=UTC
 

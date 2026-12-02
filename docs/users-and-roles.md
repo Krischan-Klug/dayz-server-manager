@@ -22,11 +22,14 @@ of the [API](reference.md#api).
 ## The first owner
 
 - **With `UI_PASSWORD` set** there is a built-in owner named `owner` whose password is that
-  variable. It is not stored, cannot be changed or removed in the UI, and exists besides the stored
-  users; no stored user can take the name. It signs in before the setup wizard.
-- **Without `UI_PASSWORD`**, the setup wizard's first step creates the first owner, and until then
-  anyone who reaches the UI can do that. Set `UI_PASSWORD` before the first start on a machine that
-  is reachable from the internet.
+  variable, at least 10 characters (the manager does not start with a shorter one). It is not
+  stored, cannot be changed or removed in the UI, and exists besides the stored users; no stored
+  user can take the name. It signs in before the setup wizard.
+- **Without `UI_PASSWORD`**, the setup wizard's first step creates the first owner. It asks for the
+  **setup code**, which the manager prints to its log when it starts and again whenever the wizard
+  is opened: `docker compose logs manager` shows it. So only someone who can read the manager's log
+  can do the setup. Wrong codes count toward the limit of 20 setup attempts in five minutes; once
+  the setup is done, the code is gone.
 
 Changing `UI_PASSWORD` signs every user out.
 
@@ -40,8 +43,11 @@ in as `owner`. Before removing `UI_PASSWORD` again, make sure a stored user is o
 - There is always an owner: the last one cannot be demoted or removed, and nobody can demote or
   remove themselves.
 - A new password or role, and removing a user, ends that user's sessions in every browser.
-  Changing your own password keeps the current browser signed in.
-- A session lasts 30 days.
+  Changing your own password keeps the current browser signed in. Each user has a random session
+  id that every session cookie carries; these changes replace it. A user created later under the
+  name of a removed one gets a new id, so the removed user's cookies never work for it.
+- A session lasts 30 days. **Sign out** removes the cookie from this browser only; a copy of it
+  elsewhere stays valid until it expires. **Sign out everywhere** ends every session of the user.
 
 ## Audit
 

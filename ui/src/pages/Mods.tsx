@@ -54,7 +54,7 @@ export function Mods() {
     });
 
   const remove = async (kind: ModKind, mod: ModRef) => {
-    const confirmed = await confirm({ title: `Remove ${label(mod)} from the mod list?`, action: 'Remove', danger: true });
+    const confirmed = await confirm({ title: `Remove ${label(mod)} from the mod list?`, action: 'Remove' });
     if (confirmed) await save(kind, content[kind].filter((other) => other !== mod), 'Mod removed');
   };
 
@@ -152,7 +152,7 @@ function ModList({ title, icon, mods, pending, updates, problems, onMove, onRemo
                     disabled={pending || index === mods.length - 1}
                     onClick={() => move(index, 1)}
                   />
-                  <Button variant="ghost-danger" disabled={pending} onClick={() => onRemove(mod)}>
+                  <Button variant="ghost" disabled={pending} onClick={() => onRemove(mod)}>
                     Remove
                   </Button>
                 </span>

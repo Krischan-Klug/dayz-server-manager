@@ -4,7 +4,8 @@ import { plural } from '../../../../src/shared/format';
 import { type Finding, type ServerEvent } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
-import { Badge, Button, ButtonLink, Card, Chip, Empty, Help, IconButton, Loading, RetryBanner, type Tone } from '../../components';
+import { Badge, Button, ButtonLink, Card, Chip, Empty, Help, IconButton, Loaded, Loading, RetryBanner, type Tone } from '../../components';
+import { Dialog } from '../../confirm';
 import { byDay, formatDateTime, formatTime } from '../../format';
 import { DownloadIcon, HistoryIcon, RefreshIcon } from '../../icons';
 import { useCan } from '../../session';
@@ -101,14 +102,18 @@ function CheckStatus({ findings, expanded, panel, onToggle }: { findings: Findin
   );
 }
 
+/** The clipboard is only there in a secure context: over HTTPS or on localhost, not on a plain http:// address. */
+const canCopy = () => window.isSecureContext && navigator.clipboard !== undefined;
+
 /** One row per event: clock time, group tagged in its severity, the sentence, the user. */
 function EventList({ events }: { events: ServerEvent[] }) {
   const reports = useCan('data');
   const { run, pending } = useAction();
+  const [shown, setShown] = useState<string>();
   const copy = (name: string) => run(async () => navigator.clipboard.writeText(await api.crash(name)), 'Report copied');
 
   // Newest first, by local day.
-  return byDay(events).map(({ day, items: ofDay }) => (
+  const days = byDay(events).map(({ day, items: ofDay }) => (
     <Fragment key={day}>
       <h3 className="event-day">{day}</h3>
       <ol className="events bare-list">
@@ -127,9 +132,15 @@ function EventList({ events }: { events: ServerEvent[] }) {
               <span className="event-by">{event.by && <><span className="sr-only">by </span>{event.by}</>}</span>
               {report && (
                 <span className="event-actions row wrap">
-                  <Button variant="ghost" disabled={pending} onClick={() => void copy(report)}>
-                    Copy report
-                  </Button>
+                  {canCopy() ? (
+                    <Button variant="ghost" disabled={pending} onClick={() => void copy(report)}>
+                      Copy report
+                    </Button>
+                  ) : (
+                    <Button variant="ghost" onClick={() => setShown(report)}>
+                      Show report
+                    </Button>
+                  )}
                   <ButtonLink variant="ghost" icon={DownloadIcon} href={api.crashUrl(report)} download>
                     Download
                   </ButtonLink>
@@ -141,6 +152,30 @@ function EventList({ events }: { events: ServerEvent[] }) {
       </ol>
     </Fragment>
   ));
+  return (
+    <>
+      {days}
+      {shown && <ReportDialog name={shown} onClose={() => setShown(undefined)} />}
+    </>
+  );
+}
+
+/** A crash report as selectable text, where the clipboard cannot be used. */
+function ReportDialog({ name, onClose }: { name: string; onClose: () => void }) {
+  const report = useLoad(() => api.crash(name), undefined, name);
+  return (
+    <Dialog title="Crash report" wide onClose={onClose}>
+      <Loaded state={report}>{(text) => <pre className="output code-box">{text}</pre>}</Loaded>
+      <div className="row right">
+        <ButtonLink variant="ghost" icon={DownloadIcon} href={api.crashUrl(name)} download>
+          Download
+        </ButtonLink>
+        <Button data-autofocus onClick={onClose}>
+          Close
+        </Button>
+      </div>
+    </Dialog>
+  );
 }
 
 function FindingRow({ finding }: { finding: Finding }) {

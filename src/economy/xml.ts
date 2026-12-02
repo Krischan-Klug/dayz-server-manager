@@ -22,6 +22,22 @@ function without(text: string, open: string, close: string): string {
 export const withoutComments = (xml: string) => without(xml, '<!--', '-->');
 
 /**
+ * The text with every comment, an unterminated one up to the end, replaced by as many spaces:
+ * elements found in it lie at the same positions as in the original and never start or end in a comment.
+ */
+export function blankComments(xml: string): string {
+  let result = '';
+  let position = 0;
+  for (let start = xml.indexOf('<!--'); start >= 0; start = xml.indexOf('<!--', position)) {
+    const close = xml.indexOf('-->', start + 4);
+    const end = close < 0 ? xml.length : close + 3;
+    result += xml.slice(position, start) + ' '.repeat(end - start);
+    position = end;
+  }
+  return result + xml.slice(position);
+}
+
+/**
  * The first well-formedness problem of an XML document, or null. Blank lines in front of the
  * XML declaration are let through: strictly invalid, but the game reads such files.
  */

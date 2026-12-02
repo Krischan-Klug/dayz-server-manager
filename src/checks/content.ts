@@ -205,7 +205,7 @@ export function checkModOrder(content: Pick<ContentConfig, 'mods' | 'serverMods'
 /** Checks the content as the server would get it, without starting it. Every file is read and parsed once. */
 export function checkContent(files: ConfigFiles, content: ContentConfig): Finding[] {
   const { mission } = content;
-  const texts: Texts = new Map(files.list().flatMap((file) => (file.editable ? [[file.path, files.read(file.path)] as const] : [])));
+  const texts: Texts = new Map(files.list().flatMap((file) => (file.editable ? [[file.path, files.read(file.path).content] as const] : [])));
   const syntax = checkSyntax(texts);
   const core = texts.get(missionPath(mission, 'cfgeconomycore.xml'));
   if (core === undefined) {

@@ -20,24 +20,23 @@ interface WorkshopProps {
   onAdd: (id: string) => void;
 }
 
-/** Search in the DayZ Workshop; without a Steam Web API key a toned-down card that leads to setting one. */
+/**
+ * Search in the DayZ Workshop, which asks Steam only once the user searches; without a Steam Web
+ * API key the first answer turns it into a toned-down card that leads to setting one.
+ */
 export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
   const [input, setInput] = useState('');
-  const [search, setSearch] = useState({ text: '', page: 1 });
-  const key = `${search.page}:${search.text}`;
-  const { data, error, reload } = useLoad(async () => ({ key, result: await api.searchWorkshop(search.text, search.page) }), undefined, key);
-  const retry = error && <RetryBanner error={error} onRetry={() => void reload()} />;
+  /** Nothing until the first search */
+  const [search, setSearch] = useState<{ text: string; page: number }>();
+  const key = search && `${search.page}:${search.text}`;
+  const { data, error, reload } = useLoad(
+    async () => search && { key, result: await api.searchWorkshop(search.text, search.page) },
+    undefined,
+    key,
+  );
   const accounts = useCan('accounts');
 
-  if (!data) {
-    return (
-      <Card title="Steam Workshop" icon={SearchIcon}>
-        {retry || <Loading />}
-      </Card>
-    );
-  }
-
-  if (!data.result.configured) {
+  if (data?.result.configured === false) {
     return (
       <Card title="Steam Workshop" icon={SearchIcon} muted>
         <div className="setup-step">
@@ -52,9 +51,10 @@ export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
     );
   }
 
-  const { total, items } = data.result;
-  const loading = data.key !== key && !error;
-  const pages = Math.min(Math.ceil(total / PAGE_SIZE), MAX_PAGE);
+  const result = data?.result;
+  const loading = search !== undefined && data?.key !== key && !error;
+  const pages = result ? Math.min(Math.ceil(result.total / PAGE_SIZE), MAX_PAGE) : 0;
+  const page = (to: number) => search && setSearch({ ...search, page: to });
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -76,13 +76,17 @@ export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
           Search
         </Button>
       </form>
-      {retry}
+      {error && <RetryBanner error={error} onRetry={() => void reload()} />}
 
-      {items.length === 0 ? (
+      {!search ? (
+        <p className="hint">Search by name, or leave the field empty for the most subscribed mods.</p>
+      ) : !result ? (
+        !error && <Loading />
+      ) : result.items.length === 0 ? (
         <Empty>No results</Empty>
       ) : (
         <ul className={`workshop-grid bare-list ${loading ? 'loading' : ''}`} aria-busy={loading}>
-          {items.map((item) => (
+          {result.items.map((item) => (
             <li key={item.id} className="workshop-item">
               {item.previewUrl ? (
                 <img src={item.previewUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
@@ -112,15 +116,15 @@ export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
         </ul>
       )}
 
-      {pages > 1 && (
+      {search && pages > 1 && (
         <div className="row pager">
-          <Button disabled={loading || search.page <= 1} onClick={() => setSearch({ ...search, page: search.page - 1 })}>
+          <Button disabled={loading || search.page <= 1} onClick={() => page(search.page - 1)}>
             Previous
           </Button>
           <span className="hint">
             Page {search.page} of {formatCount(pages)}
           </span>
-          <Button disabled={loading || search.page >= pages} onClick={() => setSearch({ ...search, page: search.page + 1 })}>
+          <Button disabled={loading || search.page >= pages} onClick={() => page(search.page + 1)}>
             Next
           </Button>
         </div>

@@ -31,21 +31,19 @@ export function FileTable({ folder, files, modId, shipped = [], onChanged }: Fil
   const { run, pending } = useAction();
   const confirm = useConfirm();
 
+  // A file that exists is deleted; a missing one only loses its entry in cfgeconomycore.xml.
   const remove = async (file: EconomyFile) => {
-    const confirmed = await confirm({
-      title: 'Remove this economy file?',
-      message: (
-        <>
-          <code>
-            {folder}/{file.name}
-          </code>{' '}
-          is deleted and unregistered from cfgeconomycore.xml.
-        </>
-      ),
-      action: 'Remove',
-      danger: true,
-    });
-    if (confirmed && (await run(() => api.removeEconomyFile(folder, file.name), 'File removed'))) await onChanged();
+    const path = (
+      <code>
+        {folder}/{file.name}
+      </code>
+    );
+    const confirmed = await confirm(
+      file.exists
+        ? { title: 'Delete this economy file?', message: <>{path} is deleted and unregistered from cfgeconomycore.xml.</>, action: 'Delete', danger: true }
+        : { title: 'Remove this entry?', message: <>{path} is unregistered from cfgeconomycore.xml.</>, action: 'Remove' },
+    );
+    if (confirmed && (await run(() => api.removeEconomyFile(folder, file.name), file.exists ? 'File deleted' : 'Entry removed'))) await onChanged();
   };
 
   const add = async (path: string) => {
@@ -82,8 +80,8 @@ export function FileTable({ folder, files, modId, shipped = [], onChanged }: Fil
                     Open
                   </ButtonLink>
                 )}
-                <Button variant="ghost-danger" disabled={pending} onClick={() => void remove(file)}>
-                  Remove
+                <Button variant={file.exists ? 'ghost-danger' : 'ghost'} disabled={pending} onClick={() => void remove(file)}>
+                  {file.exists ? 'Delete' : 'Remove'}
                 </Button>
               </td>
             </tr>

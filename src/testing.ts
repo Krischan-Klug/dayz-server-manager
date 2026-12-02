@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeEach } from 'vitest';
 import { scanTar } from './archives.js';
-import type { Downtime, WhileStoppedOptions } from './server/controller.js';
+import type { Downtime, StoppedTask } from './server/controller.js';
 
 const created: string[] = [];
 // Each test file loads this module afresh, so this removes what that file created once it is done.
@@ -71,8 +71,8 @@ export const typesXml = (...names: string[]) => `<types>\n${names.map((name) => 
 
 /**
  * The game server as backups and config packages see it: runs the task like the controller does,
- * stopping a running game and starting it again after success, or also after a failure with
- * `startOnFailure`. `steps` lists what happened.
+ * stopping a running game and starting it again after success, or after a failure before the task
+ * began to change anything. `steps` lists what happened, `changing` where the changes began.
  */
 export class FakeServer implements Downtime {
   readonly steps: string[] = [];
@@ -82,7 +82,7 @@ export class FakeServer implements Downtime {
     readonly cleanEnd = true,
   ) {}
 
-  async whileStopped(operation: string, task: () => Promise<void>, { startOnFailure = false }: WhileStoppedOptions = {}): Promise<void> {
+  async whileStopped(operation: string, task: StoppedTask): Promise<void> {
     const wasRunning = this.running;
     if (wasRunning) this.steps.push('stop');
     this.running = false;
@@ -92,10 +92,14 @@ export class FakeServer implements Downtime {
       this.steps.push('start');
       this.running = true;
     };
+    let changing = false;
     try {
-      await task();
+      await task(() => {
+        changing = true;
+        this.steps.push('changing');
+      });
     } catch (error) {
-      if (startOnFailure) start();
+      if (!changing) start();
       throw error;
     }
     start();

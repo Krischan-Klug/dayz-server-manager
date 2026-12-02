@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import fs from 'node:fs';
 import { z } from 'zod';
 import { HttpError } from '../errors.js';
-import { writeSecretFile } from '../secrets.js';
+import { readSecretFile, writeSecretFile } from '../secrets.js';
 import { HOOK_EVENTS, HOOK_KINDS, type HookInput, type HookUpdate } from '../shared/hooks.js';
 
 const storedHook = z.object({
@@ -11,14 +10,21 @@ const storedHook = z.object({
   kind: z.enum(HOOK_KINDS),
   /** Carries the token: never leaves the manager */
   url: z.string(),
-  events: z.array(z.enum(HOOK_EVENTS)),
-  enabled: z.boolean(),
+  /** Event types of other versions are dropped, so the hook still loads */
+  events: z.array(z.string()).default([]).transform((events) => HOOK_EVENTS.filter((type) => events.includes(type))),
+  enabled: z.boolean().default(true),
   /** Webhook only, empty for none */
-  secret: z.string(),
+  secret: z.string().default(''),
   /** Discord only: keeps a live status message */
-  status: z.boolean(),
+  status: z.boolean().default(false),
   /** Id of the live status message once it exists */
-  statusMessage: z.string().regex(/^\d+$/).nullable(),
+  statusMessage: z.string().regex(/^\d+$/).nullable().default(null),
+});
+
+/** `hooks.json` */
+const fileSchema = z.object({
+  version: z.literal(1).default(1),
+  hooks: z.array(storedHook).default([]),
 });
 
 export type StoredHook = z.infer<typeof storedHook>;
@@ -39,7 +45,7 @@ export class HookStore {
   private hooks: StoredHook[];
 
   constructor(private readonly file: string) {
-    this.hooks = fs.existsSync(file) ? z.array(storedHook).parse(JSON.parse(fs.readFileSync(file, 'utf8'))) : [];
+    this.hooks = readSecretFile(file, fileSchema)?.hooks ?? [];
   }
 
   list(): readonly StoredHook[] {
@@ -80,7 +86,7 @@ export class HookStore {
   }
 
   private save(next: StoredHook[]): void {
-    writeSecretFile(this.file, `${JSON.stringify(next, null, 2)}\n`);
+    writeSecretFile(this.file, `${JSON.stringify({ version: 1, hooks: next }, null, 2)}\n`);
     this.hooks = next;
   }
 }

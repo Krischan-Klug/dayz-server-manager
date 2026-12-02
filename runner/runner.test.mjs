@@ -133,7 +133,7 @@ describe('runner', () => {
     expect((await call('POST', '/stop', { signal: 'SIGTERM' })).status).toBe(200);
     await vi.waitFor(async () => expect((await call('GET', '/status')).body).toMatchObject({ running: false, pid: null, exit: { signal: 'SIGTERM' } }));
     const [exit] = await collect(2, (events) => events.length >= 1);
-    expect(exit).toMatchObject({ id: 3, event: 'exit', data: { code: null, signal: 'SIGTERM', at: expect.any(String) } });
+    expect(exit).toMatchObject({ id: 3, event: 'exit', data: { code: null, signal: 'SIGTERM', at: expect.any(String), startedAt: started.body.startedAt } });
   });
 
   it('reports the machine and no load while no game runs', async () => {

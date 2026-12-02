@@ -146,7 +146,7 @@ function EventPicker({ events, onChange }: { events: HookEventType[]; onChange: 
     onChange(HOOK_EVENTS.filter((type) => (types.includes(type) ? on : events.includes(type))));
 
   return (
-    <div className="hook-events" role="group" aria-labelledby={labelId}>
+    <div className="stack dense" role="group" aria-labelledby={labelId}>
       <span id={labelId} className="field-label">
         Events
       </span>

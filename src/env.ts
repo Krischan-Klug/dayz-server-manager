@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { MIN_PASSWORD_LENGTH } from './shared/roles.js';
 
 /** Secrets from the environment and those shared with the runner. The accounts live in the SecretStore. */
 interface EnvSecrets {
@@ -24,14 +25,18 @@ interface Env {
   trustProxy: boolean | number | string;
   /** COOKIE_SECURE: always mark the session cookie Secure, not only when the proxy reports HTTPS */
   secureCookies: boolean;
+  /** ALLOW_PRIVATE_HOOKS: hooks may post to this machine and private networks */
+  allowPrivateHooks: boolean;
   /** The runner in the server container, which runs the game process */
   runnerUrl: string;
   /** The data volume */
   dataDir: string;
   /** DayZ server installation */
   serverDir: string;
+  /** SteamCMD, in the manager-only Steam volume: the manager runs it, so the game must not be able to change it */
   steamcmdDir: string;
-  homeDir: string;
+  /** SteamCMD's home folder with its saved Steam login, in the manager-only Steam volume */
+  steamHomeDir: string;
   backupsDir: string;
   /** The instance's content: content.yaml */
   contentDir: string;
@@ -75,6 +80,14 @@ function parsePorts(range: string, queryPort: string): Ports {
  * BattlEye silently ignores RCon logins with a password longer than 32 characters, the password
  * goes over the wire as ASCII, and beserver_x64.cfg ends a value at a space.
  */
+/** UI_PASSWORD signs in an owner, so it needs at least the length of every user's password. */
+function checkUiPassword(password: string): string {
+  if (password && password.length < MIN_PASSWORD_LENGTH) {
+    throw new Error(`UI_PASSWORD must be at least ${MIN_PASSWORD_LENGTH} characters: it signs in as owner. Set a longer one in .env, or none.`);
+  }
+  return password;
+}
+
 function checkRconPassword(password: string, source: string): string {
   if (!/^[\x21-\x7e]{1,32}$/.test(password)) {
     throw new Error(`${source} must be 1 to 32 ASCII characters without spaces: BattlEye ignores longer passwords and cannot use others`);
@@ -119,17 +132,20 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   const dataDir = source.DATA_DIR ?? '/data';
   // The manager's own secrets live in a volume the server container, and so the game, cannot see.
   const secretsDir = source.SECRETS_DIR ?? '/secrets';
+  // So does SteamCMD: a program the manager runs must not be one the game can replace.
+  const steamDir = source.STEAM_DIR ?? '/steam';
 
   return {
     port: Number(source.PORT ?? 8080),
     ports: parsePorts(source.SERVER_PORTS ?? '2302-2305', source.QUERY_PORT ?? '27016'),
     trustProxy: parseTrustProxy(source.TRUST_PROXY ?? ''),
     secureCookies: source.COOKIE_SECURE === 'true',
+    allowPrivateHooks: source.ALLOW_PRIVATE_HOOKS === 'true',
     runnerUrl: source.RUNNER_URL ?? 'http://server:8090',
     dataDir,
     serverDir: path.join(dataDir, 'server'),
-    steamcmdDir: path.join(dataDir, 'steamcmd'),
-    homeDir: path.join(dataDir, 'home'),
+    steamcmdDir: path.join(steamDir, 'steamcmd'),
+    steamHomeDir: path.join(steamDir, 'home'),
     backupsDir: path.join(dataDir, 'backups'),
     contentDir: path.join(dataDir, 'content'),
     packagesDir: path.join(dataDir, 'packages'),
@@ -149,7 +165,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
       rconPassword: source.RCON_PASSWORD
         ? checkRconPassword(source.RCON_PASSWORD, 'RCON_PASSWORD')
         : checkRconPassword(readOrCreateSecret(path.join(dataDir, 'rcon-password'), RCON_PASSWORD_BYTES), 'The rcon-password file in the data volume'),
-      uiPassword: source.UI_PASSWORD ?? '',
+      uiPassword: checkUiPassword(source.UI_PASSWORD ?? ''),
       runnerToken: readOrCreateSecret(path.join(dataDir, 'runner-token'), RUNNER_TOKEN_BYTES),
     },
   };

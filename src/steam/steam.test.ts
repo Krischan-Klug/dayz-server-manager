@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../errors.js';
 import { LogBus } from '../logs.js';
 import { tempDir, tempFile } from '../testing.js';
@@ -93,7 +93,7 @@ describe('SteamCmd', () => {
       },
       new LogBus(1500, () => {}),
     );
-    return { cmd, runs, kept };
+    return { cmd, runs, kept, keeping: () => keeping };
   }
 
   const installGame = (serverDir: string, build: string) => {
@@ -132,6 +132,24 @@ describe('SteamCmd', () => {
     fs.writeFileSync(path.join(cmd.modDir('7'), 'addons', 'a.pbo'), 'x');
     expect(cmd.modChangedSince('7', new Date(Date.now() - hour))).toBe(true);
     expect(cmd.modChangedSince('7', new Date(Date.now() + hour))).toBe(false);
+  });
+
+  it('sets the mission aside only once a queued game update really runs', async () => {
+    const serverDir = tempDir();
+    let release!: () => void;
+    const first = new Promise<void>((resolve) => (release = resolve));
+    const { cmd, runs, keeping } = steam(serverDir, async (script) => {
+      if (script.includes('login anonymous')) await first;
+      return "Success! App '223350' fully installed.";
+    });
+    const check = cmd.latestBuild().catch(() => {});
+    const update = cmd.update({ game: true, modIds: [] });
+    await vi.waitFor(() => expect(runs).toHaveLength(1));
+    // The update waits behind the check, with the mission still in place.
+    expect(keeping()).toBe(false);
+    release();
+    await Promise.all([check, update]);
+    expect(runs).toHaveLength(2);
   });
 
   it('updates the game only when asked or missing, and retries mods', async () => {

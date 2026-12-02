@@ -18,8 +18,8 @@ What it deliberately is not:
 
 - **One server per manager.** Each instance is its own pair of containers; run a second instance
   for a second server.
-- **The Linux server build, in Docker.** The game runs as DayZ's Linux dedicated server inside a
-  container; a Linux machine or Docker Desktop on Windows works as a host (x86-64).
+- **The Linux server build, in Docker.** The game runs as DayZ's Linux dedicated server (PC) inside
+  a container; a Linux machine or Docker Desktop on Windows works as a host (x86-64 only).
 - **No server content.** It ships no missions, mod lists or configs; you bring your own or start
   from the stock mission.
 
@@ -55,24 +55,29 @@ What it deliberately is not:
 
 ## Quick start
 
-You need Docker with Compose and a Steam account that owns DayZ with Steam Guard turned off.
+You need Docker with Compose on an x86-64 machine with enough memory for a DayZ server (8 GB or
+more for a modded one), and a Steam account that owns DayZ with Steam Guard turned off.
 
 ```sh
 git clone https://github.com/Krischan-Klug/dayz-server-manager.git
 cd dayz-server-manager
+git checkout v1.0.0     # the latest release (see Releases); stay on main for the newest code
 cp .env.example .env    # optional: UI_PASSWORD, ports, time zone
 docker compose up -d --build
+docker compose logs manager | grep "Setup code"
 ```
 
-Open <http://localhost:8080>. The setup wizard asks for an owner account, the Steam account, an
-optional Steam Web API key and the server name and passwords. It then installs and starts the
-server; connect in game to `127.0.0.1:2302`.
+Open <http://localhost:8080>. The setup wizard asks for the setup code from the manager log (not
+needed with `UI_PASSWORD`), an owner account, the Steam account, an optional Steam Web API key and
+the server name and passwords. It then installs and starts the server; connect in game to
+`127.0.0.1:2302`.
 
-> **Set `UI_PASSWORD` on any machine reachable from the internet.** Without it, whoever opens the
-> UI first becomes the owner.
+> **Set `UI_PASSWORD` on any machine reachable from the internet** (at least 10 characters).
+> Without it, the setup is protected only by the setup code in the manager log.
 
-To update the manager, pull the new version and run `docker compose up -d --build` again; the game
-keeps running. Details: [Getting started](docs/getting-started.md).
+To update, check out the new release (or pull `main`) and run `docker compose up -d --build` again;
+the game keeps running. Read the upgrade notes in the [changelog](CHANGELOG.md) first. Details:
+[Getting started](docs/getting-started.md#updating).
 
 ## How it works
 
@@ -87,7 +92,8 @@ keeps running. Details: [Getting started](docs/getting-started.md).
 
 The `manager` container holds the UI and does the work; the small `server` container only owns the
 game process, so updating the manager never stops the game. Both share one data volume; the
-manager's secrets sit in a second volume the game cannot read. See
+manager's secrets and SteamCMD sit in two more volumes that only the manager mounts, so the game
+can neither read the secrets nor replace a program the manager runs. See
 [Architecture](docs/architecture.md).
 
 ## Documentation
@@ -118,6 +124,15 @@ npm run dev    # UI with hot reload against the running manager container
 TypeScript on Node 24 with Fastify, UI in React with Vite. See [Development](docs/development.md).
 Issues and pull requests are welcome; please read the docs page for the area you change first.
 
+## Security
+
+Please report vulnerabilities privately, see [SECURITY.md](SECURITY.md).
+
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The UI bundles React and CodeMirror with its Lezer parsers (all MIT); the images
+are built on Node.js and Debian. The manager downloads SteamCMD and the DayZ server from Valve's
+servers at run time; their use is subject to the Steam Subscriber Agreement and the terms of DayZ.
+
+This project is not affiliated with or endorsed by Bohemia Interactive or Valve. DayZ is a
+trademark of Bohemia Interactive a.s.; Steam is a trademark of Valve Corporation.

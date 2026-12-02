@@ -117,6 +117,16 @@ describe('KnownPlayers', () => {
     expect(saved.search('', 10).map((found) => found.name)).toEqual(['Charlie', 'Bravo']);
     expect(text('players.json')).not.toMatch(/\d+\.\d+\.\d+\.\d+/);
   });
+
+  it('moves a file it cannot read aside instead of overwriting it', () => {
+    fs.writeFileSync(at('broken.json'), '[{"broken"');
+    const logs: string[] = [];
+    const known = new KnownPlayers(at('broken.json'), (line) => logs.push(line), { writeDelayMs: 0 });
+    expect(known.search('', 10)).toEqual([]);
+    expect(text('broken.json.unreadable')).toBe('[{"broken"');
+    expect(fs.existsSync(at('broken.json'))).toBe(false);
+    expect(logs).toEqual([expect.stringContaining('the old file is now')]);
+  });
 });
 
 describe('Announcer', () => {

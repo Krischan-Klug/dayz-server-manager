@@ -2,6 +2,7 @@ import dgram from 'node:dgram';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { actingAs, actor } from '../actor.js';
 import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from '../config/defaults.js';
 import { ConfigStore } from '../config/store.js';
 import { HttpError } from '../errors.js';
@@ -185,8 +186,9 @@ class FakeRunner implements Runner {
   }
 
   exit(exit: Partial<GameExit> = {}): void {
+    const startedAt = this.game?.startedAt ?? '';
     this.game = undefined;
-    this.listener?.exit({ code: null, signal: null, at: new Date().toISOString(), ...exit });
+    this.listener?.exit({ code: null, signal: null, at: new Date().toISOString(), startedAt, ...exit });
   }
 }
 
@@ -205,7 +207,7 @@ describe('ServerController', () => {
     const serverDir = path.join(root, 'server');
     fs.mkdirSync(serverDir);
     fs.writeFileSync(path.join(serverDir, 'DayZServer'), '');
-    const store = new ConfigStore(path.join(root, 'instance.yaml'), path.join(root, 'content/content.yaml'));
+    const store = new ConfigStore(path.join(root, 'instance.yaml'), path.join(root, 'content/content.yaml'), () => {});
     store.saveInstance({
       ...DEFAULT_INSTANCE,
       name: 'Test',
@@ -248,7 +250,7 @@ describe('ServerController', () => {
       backups: { create: async () => Promise.reject(new Error('no backups in these tests')) },
       crashes: { record: (startedAt, exit) => `crash-${crashes.push({ startedAt, exit })}.md` },
       log,
-      record: (type, text, data) => events.push(`${type}: ${text}${data?.report ? ` (${data.report})` : ''}`),
+      record: (type, text, data) => events.push(`${type}: ${text}${data?.report ? ` (${data.report})` : ''}${actor() ? ` (by ${actor()})` : ''}`),
       tracker: new PlayerTracker(),
       checkContent: () => [],
       timing: {
@@ -420,17 +422,45 @@ describe('ServerController', () => {
     await vi.waitFor(() => expect(controller.state).toBe('stopped'));
     expect(controller.cleanEnd).toBe(false);
 
+    // A run the server container lost with itself, without an exit: not clean either.
+    runner.ignored = [];
+    await controller.start();
+    await controller.stop();
+    expect(controller.cleanEnd).toBe(true);
+    await controller.start();
+    runner.disconnect();
+    runner.game = undefined;
+    runner.connect();
+    expect(controller.state).toBe('stopped');
+    expect(controller.cleanEnd).toBe(false);
+    await controller.stop();
+
     // A new manager learns it from the runner's last exit.
     const restarted = setup();
-    restarted.runner.connect({ exit: { code: null, signal: 'SIGKILL', at: new Date().toISOString() } });
+    restarted.runner.connect({ exit: { code: null, signal: 'SIGKILL', at: new Date().toISOString(), startedAt: new Date(Date.now() - 1000).toISOString() } });
     expect(restarted.controller.cleanEnd).toBe(false);
+  });
+
+  it('names a run by its start, also when a stop and the next start fall into the same millisecond', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const { controller, runner, events } = setup();
+    runner.connect();
+    await controller.start();
+    // From here the clock stands still: the exit of the stopped run has the time of the next start.
+    vi.setSystemTime(Date.now() + 1000);
+    await controller.restart({ backup: false });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(controller.state).toBe('starting');
+    expect(events).toEqual(['started: Server started']);
+    await controller.stop();
   });
 
   it('reports a running server that stops answering RCon once, and once when it answers again', async () => {
     const rcon = await fakeRconServer('rcon');
     const { controller, runner, events } = setup({ rconPort: rcon.port });
     runner.connect();
-    await controller.start();
+    // Started by a user, but what the supervision notices later is the manager's own news.
+    await actingAs('mia', () => controller.start());
     await vi.waitFor(() => expect(controller.status()).toMatchObject({ state: 'running', rconConnected: true, unresponsiveSince: null }));
 
     // The game drops the connection and lets nobody in again.
@@ -443,7 +473,7 @@ describe('ServerController', () => {
     // Reported once, however often the login is refused again.
     const tried = rcon.logins();
     await vi.waitFor(() => expect(rcon.logins()).toBeGreaterThanOrEqual(tried + 3));
-    expect(events).toEqual(['started: Server started', 'unresponsive: Server stopped responding']);
+    expect(events).toEqual(['started: Server started (by mia)', 'unresponsive: Server stopped responding']);
 
     rcon.refuse(false);
     await vi.waitFor(() => expect(controller.status()).toMatchObject({ rconConnected: true, unresponsiveSince: null }));
@@ -535,10 +565,7 @@ describe('ServerController', () => {
     expect(runner.signals).toEqual(['SIGTERM']);
     expect(runner.game).toBeUndefined();
 
-    // Started later than the last exit, as a real one would be: the clock moves on and stays there.
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(Date.now() + 1000);
-    runner.game = { pid: 7, startedAt: new Date().toISOString() };
+    runner.game = { pid: 7, startedAt: new Date(Date.now() + 1).toISOString() };
     await controller.start();
     expect(controller.status().startedAt).toBe(runner.game.startedAt);
     await controller.stop();
@@ -591,11 +618,12 @@ describe('ServerController', () => {
     expect(controller.status()).toMatchObject({ state: 'running', operation: null });
   });
 
-  it('ignores exits of earlier runs', () => {
+  it('ignores exits of earlier runs, whatever their time', () => {
     const { controller, runner } = setup();
-    runner.game = { pid: 42, startedAt: new Date().toISOString() };
+    const now = new Date().toISOString();
+    runner.game = { pid: 42, startedAt: now };
     runner.connect();
-    runner.listener!.exit({ code: 0, signal: null, at: new Date(Date.now() - 60_000).toISOString() });
+    runner.listener!.exit({ code: 0, signal: null, at: now, startedAt: new Date(Date.now() - 60_000).toISOString() });
     expect(controller.status().state).toBe('starting');
   });
 
@@ -637,7 +665,7 @@ describe('ServerController', () => {
     rcon.close();
   });
 
-  it('runs work with the server stopped and starts it again only when the work succeeded', async () => {
+  it('runs work with the server stopped and starts it again, unless the work failed after it began to change things', async () => {
     const { controller, runner, events } = setup();
     runner.connect();
     await controller.start();
@@ -649,7 +677,11 @@ describe('ServerController', () => {
     expect(runner.starts).toHaveLength(2);
     expect(controller.state).toBe('starting');
 
-    await expect(controller.whileStopped('Restoring backup', async () => Promise.reject(new Error('broken')))).rejects.toThrow('broken');
+    const broken = (changing: () => void) => {
+      changing();
+      return Promise.reject(new Error('broken'));
+    };
+    await expect(controller.whileStopped('Restoring backup', async (changing) => broken(changing))).rejects.toThrow('broken');
     expect(runner.starts).toHaveLength(2);
     expect(controller.status()).toMatchObject({ state: 'stopped', lastError: 'broken' });
 
@@ -659,11 +691,23 @@ describe('ServerController', () => {
     expect(events).toEqual(['started: Server started']);
   });
 
-  it('with startOnFailure starts the game again after failed work and still reports the failure', async () => {
+  it('counts a server about to be started again after a crash as running', async () => {
     const { controller, runner, events } = setup();
     runner.connect();
     await controller.start();
-    const fail = () => controller.whileStopped('Creating backup', async () => Promise.reject(new Error('no space')), { startOnFailure: true });
+    runner.exit({ code: 1 });
+    await controller.whileStopped('Creating backup', async () => {});
+    expect(runner.starts).toHaveLength(2);
+    expect(events).toEqual(['started: Server started', 'crashed: Crashed, restarting in 0.01 s (crash-1.md)']);
+    expect(controller.state).toBe('starting');
+    await controller.stop();
+  });
+
+  it('starts the game again after work that failed before it changed anything, and still reports the failure', async () => {
+    const { controller, runner, events } = setup();
+    runner.connect();
+    await controller.start();
+    const fail = () => controller.whileStopped('Creating backup', async () => Promise.reject(new Error('no space')));
     await expect(fail()).rejects.toThrow('no space');
     expect(runner.starts).toHaveLength(2);
     expect(controller.status()).toMatchObject({ state: 'starting', lastError: 'no space' });
@@ -722,5 +766,23 @@ describe('ServerController', () => {
     await vi.waitFor(() => expect(events.at(-1)).toBe('started: Server started'));
     expect(events).toEqual(['started: Server started', 'crashed: Crashed, restarting in 0.01 s (crash-1.md)', 'started: Server started']);
     await controller.stop();
+  });
+
+  it('takes the exit after a shutdown request that got through as the stop, also when a later step failed', async () => {
+    const rcon = await fakeRconServer('rcon');
+    const { controller, runner, events } = setup({ rconPort: rcon.port });
+    runner.connect();
+    await controller.start();
+    await vi.waitFor(() => expect(controller.status().rconConnected).toBe(true));
+    // `#shutdown` reaches the game, the SIGTERM after it does not reach the server container.
+    runner.disconnect();
+    await expect(controller.stop()).rejects.toThrow('not reachable');
+    runner.connect();
+    runner.exit({ code: 255 });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(controller.state).toBe('stopped');
+    expect(runner.starts).toHaveLength(1);
+    expect(events).toEqual(['started: Server started']);
+    rcon.close();
   });
 });

@@ -55,6 +55,25 @@ const ARRAY = new RegExp(`^([A-Za-z_]\\w*)\\[\\]\\s*=\\s*\\{\\s*((?:${STRING}(?:
 const MISSIONS = /^class\s+Missions\b/;
 const MANAGED = new Set<string>(MANAGED_KEYS.map((key) => key.toLowerCase()));
 
+/** Whether the manager writes this entry itself; serverDZ.cfg keys are matched in any case. */
+export const isManagedKey = (key: string) => MANAGED.has(key.toLowerCase());
+
+/**
+ * Why these entries cannot go into serverDZ.cfg, null when they can: a key the manager writes
+ * itself, a key given twice in different case, or a value with a line break, which would end the
+ * entry. The settings editor refuses the same through `parseSettings`.
+ */
+export function settingsProblem(settings: Record<string, CfgValue>): string | null {
+  const seen = new Set<string>();
+  for (const [key, value] of Object.entries(settings)) {
+    if (isManagedKey(key)) return `${key} is written by the manager`;
+    if (seen.has(key.toLowerCase())) return `${key} is set twice`;
+    seen.add(key.toLowerCase());
+    if ([value].flat().some((item) => typeof item === 'string' && /[\r\n]/.test(item))) return `${key}: line breaks are not allowed`;
+  }
+  return null;
+}
+
 function parseLine(line: string): [string, CfgValue] | null {
   const array = ARRAY.exec(line);
   if (array) return [array[1]!, [...array[2]!.matchAll(new RegExp(STRING, 'g'))].map(([item]) => unquote(item))];
@@ -81,7 +100,7 @@ export function parseSettings(text: string): Record<string, CfgValue> {
     const entry = parseLine(line);
     if (!entry) throw new Error(`Line ${number}: not a valid entry, expected key = value;`);
     const [key, value] = entry;
-    if (MANAGED.has(key.toLowerCase())) throw new Error(`Line ${number}: ${key} is written by the manager`);
+    if (isManagedKey(key)) throw new Error(`Line ${number}: ${key} is written by the manager`);
     const earlier = seen.get(key.toLowerCase());
     if (earlier) throw new Error(`Line ${number}: ${key} is already set on line ${earlier}`);
     seen.set(key.toLowerCase(), number);

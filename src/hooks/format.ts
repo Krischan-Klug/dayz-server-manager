@@ -50,8 +50,18 @@ const cut = (text: string, limit: number) => (text.length > limit ? `${text.slic
 
 const infoOf = (type: HookSignal['type']) => (type === 'test' ? { label: 'Test', severity: 'neutral' as const } : EVENT_INFO[type]);
 
-/** `sha256=<hex>`: HMAC-SHA256 of the raw body with the hook's secret. */
-const signature = (body: string, secret: string) => `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
+/**
+ * The headers that sign a webhook request: the time it was made in unix seconds, and
+ * `sha256=<hex>`, the HMAC-SHA256 of `<timestamp>.<raw body>` with the hook's secret. The time in
+ * the signature lets a receiver refuse a request that is replayed later.
+ */
+function signed(body: string, secret: string, at: string): Record<string, string> {
+  const timestamp = String(Math.floor(Date.parse(at) / 1000));
+  return {
+    'x-signature-timestamp': timestamp,
+    'x-signature-256': `sha256=${createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')}`,
+  };
+}
 
 /** A Discord message with one embed, naming the user who caused the event; it never pings anyone. */
 function discordMessage(signal: HookSignal, instance: string): object {
@@ -89,7 +99,7 @@ function request(method: Outgoing['method'], url: string, body: string, headers:
 export function eventRequest(hook: StoredHook, signal: HookSignal, instance: string): Outgoing {
   if (hook.kind === 'discord') return request('POST', hook.url, JSON.stringify(discordMessage(signal, instance)));
   const body = JSON.stringify(webhookPayload(signal, instance));
-  return request('POST', hook.url, body, hook.secret ? { 'x-signature-256': signature(body, hook.secret) } : {});
+  return request('POST', hook.url, body, hook.secret ? signed(body, hook.secret, signal.at) : {});
 }
 
 /** The live status as an embed, without its time: equal embeds need no edit. */

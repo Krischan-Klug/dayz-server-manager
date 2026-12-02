@@ -5,12 +5,15 @@ internet, read [Deploying](deploying.md) before the first start.
 
 ## Requirements
 
-- Docker with Docker Compose on an x86-64 machine. The game runs on Linux inside the containers,
-  so Docker Desktop on Windows works too.
-- Disk space for the server (several gigabytes), the mods and the world backups.
-- A Steam account that owns DayZ, with Steam Guard off; a separate account for the server works
-  well. Without it the server and the mods cannot be downloaded or updated. Use the account name,
-  not the e-mail address.
+- Docker with Docker Compose on an x86-64 machine (no ARM: the DayZ server and SteamCMD are x86
+  programs). The game runs on Linux inside the containers, so Docker Desktop on Windows works too.
+  This manages DayZ's PC server only, not console servers.
+- Memory for the game: a DayZ server takes several gigabytes, more with large maps, many mods and
+  many players; plan 8 GB or more for a modded server, plus about half a gigabyte for the manager.
+- Disk space for the server (about 3 GB), the mods (often many gigabytes) and the world backups.
+- A Steam account that owns DayZ, with Steam Guard off. Without it the server and the mods cannot
+  be downloaded or updated. A separate account for the server keeps your own account's Steam Guard
+  on, but it has to own its own copy of DayZ. Use the account name, not the e-mail address.
 - Optional: a Steam Web API key from <https://steamcommunity.com/dev/apikey> (any domain name
   works, for example `localhost`). It enables the Workshop search and adds the mods a mod
   requires. The Steam account it belongs to must not be limited (at least 5 USD spent in the
@@ -24,8 +27,25 @@ From the project folder:
 docker compose up -d --build
 ```
 
-The UI is then at <http://localhost:8080>. To update the manager later, get the new version and
-run the same command: only the `manager` container is recreated, the game keeps running.
+The UI is then at <http://localhost:8080>. Without `UI_PASSWORD`, the setup wizard first asks for
+the setup code, which the manager prints to its log:
+
+```sh
+docker compose logs manager | grep "Setup code"
+```
+
+## Updating
+
+Read the "Upgrading" notes of the new version in `CHANGELOG.md` first. Then, in the project folder:
+
+```sh
+git fetch --tags
+git checkout vX.Y.Z            # the release to run, see the Releases page; on main: git pull
+docker compose up -d --build
+```
+
+Only the `manager` container is recreated and the game keeps running, unless the release changed
+the runner (`runner/`), which the changelog says. The data, secrets and Steam volumes are kept.
 
 ## Settings in `.env`
 
@@ -34,7 +54,7 @@ All settings are optional; without a `.env` file each takes its default. To chan
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `UI_PASSWORD` | unset | Password of the built-in owner `owner`, see [Users and roles](users-and-roles.md#the-first-owner). The UI cannot change it; changing it signs every user out. |
+| `UI_PASSWORD` | unset | Password of the built-in owner `owner`, at least 10 characters, see [Users and roles](users-and-roles.md#the-first-owner). The UI cannot change it; changing it signs every user out. |
 | `INSTANCE` | `dayz` | Name of the instance; Docker uses it for the containers and volumes. |
 | `SERVER_PORTS` | `2302-2305` | Published UDP range of the game. Players connect to the first port. RCon listens on the port after the range, inside the compose network only. |
 | `QUERY_PORT` | `27016` | Steam query port, the game's default, which launchers and LAN discovery expect. Outside `SERVER_PORTS` and not the port right after it. |
@@ -43,6 +63,7 @@ All settings are optional; without a `.env` file each takes its default. To chan
 | `RCON_PASSWORD` | random | Empty: a random one is created once and kept in the data volume. At most 32 ASCII characters without spaces: BattlEye silently ignores longer ones, so the manager refuses to start with one. |
 | `TRUST_PROXY` | unset | See [Deploying](deploying.md#reverse-proxy). |
 | `COOKIE_SECURE` | unset | See [Deploying](deploying.md#reverse-proxy). |
+| `ALLOW_PRIVATE_HOOKS` | unset | `true` allows hooks to this machine and private networks, see [Hooks](hooks.md). |
 
 A second instance on the same machine needs its own env file with another `INSTANCE`,
 `SERVER_PORTS` range (for example `2402-2405`), `QUERY_PORT` (for example `27017`) and `UI_PORT`:
@@ -57,7 +78,9 @@ On a fresh instance the UI opens the setup wizard. Finishing it saves everything
 and starts the server; the first start downloads SteamCMD, the server and the mods, and the
 Overview shows the progress.
 
-- **Owner**: skipped when `UI_PASSWORD` is set; you then sign in as `owner` first.
+- **Setup code and owner**: skipped when `UI_PASSWORD` is set; you then sign in as `owner` first.
+  Otherwise enter the setup code from the manager log and choose the first owner's name and
+  password.
 - **Steam account**: checked by signing in to Steam once. When the server is already installed,
   you can continue without one; game updates and mods then do not work until one is added.
 - **Steam Web API key**: optional, checked with one Workshop search.

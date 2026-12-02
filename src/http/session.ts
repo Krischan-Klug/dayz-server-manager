@@ -29,11 +29,16 @@ interface SessionOptions {
   start: () => Promise<void>;
   /** For changes of the own password and the accounts; never with a value */
   record: RecordEvent;
+  /** The manager's version, from package.json */
+  version: string;
 }
 
 /** Body limit of the routes that anyone may reach */
 const OPEN_BODY_LIMIT = 16 * 1024;
 const open = { bodyLimit: OPEN_BODY_LIMIT };
+
+/** The setup code; only checked while the setup is open to anyone */
+const setupCode = z.string().max(100).optional();
 
 const steamAccount = z
   .object({ username: z.string().trim().min(1), password: z.string().min(1) })
@@ -46,6 +51,7 @@ const loginRequest = z.object({ name: z.string(), password: z.string() }) satisf
 const passwordChange = z.object({ current: z.string(), next: z.string() }) satisfies z.ZodType<PasswordChange>;
 
 const setupRequest = z.object({
+  code: setupCode,
   owner: z.object({ name: z.string(), password: z.string() }).optional(),
   steamUsername: z.string().trim(),
   steamPassword: z.string(),
@@ -83,6 +89,7 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
     user: request.user && sessionUser(request.user),
     setupRequired: !secrets.isSetUp,
     builtInOwner: users.hasBuiltIn,
+    version: options.version,
   }));
 
   app.post('/api/login', allow('public', open), async (request, reply) => {
@@ -113,21 +120,30 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
 
   // --- Setup ---------------------------------------------------------------
 
+  /** Also prints the setup code to the log again while it is needed, for whoever opens the wizard. */
   app.get('/api/setup', allow('setup'), async (): Promise<SetupInfo> => {
     const { name, maxPlayers, password: joinPassword } = store.load().instance;
-    return { serverInstalled: server.installed, steamcmdInstalled: steam.installed, server: { name, maxPlayers, password: joinPassword } };
+    auth.announceSetupCode();
+    return {
+      codeRequired: auth.setupOpen,
+      serverInstalled: server.installed,
+      steamcmdInstalled: steam.installed,
+      server: { name, maxPlayers, password: joinPassword },
+    };
   });
 
   /** Signs in to Steam and nothing else. Installs SteamCMD first when it is missing. */
   app.post('/api/verify/steam', allow('setup', open), async (request) => {
-    const account = steamAccount.parse(request.body);
+    const { code, ...account } = steamAccount.and(z.object({ code: setupCode })).parse(request.body);
+    auth.checkSetupCode(code);
     await verified(() => steam.checkLogin(account));
     return { ok: true };
   });
 
   /** One Workshop search with the key. */
   app.post('/api/verify/api-key', allow('setup', open), async (request) => {
-    const { key } = z.object({ key: z.string().trim().min(1) }).parse(request.body);
+    const { key, code } = z.object({ key: z.string().trim().min(1), code: setupCode }).parse(request.body);
+    auth.checkSetupCode(code);
     await verified(() => workshop.checkKey(key));
     return { ok: true };
   });
@@ -138,7 +154,8 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
    */
   app.post('/api/setup', allow('setup', open), async (request, reply) => {
     if (secrets.isSetUp) throw new HttpError(409, 'The manager is already set up');
-    const { owner, server: settings, ...values } = setupRequest.parse(request.body);
+    const { code, owner, server: settings, ...values } = setupRequest.parse(request.body);
+    auth.checkSetupCode(code);
     if (!users.hasBuiltIn && !owner) throw new HttpError(400, 'Choose a name and a password for the owner');
     if (Boolean(values.steamUsername) !== Boolean(values.steamPassword)) {
       throw new HttpError(400, 'Enter both the Steam account name and its password');

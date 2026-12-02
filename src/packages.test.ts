@@ -6,12 +6,13 @@ import { DEFAULT_CONTENT } from './config/defaults.js';
 import { ConfigFiles } from './config/files.js';
 import { ConfigStore } from './config/store.js';
 import { Packages } from './packages.js';
+import type { Downtime } from './server/controller.js';
 import { entriesOf, FakeServer, testFolder } from './testing.js';
 
 const { at, put, text } = testFolder();
 
 describe('Packages', () => {
-  const store = () => new ConfigStore(at('instance.yaml'), at('content/content.yaml'));
+  const store = () => new ConfigStore(at('instance.yaml'), at('content/content.yaml'), () => {});
   const files = () => new ConfigFiles(at('install'), () => store().load().content.mission);
   let events: string[];
   const packages = () =>
@@ -92,7 +93,7 @@ describe('Packages', () => {
 
     const server = new FakeServer(false);
     await packages().apply({ profiles: ['profiles/Mod/kept.json'], keepWorld: false }, server);
-    expect(server.steps).toEqual(['Applying config package']);
+    expect(server.steps).toEqual(['Applying config package', 'changing']);
     expect(text(`${mission}/b.xml`)).toBe('old');
     expect(text(`${mission}/c.xml`)).toBe('only in package');
     expect(fs.existsSync(at(`${mission}/d.xml`))).toBe(false);
@@ -127,10 +128,59 @@ describe('Packages', () => {
 
     const server = new FakeServer(true);
     await packages().apply({ profiles: [], keepWorld: true }, server);
-    expect(server.steps).toEqual(['stop', 'Applying config package', 'start']);
+    expect(server.steps).toEqual(['stop', 'Applying config package', 'changing', 'start']);
     expect(text(`${mission}/a.xml`)).toBe('v1');
     const history = await packages().list();
     expect(history[0]!.manifest).toMatchObject({ label: 'before-import', automatic: true });
+  });
+
+  it('keeps the staged package as it is while it is imported', async () => {
+    put('content/content.yaml', 'mission: m');
+    put(`${mission}/a.xml`, 'v1');
+    const { name } = await packages().create('export');
+    const one = packages();
+    await one.stage(one.fileOf(name));
+    // A server whose stop takes a while.
+    let stopped!: () => void;
+    const server: Downtime = {
+      cleanEnd: true,
+      whileStopped: async (_, task) => {
+        await new Promise<void>((resolve) => (stopped = resolve));
+        await task(() => {});
+      },
+    };
+    const applying = one.apply({ profiles: [], keepWorld: false }, server);
+    await expect(one.stage(one.fileOf(name))).rejects.toThrow('being imported');
+    await expect(one.stageUpload(Readable.from([Buffer.alloc(1)]))).rejects.toThrow('being imported');
+    expect(() => one.discard()).toThrow('being imported');
+    expect(() => one.apply({ profiles: [], keepWorld: false }, server)).toThrow('being imported');
+    stopped();
+    await applying;
+    await one.stage(one.fileOf(name));
+    one.discard();
+  });
+
+  it('records a failed import and deletes nothing before the new files are in place', async () => {
+    put('content/content.yaml', 'mission: m');
+    put(`${mission}/a.xml`, 'v1');
+    const { name } = await packages().create('export');
+    put(`${mission}/obsolete.xml`, 'not in the package');
+    // A folder where the package has a file: the file cannot be put in place.
+    fs.rmSync(at(`${mission}/a.xml`));
+    put(`${mission}/a.xml/inner.xml`, 'in the way');
+    await stageLatest();
+
+    const server = new FakeServer(true);
+    await expect(packages().apply({ profiles: [], keepWorld: false }, server)).rejects.toThrow();
+    expect(server.steps).toEqual(['stop', 'Applying config package', 'changing']);
+    expect(text(`${mission}/obsolete.xml`)).toBe('not in the package');
+    expect(events.at(-1)).toMatch(/^operation-failed: Config package import failed: /);
+  });
+
+  it('refuses a package whose content.yaml a save would refuse', async () => {
+    put('content/content.yaml', 'mission: m\nmods: [{ id: "1", name: a }, { id: "2", name: a }]');
+    const { name } = await packages().create('export');
+    await expect(packages().stage(packages().fileOf(name))).rejects.toThrow('Not a valid config package: content.yaml is not valid: mods: Two mods have the folder name a');
   });
 
   it('prunes only the before-import packages; packages a person made stay until deleted', async () => {
@@ -193,5 +243,20 @@ describe('Packages', () => {
     await tar('-czf', at('bad.tar.gz'), ['-C', at('bad'), 'content.yaml', 'serverDZ.cfg']);
     await expect(packages().stage(at('bad.tar.gz'))).rejects.toThrow('serverDZ.cfg: not expected here');
     expect(packages().preview()).toBeNull();
+  });
+
+  it('leaves native code out of a package and refuses a package that carries it', async () => {
+    put('content/content.yaml', 'mission: m');
+    put('install/profiles/Mod/config.json', '{}');
+    put('install/profiles/Mod/loader.so', 'native');
+    const { name } = await packages().create('export');
+    expect((await entriesOf(packages().fileOf(name))).filter((entry) => entry.includes('loader'))).toEqual([]);
+
+    // The same package with the library put in by hand.
+    fs.mkdirSync(at('native'));
+    await tar('-xzf', packages().fileOf(name), ['-C', at('native')]);
+    put('native/files/profiles/Mod/loader.so', 'native');
+    await tar('-czf', at('native.tar.gz'), ['-C', at('native'), 'manifest.json', 'content.yaml', 'files']);
+    await expect(packages().stage(at('native.tar.gz'))).rejects.toThrow('files/profiles/Mod/loader.so: not expected here');
   });
 });

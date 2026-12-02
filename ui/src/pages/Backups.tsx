@@ -4,12 +4,12 @@ import { mapOf } from '../../../src/shared/missions';
 import type { Backup, BackupPart, BackupReason, ServerConfig, WipeScope } from '../../../src/shared/types';
 import { api } from '../api';
 import { useAction, useLoad } from '../async';
-import { Badge, Button, ButtonLink, Card, Check, Empty, Loading, RetryBanner } from '../components';
+import { Badge, Button, ButtonLink, Card, Check, Loaded, StopNotice } from '../components';
 import { Dialog, useConfirm } from '../confirm';
 import { formatDateTime } from '../format';
 import { BackupsIcon, DownloadIcon, PlusIcon, UploadIcon, WipeIcon } from '../icons';
 import { useConfig } from '../session';
-import { useServerOperation, useStatusOf } from '../status';
+import { usePlayersOnline, useServerOperation, useStatusOf } from '../status';
 
 const REASONS: Record<BackupReason, string> = {
   restart: 'Restart',
@@ -35,11 +35,13 @@ export function Backups() {
     running: status?.state !== 'stopped',
     installedBuild: status?.updates.game.installed ?? null,
   }));
-  const { data: backups, error, reload } = useLoad(api.backups);
+  const backups = useLoad(api.backups);
+  const { reload } = backups;
   const { config } = useConfig();
   const { run, pending } = useAction();
   const operation = useServerOperation(() => void reload());
   const confirm = useConfirm();
+  const online = usePlayersOnline();
   const fileInput = useRef<HTMLInputElement>(null);
   const [restoring, setRestoring] = useState<Backup>();
   const busy = pending || operation.running || server.busy;
@@ -51,7 +53,12 @@ export function Backups() {
   const create = async () => {
     const confirmed =
       !server.running ||
-      (await confirm({ title: 'Create a backup?', message: 'The server is stopped for the backup and started again.', action: 'Create backup' }));
+      (await confirm({
+        title: 'Create a backup?',
+        message: <StopNotice online={online}>The server is stopped for the backup and started again.</StopNotice>,
+        action: 'Create backup',
+        danger: online !== undefined,
+      }));
     if (confirmed) void operation.start(api.createBackup, 'Backup created');
   };
 
@@ -95,74 +102,72 @@ export function Backups() {
             if (file) void act(() => api.uploadBackup(file), 'Backup uploaded');
           }}
         />
-        {error && <RetryBanner error={error} onRetry={() => void reload()} />}
-        {!backups ? (
-          !error && <Loading />
-        ) : backups.length === 0 ? (
-          <Empty>No backups</Empty>
-        ) : (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Created</th>
-                  <th>Reason</th>
-                  <th>Mission</th>
-                  <th>Game build</th>
-                  <th className="num">Size</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {backups.map((backup) => (
-                  <tr key={backup.name}>
-                    <td>{formatDateTime(backup.createdAt)}</td>
-                    <td>
-                      {backup.manifest ? (
-                        <span className="row">
-                          <Badge tone="muted">{REASONS[backup.manifest.reason]}</Badge>
-                          {!backup.manifest.cleanStop && (
-                            <Badge tone="warn" title={UNCLEAN}>
-                              Unclean stop
-                            </Badge>
-                          )}
-                        </span>
-                      ) : (
-                        <Badge tone="error" title="No valid backup.json; it can only be deleted">
-                          Invalid
-                        </Badge>
-                      )}
-                    </td>
-                    <td>{backup.manifest?.mission ?? '–'}</td>
-                    <td className="mono">{backup.manifest?.gameBuild ?? '–'}</td>
-                    <td className="num">{formatBytes(backup.size)}</td>
-                    <td className="actions">
-                      {backup.manifest && (
-                        <>
-                          <Button variant="ghost" disabled={busy} onClick={() => setRestoring(backup)}>
-                            Restore
-                          </Button>
-                          <ButtonLink variant="ghost" icon={DownloadIcon} href={api.backupUrl(backup.name)} download>
-                            Download
-                          </ButtonLink>
-                        </>
-                      )}
-                      <Button variant="ghost-danger" disabled={busy} onClick={() => void remove(backup)}>
-                        Delete
-                      </Button>
-                    </td>
+        <Loaded state={backups} empty="No backups">
+          {(list) => (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Created</th>
+                    <th>Reason</th>
+                    <th>Mission</th>
+                    <th>Game build</th>
+                    <th className="num">Size</th>
+                    <th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </thead>
+                <tbody>
+                  {list.map((backup) => (
+                    <tr key={backup.name}>
+                      <td>{formatDateTime(backup.createdAt)}</td>
+                      <td>
+                        {backup.manifest ? (
+                          <span className="row">
+                            <Badge tone="muted">{REASONS[backup.manifest.reason]}</Badge>
+                            {!backup.manifest.cleanStop && (
+                              <Badge tone="warn" title={UNCLEAN}>
+                                Unclean stop
+                              </Badge>
+                            )}
+                          </span>
+                        ) : (
+                          <Badge tone="error" title="No valid backup.json; it can only be deleted">
+                            Invalid
+                          </Badge>
+                        )}
+                      </td>
+                      <td>{backup.manifest?.mission ?? '–'}</td>
+                      <td className="mono">{backup.manifest?.gameBuild ?? '–'}</td>
+                      <td className="num">{formatBytes(backup.size)}</td>
+                      <td className="actions">
+                        {backup.manifest && (
+                          <>
+                            <Button variant="ghost" disabled={busy} onClick={() => setRestoring(backup)}>
+                              Restore
+                            </Button>
+                            <ButtonLink variant="ghost" icon={DownloadIcon} href={api.backupUrl(backup.name)} download>
+                              Download
+                            </ButtonLink>
+                          </>
+                        )}
+                        <Button variant="ghost-danger" disabled={busy} onClick={() => void remove(backup)}>
+                          Delete
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Loaded>
         {restoring && config && (
           <RestoreDialog
             backup={restoring}
             config={config}
             installedBuild={server.installedBuild}
             running={server.running}
+            online={online}
             onClose={() => setRestoring(undefined)}
             onRestore={(parts) => {
               setRestoring(undefined);
@@ -174,10 +179,19 @@ export function Backups() {
       <WipeCard
         busy={busy}
         running={server.running}
+        online={online}
         onWipe={(scope) => void operation.start(() => api.wipe(scope), 'Wiped')}
       />
     </div>
   );
+}
+
+interface WipeCardProps {
+  busy: boolean;
+  running: boolean;
+  /** `usePlayersOnline` */
+  online: string | undefined;
+  onWipe: (scope: WipeScope) => void;
 }
 
 const WIPES: { scope: WipeScope; label: string; deletes: string }[] = [
@@ -187,13 +201,13 @@ const WIPES: { scope: WipeScope; label: string; deletes: string }[] = [
 ];
 
 /** Deletes world state of the current mission, after a safety backup. */
-function WipeCard({ busy, running, onWipe }: { busy: boolean; running: boolean; onWipe: (scope: WipeScope) => void }) {
+function WipeCard({ busy, running, online, onWipe }: WipeCardProps) {
   const confirm = useConfirm();
 
   const wipe = async ({ scope, label, deletes }: (typeof WIPES)[number]) => {
     const confirmed = await confirm({
       title: `Wipe ${label.toLowerCase()}?`,
-      message: `${deletes}${running ? ' The server stops and starts again.' : ''}`,
+      message: <StopNotice online={online}>{`${deletes}${running ? ' The server stops and starts again.' : ''}`}</StopNotice>,
       action: 'Wipe',
       danger: true,
     });
@@ -229,11 +243,13 @@ interface RestoreDialogProps {
   config: ServerConfig;
   installedBuild: string | null;
   running: boolean;
+  /** `usePlayersOnline` */
+  online: string | undefined;
   onClose: () => void;
   onRestore: (parts: BackupPart[]) => void;
 }
 
-function RestoreDialog({ backup, config, installedBuild, running, onClose, onRestore }: RestoreDialogProps) {
+function RestoreDialog({ backup, config, installedBuild, running, online, onClose, onRestore }: RestoreDialogProps) {
   const manifest = backup.manifest!;
   const { content } = config;
   const otherMap = mapOf(manifest.mission) !== mapOf(content.mission);
@@ -265,6 +281,7 @@ function RestoreDialog({ backup, config, installedBuild, running, onClose, onRes
       {differs.length > 0 && <p className="warn-text">Made with a different {differs.join(' and ')}.</p>}
       {!manifest.cleanStop && <p className="warn-text">{UNCLEAN}</p>}
       <p className="hint">{running ? 'Stops the server, saves the current state as a backup, restores, starts again.' : 'Saves the current state as a backup, then restores.'}</p>
+      {online && <p className="warn-text">{online}</p>}
       <div className="row right">
         <Button data-autofocus onClick={onClose}>
           Cancel

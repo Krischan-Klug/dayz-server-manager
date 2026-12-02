@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { z } from 'zod';
-import { ArchiveFolder, extract, originFields, receive, tar } from './archives.js';
+import { ArchiveDir, extract, originFields, receive, tar } from './archives.js';
 import { HttpError } from './errors.js';
 import type { RecordEvent } from './events.js';
+import { isNativeCode, NATIVE_EXTENSIONS } from './config/files.js';
 import { RUNTIME_EXTENSIONS } from './logfiles.js';
 import type { Downtime } from './server/controller.js';
 import { messageOf } from './shared/format.js';
@@ -44,7 +45,7 @@ function allows(entry: string, type: 'file' | 'directory'): boolean {
   const [part, ...rest] = entry.split('/');
   if (rest.length === 0) return type === 'directory' && (BACKUP_PARTS as readonly string[]).includes(part!);
   if (part === 'world') return STORAGE_DIR.test(rest[0]!) && (rest.length > 1 || type === 'directory');
-  if (part === 'profiles') return true;
+  if (part === 'profiles') return type === 'directory' || !isNativeCode(entry);
   if (part === 'access') return type === 'file' ? ACCESS_FILES.includes(rest.join('/')) : rest.join('/') === 'battleye';
   return false;
 }
@@ -69,20 +70,20 @@ interface BackupsOptions {
  * access/…             ban.txt, whitelist.txt, priority.txt, battleye/bans.txt
  * ```
  */
-export class Backups extends ArchiveFolder<BackupManifest> {
+export class Backups extends ArchiveDir<BackupManifest> {
   constructor(private readonly options: BackupsOptions) {
     super(options.dir, { manifest: MANIFEST, parse: (value) => manifestSchema.parse(value), allows, maxUnpackedBytes: MAX_UNPACKED_BYTES });
   }
 
   /**
-   * Takes a backup and records it. The game must be stopped; `cleanStop` says whether it last
-   * ended cleanly. After an unclean end the backup is still taken: it may be the only copy.
+   * Takes a backup and records it; null when there is nothing to back up yet. The game must be
+   * stopped; `cleanStop` says whether it last ended cleanly. After an unclean end the backup is
+   * still taken: it may be the only copy.
    */
-  async create(reason: BackupReason, cleanStop: boolean): Promise<Backup> {
+  async create(reason: BackupReason, cleanStop: boolean): Promise<Backup | null> {
     const backup = await this.take(reason, cleanStop);
     await this.prune();
-    if (!backup) throw new HttpError(409, 'Nothing to back up yet');
-    this.options.record('backup', `Backup created: ${backup.name}${cleanStop ? '' : ' (after an unclean stop)'}`, { backup: backup.name });
+    if (backup) this.options.record('backup', `Backup created: ${backup.name}${cleanStop ? '' : ' (after an unclean stop)'}`, { backup: backup.name });
     return backup;
   }
 
@@ -92,18 +93,18 @@ export class Backups extends ArchiveFolder<BackupManifest> {
    * server, so the game starts again also when it fails.
    */
   backUp(server: Downtime): Promise<void> {
-    return server.whileStopped(
-      'Creating backup',
-      async () => {
-        await this.create('manual', server.cleanEnd);
-      },
-      { startOnFailure: true },
-    );
+    return server.whileStopped('Creating backup', async () => {
+      const backup = await this.create('manual', server.cleanEnd).catch((error: unknown) => {
+        this.options.record('backup-failed', `Backup failed: ${messageOf(error)}`);
+        throw error;
+      });
+      if (!backup) throw new HttpError(409, 'Nothing to back up yet');
+    });
   }
 
   /** Takes over an uploaded backup after checking every entry. It is listed as `upload`. */
   async upload(stream: Readable): Promise<Backup> {
-    const work = this.archives.tempDir();
+    const work = this.workDir();
     try {
       const received = path.join(work, 'upload.tar.gz');
       await receive(stream, received, MAX_UPLOAD_BYTES);
@@ -112,7 +113,7 @@ export class Backups extends ArchiveFolder<BackupManifest> {
       fs.mkdirSync(unpacked);
       await extract(received, unpacked);
       fs.writeFileSync(path.join(unpacked, MANIFEST), JSON.stringify({ ...manifest, reason: 'upload' } satisfies BackupManifest, null, 2));
-      return await this.archives.create('upload', (file) => tar('-czf', file, ['-C', unpacked, MANIFEST, ...manifest.parts]));
+      return await this.addArchive('upload', (file) => tar('-czf', file, ['-C', unpacked, MANIFEST, ...manifest.parts]));
     } finally {
       fs.rmSync(work, { recursive: true, force: true });
     }
@@ -137,22 +138,25 @@ export class Backups extends ArchiveFolder<BackupManifest> {
   /**
    * Restores parts of a backup as one operation: the game is stopped when it runs, the current
    * state is saved as a `before-restore` backup, the parts are restored, and the game starts again
-   * when it ran and the restore succeeded. After a failure the safety backup holds the previous state.
+   * when it ran. A failure before anything changed starts it again too; one while restoring leaves
+   * it stopped, with the previous state put back and kept in the safety backup.
    */
   restore(name: string, parts: BackupPart[], server: Downtime): Promise<void> {
-    return server.whileStopped('Restoring backup', async () => {
-      await this.check(name, parts);
-      const safety = await this.take('before-restore', server.cleanEnd);
-      const saved = safety ? ` The previous state is saved as ${safety.name}.` : '';
-      try {
-        await this.unpack(this.archives.fileOf(name), parts);
-      } catch (error) {
-        throw new Error(`Restore failed: ${messageOf(error)}.${saved}`);
-      } finally {
-        await this.prune();
-      }
-      this.options.record('restored', `Backup restored: ${name} (${parts.join(', ')}).${saved}`, { backup: name, parts });
-    });
+    return server.whileStopped('Restoring backup', (changing) =>
+      this.failureRecorded('Restore', async () => {
+        await this.check(name, parts);
+        const safety = await this.take('before-restore', server.cleanEnd);
+        const saved = safety ? ` The previous state is saved as ${safety.name}.` : '';
+        try {
+          await this.unpack(this.fileOf(name), parts, changing);
+        } catch (error) {
+          throw new Error(`Restore failed: ${messageOf(error)}.${saved}`);
+        } finally {
+          await this.prune();
+        }
+        this.options.record('restored', `Backup restored: ${name} (${parts.join(', ')}).${saved}`, { backup: name, parts });
+      }),
+    );
   }
 
   /**
@@ -161,13 +165,27 @@ export class Backups extends ArchiveFolder<BackupManifest> {
    * starts again when it ran. Without that backup nothing is deleted.
    */
   wipe(scope: WipeScope, server: Downtime): Promise<void> {
-    return server.whileStopped('Wiping', async () => {
-      const safety = await this.take('before-wipe', server.cleanEnd);
-      await this.prune();
-      const saved = safety ? ` The previous state is saved as ${safety.name}.` : '';
-      wipeWorld(this.options.serverDir, this.options.origin().mission, scope);
-      this.options.record('wiped', `Wiped: ${WIPED[scope]}.${saved}`, { scope });
-    });
+    return server.whileStopped('Wiping', (changing) =>
+      this.failureRecorded('Wipe', async () => {
+        const safety = await this.take('before-wipe', server.cleanEnd);
+        await this.prune();
+        const saved = safety ? ` The previous state is saved as ${safety.name}.` : '';
+        changing();
+        wipeWorld(this.options.serverDir, this.options.origin().mission, scope);
+        this.options.record('wiped', `Wiped: ${WIPED[scope]}.${saved}`, { scope });
+      }),
+    );
+  }
+
+  /** Runs a restore or wipe and records its failure as `operation-failed`; the error stays the outcome. */
+  private async failureRecorded(what: string, operation: () => Promise<void>): Promise<void> {
+    try {
+      await operation();
+    } catch (error) {
+      const reason = messageOf(error);
+      this.options.record('operation-failed', reason.startsWith(`${what} failed`) ? reason : `${what} failed: ${reason}`);
+      throw error;
+    }
   }
 
   /** Null when there is nothing to back up. */
@@ -183,13 +201,21 @@ export class Backups extends ArchiveFolder<BackupManifest> {
     if (parts.length === 0) return null;
 
     const manifest: BackupManifest = { format: 1, createdAt: new Date().toISOString(), reason, cleanStop, ...origin, parts };
-    const work = this.archives.tempDir();
+    const work = this.workDir();
     try {
       fs.writeFileSync(path.join(work, MANIFEST), JSON.stringify(manifest, null, 2));
-      return await this.archives.create(reason, (file) =>
+      return await this.addArchive(reason, (file) =>
         tar('-czf', file, [
           '--ignore-case',
-          ...RUNTIME_EXTENSIONS.map((extension) => `--exclude=profiles/*.${extension}`),
+          // Logs and dumps are runtime data; native code a backup could carry back in is refused on restore.
+          ...[...RUNTIME_EXTENSIONS, ...NATIVE_EXTENSIONS, 'so.*'].map((extension) => `--exclude=profiles/*.${extension}`),
+          // No links in a backup: a restore refuses them, since one planted by the game could point
+          // anywhere. Symbolic links stay out (each excluded literally, from the top), and a file
+          // with several hard links goes in as a copy each time.
+          '--hard-dereference',
+          '--no-wildcards',
+          '--anchored',
+          ...[...sources.world, ...sources.profiles].flatMap((dir) => linksBelow(serverDir, dir)).map((link) => `--exclude=${link}`),
           // Paths in the server folder become the archive layout.
           '--transform=s,^mpmissions/[^/]*/,world/,',
           ...sources.access.map((access) => `--transform=s,^${access.replaceAll('.', '\\.')}$,access/${access},`),
@@ -204,7 +230,7 @@ export class Backups extends ArchiveFolder<BackupManifest> {
 
   /** Unclean automatic backups never count toward `keep`, so they cannot push out a clean one. */
   private prune(): Promise<void> {
-    return this.archives.prune(
+    return this.pruneArchives(
       this.options.keep(),
       (backup) => backup.manifest !== null && AUTOMATIC.includes(backup.manifest.reason),
       (backup) => backup.manifest!.cleanStop,
@@ -214,7 +240,7 @@ export class Backups extends ArchiveFolder<BackupManifest> {
   /** Validates an archive as a backup; throws 400 with the reason. */
   private async inspect(file: string): Promise<BackupManifest> {
     try {
-      const { manifest, entries } = await this.archives.validate(file);
+      const { manifest, entries } = await this.validate(file);
       if (!manifest) throw new Error(`${MANIFEST} is missing`);
       const present = new Set(entries.map((entry) => entry.split('/')[0]));
       if (present.size !== manifest.parts.length || !manifest.parts.every((part) => present.has(part))) {
@@ -226,36 +252,68 @@ export class Backups extends ArchiveFolder<BackupManifest> {
     }
   }
 
-  /** Puts the parts of a backup in place. The game must be stopped. */
-  private async unpack(file: string, parts: BackupPart[]): Promise<void> {
+  /**
+   * Puts the parts of a backup in place, calling `changing` right before the first change. The
+   * game must be stopped. What it replaces is moved aside first and deleted only once everything
+   * is in place; after a failure it is put back.
+   */
+  private async unpack(file: string, parts: BackupPart[], changing: () => void): Promise<void> {
     await this.inspect(file);
     const { serverDir } = this.options;
-    const work = this.archives.tempDir();
+    const work = this.workDir();
+    const aside = path.join(work, 'aside');
+    /** [where it was, where it waits] of each entry moved aside */
+    const replaced: [string, string][] = [];
+    /** Where restored entries went */
+    const placed: string[] = [];
+    const putAside = (target: string) => {
+      if (!fs.existsSync(target)) return;
+      const waiting = path.join(aside, String(replaced.length));
+      fs.mkdirSync(aside, { recursive: true });
+      fs.renameSync(target, waiting);
+      replaced.push([target, waiting]);
+    };
+    const place = (from: string, to: string) => {
+      putAside(to);
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.renameSync(from, to);
+      placed.push(to);
+    };
     try {
       await extract(file, work, parts);
-      const move = (from: string, to: string) => {
-        fs.rmSync(to, { recursive: true, force: true });
-        fs.mkdirSync(path.dirname(to), { recursive: true });
-        fs.renameSync(from, to);
-      };
-
-      if (parts.includes('world')) {
-        const { mission } = this.options.origin();
-        for (const folder of storageDirs(serverDir, mission)) fs.rmSync(path.join(missionDir(serverDir, mission), folder), { recursive: true });
-        for (const folder of fs.readdirSync(path.join(work, 'world'))) move(path.join(work, 'world', folder), path.join(missionDir(serverDir, mission), folder));
-      }
-      // Each top-level entry of profiles/ is replaced as a whole; others stay.
-      if (parts.includes('profiles')) {
-        for (const entry of fs.readdirSync(path.join(work, 'profiles'))) move(path.join(work, 'profiles', entry), path.join(serverDir, 'profiles', entry));
-      }
-      if (parts.includes('access')) {
-        for (const access of ACCESS_FILES) {
-          const source = path.join(work, 'access', access);
-          if (fs.existsSync(source)) move(source, path.join(serverDir, access));
+      changing();
+      try {
+        if (parts.includes('world')) {
+          const { mission } = this.options.origin();
+          const dir = missionDir(serverDir, mission);
+          for (const folder of storageDirs(serverDir, mission)) putAside(path.join(dir, folder));
+          for (const folder of fs.readdirSync(path.join(work, 'world'))) place(path.join(work, 'world', folder), path.join(dir, folder));
         }
+        // Each top-level entry of profiles/ is replaced as a whole; others stay.
+        if (parts.includes('profiles')) {
+          for (const entry of fs.readdirSync(path.join(work, 'profiles'))) place(path.join(work, 'profiles', entry), path.join(serverDir, 'profiles', entry));
+        }
+        if (parts.includes('access')) {
+          for (const access of ACCESS_FILES) {
+            const source = path.join(work, 'access', access);
+            if (fs.existsSync(source)) place(source, path.join(serverDir, access));
+          }
+        }
+      } catch (error) {
+        for (const target of placed.reverse()) fs.rmSync(target, { recursive: true, force: true });
+        for (const [target, waiting] of replaced.reverse()) fs.renameSync(waiting, target);
+        throw error;
       }
     } finally {
       fs.rmSync(work, { recursive: true, force: true });
     }
   }
+}
+
+/** Symbolic links below `dir` of `root`, as paths relative to `root`. */
+function linksBelow(root: string, dir: string): string[] {
+  return fs
+    .readdirSync(path.join(root, dir), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isSymbolicLink())
+    .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'));
 }

@@ -48,7 +48,12 @@ SIGTERM both make the game save and exit, usually within about 12 seconds. So th
 3. sends SIGKILL only when it still runs 10 minutes after the stop began, recorded as `killed`.
 
 A large world can take minutes to save, so **Stopping** can last a while. A stop that fails while
-the game still runs leaves the game running and supervised.
+the game still runs leaves the game running and supervised; once a clean request has reached the
+game, its exit counts as the stop, not as a crash.
+
+The last end of the game decides whether the next backup is marked unclean: an exit code is clean,
+a signal is not, and so is a run the server container lost with itself (its restart took the game
+along without an exit to report).
 
 ## Planned restarts
 
@@ -67,10 +72,12 @@ One coordinator owns every planned restart, so restarts never overlap or loop:
   again until Steam reports a newer version or it is applied by hand; the Updates card notes this.
   Cancelling a plan skips its updates the same way, and its fixed time.
 - **Start, Stop, Restart** and every operation that stops the game (backup, restore, wipe, config
-  package import) act at once and drop the plan; only one of them runs at a time. While the server
-  is stopped, nothing is planned.
+  package import) act at once and drop the plan; only one of them runs at a time, and none while
+  mod updates are being downloaded ahead of a planned restart (see below). While the server is
+  stopped, nothing is planned.
 - **Backups**: a planned restart takes a world backup while the game is stopped, when **Back up on
-  every planned restart** is on. The Restart button takes none.
+  every planned restart** is on. The Restart button takes none. A failed backup does not keep the
+  server down; it is recorded as `backup-failed`.
 
 A restart planned with a countdown is carried out by the coordinator; planning and cancelling it
 are recorded with the user, the restart itself names nobody.
@@ -98,6 +105,8 @@ The manager asks Steam for the latest server build and mod versions every **Chec
   start.
 - A newly added mod plans no restart and is not downloaded ahead; it is downloaded at the next
   start. The `updated` event for mods is recorded with the start that loads them.
+- What the manager remembers about failed and skipped updates is kept in memory only; after a
+  manager restart the same update may be tried once more.
 
 ## Crash recovery
 

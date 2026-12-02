@@ -41,7 +41,7 @@ describe('UserStore', () => {
     expect(await users.authenticate('boss', 'wrong-pass-1')).toBeNull();
     expect(await users.authenticate('nobody', 'owner-pass-1')).toBeNull();
     expect(users.list()[0]?.lastLogin).toBeNull();
-    expect(await users.authenticate('BOSS', 'owner-pass-1')).toEqual({ name: 'boss', role: 'owner', builtIn: false, sessions: 0 });
+    expect(await users.authenticate('BOSS', 'owner-pass-1')).toEqual({ name: 'boss', role: 'owner', builtIn: false, session: expect.stringMatching(/^[0-9a-f]{32}$/) });
     expect(users.list()[0]?.lastLogin).toEqual(expect.any(String));
   });
 
@@ -85,17 +85,38 @@ describe('UserStore', () => {
     expect(await users.authenticate('boss', 'owner-pass-2')).not.toBeNull();
   });
 
-  it('ends the sessions of a user whose password or role changes', async () => {
+  it('ends the sessions of a user whose password or role changes, and never hands them to a new user of the same name', async () => {
     const { users } = await withOwner();
     await users.create({ name: 'mia', role: 'moderator', password: 'mia-pass-123' });
-    expect(users.find('mia')?.sessions).toBe(0);
+    const seen = [users.find('mia')!.session];
+    const changed = () => {
+      const session = users.find('mia')!.session;
+      expect(seen).not.toContain(session);
+      seen.push(session);
+    };
     await users.update('mia', { role: 'admin' }, 'boss');
-    expect(users.find('mia')).toMatchObject({ role: 'admin', sessions: 1 });
+    expect(users.find('mia')?.role).toBe('admin');
+    changed();
     await users.update('mia', { password: 'mia-pass-456' }, 'boss');
-    expect(users.find('mia')?.sessions).toBe(2);
+    changed();
     users.endSessions('mia');
-    expect(users.find('mia')?.sessions).toBe(3);
+    changed();
     users.remove('mia', 'boss');
     expect(users.find('mia')).toBeUndefined();
+    await users.create({ name: 'mia', role: 'owner', password: 'mia-pass-789' });
+    changed();
+  });
+
+  it('reads a file with missing fields, and refuses to start on one it cannot read', async () => {
+    const file = tempFile('users.json');
+    fs.writeFileSync(file, JSON.stringify({ users: [{ name: 'boss', role: 'owner', passwordHash: 'x' }] }));
+    const users = new UserStore(file);
+    expect(users.list()).toEqual([{ name: 'boss', role: 'owner', builtIn: false, createdAt: expect.any(String), lastLogin: null }]);
+    expect(users.find('boss')?.session).toMatch(/^[0-9a-f]{32}$/);
+
+    fs.writeFileSync(file, '{"users": [');
+    expect(() => new UserStore(file)).toThrow(`${file} cannot be read`);
+    // Nothing is overwritten.
+    expect(fs.readFileSync(file, 'utf8')).toBe('{"users": [');
   });
 });

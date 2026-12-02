@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatBytes, messageOf } from '../../../../src/shared/format';
 import type { ConfigFile } from '../../../../src/shared/types';
 import type { EditorHandle } from '../../CodeEditor';
-import { api, ApiError } from '../../api';
+import { api, ApiError, isStale } from '../../api';
 import { useAction, useLoad, useNotify } from '../../async';
-import { Button, Card, CodeEditor, Empty, IconButton, Loading, RetryBanner } from '../../components';
-import { useConfirm, useConfirmDiscard, usePrompt } from '../../confirm';
+import { Banner, Button, Card, CodeEditor, CompareView, Empty, IconButton, isUp, Loading, RetryBanner } from '../../components';
+import { CompareDialog, useConfirm, useConfirmDiscard, usePrompt } from '../../confirm';
 import { FileTreeIcon, PlusIcon, SaveIcon } from '../../icons';
 import { useRouteQuery, useUnsaved } from '../../navigation';
+import { useStatusOf } from '../../status';
 
 /** Folders up to this depth start expanded. */
 const OPEN_DEPTH = 2;
@@ -63,10 +64,12 @@ export function Files() {
       initial: 'profiles/',
       action: 'Create',
       required: true,
+      problem: (text) => (files?.some((file) => file.path === text) ? 'This file exists already; open it in the list.' : undefined),
     });
     if (!path || !(await confirmDiscard())) return;
-    // An empty file is not well-formed XML or JSON yet, and is meant to be filled in.
-    if (await run(() => api.writeFile(path, '', true), 'File created')) {
+    // Only creates: the manager refuses a path that exists. An empty file is not well-formed XML
+    // or JSON yet, and is meant to be filled in.
+    if (await run(() => api.writeFile(path, '', null, true), 'File created')) {
       await reload();
       setSelected(path);
     }
@@ -143,20 +146,31 @@ interface EditorProps {
   onRemoved: () => void;
 }
 
+/** What a save ran into besides success or a toast */
+type Refusal = { kind: 'malformed'; message: string } | { kind: 'stale'; disk: string };
+
 function Editor({ file, onChanged, onRemoved }: EditorProps) {
   const [loaded, setLoaded] = useState<string>();
   const [loadError, setLoadError] = useState<string>();
   const [dirty, setDirty] = useState(false);
+  /** The version on disk changed since it was loaded; it is the saved text now, the typed one is kept */
+  const [changedOnDisk, setChangedOnDisk] = useState<string>();
+  const [comparing, setComparing] = useState<string>();
+  /** The revision the saved text has on disk; a save replaces only that one */
+  const revision = useRef<string>(null);
   const editor = useRef<EditorHandle>(null);
   const { run, pending } = useAction();
   const confirm = useConfirm();
   const notify = useNotify();
+  const running = useStatusOf(({ status }) => (status ? isUp(status) : false));
   useUnsaved(dirty);
 
   const load = useCallback(async () => {
     setLoadError(undefined);
     try {
-      setLoaded((await api.readFile(file.path)).content);
+      const text = await api.readFile(file.path);
+      revision.current = text.revision;
+      setLoaded(text.content);
     } catch (error) {
       setLoadError(messageOf(error));
     }
@@ -166,27 +180,47 @@ function Editor({ file, onChanged, onRemoved }: EditorProps) {
     if (file.editable) void load();
   }, [file.editable, load]);
 
-  /** XML or JSON that is not well-formed is refused at first; the problem is shown and can be overruled. */
+  /**
+   * XML or JSON that is not well-formed is refused at first; the problem is shown and can be
+   * overruled. A file changed on disk meanwhile is refused too: like the config forms, the version
+   * on disk becomes the saved one and the typed text stays, to compare and save again.
+   */
   const save = async (force = false): Promise<void> => {
     const snapshot = editor.current?.snapshot();
     if (!snapshot) return;
-    const outcome: { rejected?: ApiError } = {};
-    const ok = await run(() =>
-      api.writeFile(file.path, snapshot.text, force).catch((error: unknown) => {
-        if (!(error instanceof ApiError && error.status === 422)) throw error;
-        outcome.rejected = error;
-      }),
-    );
-    const { rejected } = outcome;
-    if (rejected) {
-      const confirmed = await confirm({ title: 'This file is not well-formed', message: rejected.message, action: 'Save anyway', danger: true });
+    let refusal: Refusal | undefined;
+    const ok = await run(async () => {
+      try {
+        revision.current = (await api.writeFile(file.path, snapshot.text, revision.current, force)).revision;
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 422) refusal = { kind: 'malformed', message: error.message };
+        else if (isStale(error)) {
+          const disk = await api.readFile(file.path);
+          revision.current = disk.revision;
+          refusal = { kind: 'stale', disk: disk.content };
+        } else throw error;
+      }
+    });
+    if (!ok) return;
+    if (refusal?.kind === 'malformed') {
+      const confirmed = await confirm({ title: 'This file is not well-formed', message: refusal.message, action: 'Save anyway', danger: true });
       if (confirmed) await save(true);
       return;
     }
-    if (!ok) return;
+    if (refusal?.kind === 'stale') {
+      editor.current?.setSaved(refusal.disk);
+      setChangedOnDisk(refusal.disk);
+      return;
+    }
     notify('Saved');
     snapshot.saved();
+    setChangedOnDisk(undefined);
     await onChanged();
+  };
+
+  const discard = () => {
+    editor.current?.discard();
+    setChangedOnDisk(undefined);
   };
 
   const remove = async () => {
@@ -210,7 +244,7 @@ function Editor({ file, onChanged, onRemoved }: EditorProps) {
           <span className="separator" />
           <span className="hint">{dirty ? 'Unsaved changes' : formatBytes(file.size)}</span>
           {dirty && (
-            <Button variant="ghost" disabled={pending} onClick={() => editor.current?.discard()}>
+            <Button variant="ghost" disabled={pending} onClick={discard}>
               Discard
             </Button>
           )}
@@ -220,6 +254,22 @@ function Editor({ file, onChanged, onRemoved }: EditorProps) {
         </>
       }
     >
+      {running && file.path.startsWith('profiles/') && (
+        <Banner kind="warn">The server is running: mods rewrite their files in profiles/ while it runs. Change this file while the server is stopped.</Banner>
+      )}
+      {changedOnDisk !== undefined && dirty && (
+        <Banner kind="warn">
+          <div className="row wrap">
+            <span className="grow">Changed on the server since it was opened. Your text is kept; saving it replaces that version.</span>
+            <Button variant="ghost" onClick={() => setComparing(editor.current?.snapshot().text)}>
+              Compare
+            </Button>
+            <Button variant="ghost" onClick={discard}>
+              Reload
+            </Button>
+          </div>
+        </Banner>
+      )}
       {!file.editable ? (
         <Empty>Too large or not text</Empty>
       ) : loadError ? (
@@ -228,6 +278,11 @@ function Editor({ file, onChanged, onRemoved }: EditorProps) {
         <Loading />
       ) : (
         <CodeEditor label={file.path} path={file.path} initial={loaded} handle={editor} onDirty={setDirty} onSave={() => dirty && !pending && void save()} />
+      )}
+      {comparing !== undefined && changedOnDisk !== undefined && (
+        <CompareDialog path={file.path} labels={['On the server', 'Yours']} onClose={() => setComparing(undefined)}>
+          <CompareView path={file.path} current={changedOnDisk} next={comparing} />
+        </CompareDialog>
       )}
     </Card>
   );

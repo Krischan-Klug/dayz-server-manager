@@ -20,3 +20,15 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - run: npm run build
+
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The image version in compose.yaml is the one in package.json
+        run: |
+          expected=$(node -p "require('./package.json').version")
+          grep -qE "^ +VERSION: \"$expected\"$" compose.yaml || { echo "compose.yaml: VERSION is not \"$expected\""; exit 1; }
+      - run: docker build --build-arg VERSION="$(node -p "require('./package.json').version")" .
+      - run: docker build runner

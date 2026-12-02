@@ -9,10 +9,18 @@ instance or go back to an earlier one. Their file layouts are in the
 
 Creating a backup, restoring, wiping and applying a config package each run as one operation: a
 running game is [stopped cleanly](server.md#stopping), the work is done, and the game starts again
-if it was running and the work succeeded. Restore, wipe and apply first save the current state ("Before restore",
-"Before wipe" backups, a `before-import` package), so a failure leaves a way back. A wipe deletes
-nothing if that backup fails. A manual backup changes nothing on the server, so the game starts
-again also when it fails.
+if it was running, or about to be started again after a crash. Restore, wipe and apply first save
+the current state ("Before restore", "Before wipe" backups, a `before-import` package), so a failure
+leaves a way back. A failure before anything on the server changed (the check, that safety backup,
+or any manual backup) starts the game again; one after the changes began leaves it stopped for
+someone to look. Every failure is recorded: `backup-failed` for a manual backup or one before a
+planned restart, `operation-failed` for a restore, wipe or import. While mod updates are being
+downloaded ahead of a planned restart, these operations are refused until the download is done.
+
+Each new archive is checked like an upload before it gets its name, so one that could not be
+restored fails at once, loudly. Archives never contain links or native code (`.so`, `.dll`, `.exe`
+and other executables and scripts): the manager leaves them out, and an upload or import with one is
+refused.
 
 ## World backups
 
@@ -37,6 +45,9 @@ A restore can take any of three parts:
   other entries alone.
 - **Bans and whitelist**: overwrites `ban.txt`, `whitelist.txt`, `priority.txt` and
   `battleye/bans.txt`.
+
+What a restore replaces is moved aside first and deleted only once everything is in place; if
+anything fails halfway, it is put back.
 
 ### Upload
 
@@ -73,11 +84,15 @@ An imported or staged package shows a preview of everything applying it would ch
 different game build. Then:
 
 - **Mission files and settings are applied as a whole**: afterwards the package's mission folder
-  holds exactly the package's files; files it does not contain are deleted.
+  holds exactly the package's files; files it does not contain are deleted, but only after all of
+  the package's files are in place.
 - **`profiles/` mixes configuration with instance data** (player files, admin lists, mod
   databases). Only the checked files are taken over, by default the added ones; nothing in
   `profiles/` is ever removed.
 - Runtime data stays untouched. When the mission changes to another folder on the same map,
   **Keep the current world** moves the `storage_*` folders along if the new folder has none yet.
 - Uploads are checked like backups (512 MB uploaded, 2 GB unpacked). Unknown keys in
-  `content.yaml` are ignored, so packages of older and newer versions stay importable.
+  `content.yaml` are ignored, so packages of older and newer versions stay importable; what a save
+  would refuse (a mod twice, an entry the manager writes, a line break in a value) is refused.
+- While an import runs, the staged package cannot be replaced or discarded (`409`), so what is
+  applied is what the preview showed.

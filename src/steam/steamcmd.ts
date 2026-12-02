@@ -268,8 +268,7 @@ export class SteamCmd {
         ...pending.map((id) => ['workshop_download_item', GAME_APP, id]),
         ['quit'],
       ];
-      const run = () => this.run(commands, { idleMs: IDLE_MS.download });
-      const output = await (withGame ? this.options.keepMission(run) : run());
+      const output = await this.run(commands, { idleMs: IDLE_MS.download, keepMission: withGame });
 
       const failure = failureOf(output);
       if (failure) throw new Error(failure);
@@ -302,10 +301,15 @@ export class SteamCmd {
 
   /**
    * Runs SteamCMD with these commands once all earlier runs are done. The output streams into the
-   * log when `logged`. SteamCMD never prompts: it fails instead, e.g. at a Steam Guard code.
+   * log when `logged`. SteamCMD never prompts: it fails instead, e.g. at a Steam Guard code. With
+   * `keepMission`, the mission folder is set aside only while this run itself goes, not while it
+   * waits for the runs before it.
    */
-  private run(commands: string[][], { idleMs, idleMessage, logged = true }: { idleMs: number; idleMessage?: string; logged?: boolean }): Promise<string> {
-    const task = async () => {
+  private run(
+    commands: string[][],
+    { idleMs, idleMessage, logged = true, keepMission = false }: { idleMs: number; idleMessage?: string; logged?: boolean; keepMission?: boolean },
+  ): Promise<string> {
+    const execute = async () => {
       const script = ['@NoPromptForPassword 1', ...commands.map(scriptLine)];
       if (this.options.exec) return this.options.exec(script);
       const log = (line: string) => this.log.push('steam', line);
@@ -330,6 +334,7 @@ export class SteamCmd {
         fs.rmSync(temp, { recursive: true, force: true });
       }
     };
+    const task = () => (keepMission ? this.options.keepMission(execute) : execute());
     const result = this.queue.then(task, task);
     this.queue = result.catch(() => {});
     return result;

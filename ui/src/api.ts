@@ -58,7 +58,7 @@ export class ApiError extends Error {
   }
 }
 
-/** A save refused because the config changed since it was loaded. */
+/** A save refused because the config or the file changed since it was loaded. */
 export const isStale = (error: unknown) => error instanceof ApiError && error.status === 409 && error.body?.stale === true;
 
 async function send<T>(method: string, url: string, init: RequestInit = {}): Promise<T> {
@@ -86,9 +86,14 @@ const upload = <T>(url: string, file: File) => send<T>('POST', url, { headers: {
 const query = (path: string) => `?path=${encodeURIComponent(path)}`;
 
 type Staged = { preview: PackagePreview | null };
+type FileText = { content: string; revision: string };
+
+/** A manager that hangs this long counts as unreachable. */
+const REACHABLE_MS = 5000;
 
 export const api = {
-  session: () => request<Session>('GET', '/session'),
+  /** Gives up after a few seconds, so a manager that hangs counts as unreachable */
+  session: () => send<Session>('GET', '/session', { signal: AbortSignal.timeout(REACHABLE_MS) }),
   login: (login: LoginRequest) => request('POST', '/login', login),
   logout: () => request('POST', '/logout'),
   /** Ends every session of the signed-in user */
@@ -104,13 +109,15 @@ export const api = {
 
   setupInfo: () => request<SetupInfo>('GET', '/setup'),
   setup: (setup: SetupRequest) => request('POST', '/setup', setup),
-  verifySteam: (username: string, password: string) => request('POST', '/verify/steam', { username, password }),
-  verifyApiKey: (key: string) => request('POST', '/verify/api-key', { key }),
+  /** `code` while `SetupInfo.codeRequired`; a wrong one is refused with 403 */
+  verifySteam: (username: string, password: string, code?: string) => request('POST', '/verify/steam', { username, password, code }),
+  /** `code` while `SetupInfo.codeRequired`; a wrong one is refused with 403 */
+  verifyApiKey: (key: string, code?: string) => request('POST', '/verify/api-key', { key, code }),
   accounts: () => request<Accounts>('GET', '/accounts'),
   updateAccounts: (update: AccountsUpdate) => request<Accounts>('PUT', '/accounts', update),
 
   /** Gives up after a few seconds, so a manager that hangs counts as unreachable */
-  status: () => send<Status>('GET', '/status', { signal: AbortSignal.timeout(5000) }),
+  status: () => send<Status>('GET', '/status', { signal: AbortSignal.timeout(REACHABLE_MS) }),
   action: (action: ServerAction) => request('POST', `/server/${action}`),
   planRestart: (minutes: number) => request<{ restart: RestartPlan | null }>('POST', '/restart/plan', { minutes }),
   cancelRestart: () => request('DELETE', '/restart/plan'),
@@ -165,9 +172,15 @@ export const api = {
     request<WorkshopSearch>('GET', `/workshop/search?q=${encodeURIComponent(text)}&page=${page}`),
 
   files: () => request<ConfigFile[]>('GET', '/files'),
-  readFile: (path: string) => request<{ content: string }>('GET', `/files/content${query(path)}`),
-  /** Refused with 422 and `{ error, line }` for XML or JSON that is not well-formed, unless `force` */
-  writeFile: (path: string, content: string, force = false) => request('PUT', `/files/content${query(path)}`, { content, force }),
+  /** The text and its revision, which changes with every change of the file */
+  readFile: (path: string) => request<FileText>('GET', `/files/content${query(path)}`),
+  /**
+   * Replaces the `revision` that was read, or creates the file for `null`. Refused with 409 when the
+   * file exists already or, with `stale`, changed since; with 422 and `{ error, line }` for XML or
+   * JSON that is not well-formed, unless `force`.
+   */
+  writeFile: (path: string, content: string, revision: string | null, force = false) =>
+    request<{ revision: string }>('PUT', '/files/content', { path, content, revision, force }),
   deleteFile: (path: string) => request('DELETE', `/files${query(path)}`),
 
   economy: () => request<EconomyOverview>('GET', '/economy'),

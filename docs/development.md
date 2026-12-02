@@ -18,8 +18,9 @@ npm run build       # backend to dist/, UI to dist/ui
 `npm run dev` serves the UI with Vite and forwards `/api` to `http://127.0.0.1:8080`, so start the
 instance first with `docker compose up -d --build`. Run the tests from a shell with GNU tar (Git
 Bash on Windows); the archive tests need it. CI (`.github/workflows/ci.yml`) runs `npm ci`, the
-type check and the tests on Ubuntu for every push and pull request, including the tests that are
-skipped on Windows.
+type check, the tests and the build on Ubuntu for every push and pull request, including the tests
+that are skipped on Windows, and builds both images. Dependabot (`.github/dependabot.yml`) proposes
+updates of the npm packages, the Node base images and the GitHub Actions every week.
 
 Tests sit next to the code they test; `src/http/app.test.ts` drives the whole API. Shared helpers
 are in `src/testing.ts` (not part of the build): temp folders that are removed after the test file,
@@ -42,6 +43,7 @@ did. Output a test does not check is silenced.
 | `ui/` | React with Vite; pages in `ui/src/pages/`. `async.tsx` loads data and runs actions with toasts, `status.tsx` holds the polled server status, `session.tsx` the signed-in user and the shared config. |
 | `runner/` | `runner.mjs`, one dependency-free JavaScript file with JSDoc types, and its own Dockerfile. Covered by `npm test` and `npm run typecheck`. |
 | `Dockerfile`, `compose.yaml` | The manager image and the instance. |
+| `CHANGELOG.md` | What changed in each release, with upgrade notes. |
 
 ## Rules
 
@@ -58,9 +60,25 @@ did. Output a test does not check is silenced.
   type for the body in `src/shared/`, the schema states it with `satisfies z.ZodType<Type>`.
 - Docs live in `docs/`, each fact in one place; keep them true when the behaviour changes.
 
+## Releases
+
+The version is in `package.json`; the UI shows it, and config packages record it. `compose.yaml`
+repeats it as the `VERSION` build argument for the manager image's label
+(`org.opencontainers.image.version`), since Compose cannot read `package.json`; CI fails when the
+two differ. The runner image has no version label on purpose: a new label is a new image, and a
+new runner image restarts the game.
+
+A release:
+
+1. Move the changes under `Unreleased` in `CHANGELOG.md` to a section with the new version and
+   date, with upgrade notes where a user has to do something.
+2. Set the version in `package.json` (`npm version <x.y.z> --no-git-tag-version`, which also
+   updates `package-lock.json`) and in `compose.yaml`.
+3. Commit, tag `v<x.y.z>`, push the tag and publish a GitHub release with the changelog section.
+
 ## Glossary
 
-- **Instance**: one installation with its two volumes; `instance.yaml` holds what differs between instances.
+- **Instance**: one installation with its three volumes; `instance.yaml` holds what differs between instances.
 - **Content**: what the server is (mission, mods, `serverDZ.cfg` entries); a **config package** carries it to another instance.
 - **Runner**: `runner/runner.mjs`, which owns the game process, and its client `src/server/runner.ts`.
 - **`server` container**: the compose service the runner runs in; **`manager` container**: the UI and API.
@@ -77,4 +95,5 @@ containers.
 | `PORT` | `8080` | Port of the UI and API. |
 | `DATA_DIR` | `/data` | The data volume. |
 | `SECRETS_DIR` | `/secrets` | The secrets volume. |
+| `STEAM_DIR` | `/steam` | The Steam volume: SteamCMD and its home folder. |
 | `RUNNER_URL` | `http://server:8090` | The runner in the `server` container. |

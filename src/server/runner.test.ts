@@ -66,7 +66,8 @@ describe('RunnerClient', () => {
     await vi.waitFor(() => expect(seen.lines).toEqual(['args -port=2302']));
 
     await client.stop('SIGTERM');
-    await vi.waitFor(() => expect(seen.exits).toEqual([{ code: null, signal: 'SIGTERM', at: expect.any(String) }]));
+    // The exit names its run by the start time the run had.
+    await vi.waitFor(() => expect(seen.exits).toEqual([{ code: null, signal: 'SIGTERM', at: expect.any(String), startedAt: status.startedAt }]));
     expect(seen.exits[0]!.at >= status.startedAt!).toBe(true);
     await expect(client.stop('SIGTERM')).rejects.toMatchObject({ status: 409 });
   });

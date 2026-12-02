@@ -1,9 +1,11 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { writeAtomic } from '../atomic.js';
 import { HttpError } from '../errors.js';
 import { RUNTIME_FILE } from '../logfiles.js';
 import type { ConfigFile, FileComparison, PackagePreview } from '../shared/types.js';
+import { revisionOf } from './store.js';
 
 /** `.map` is the object and trader placement format of mods such as Expansion; the game's own binary `areaflags.map` is far above the size limit */
 const TEXT_EXTENSIONS = new Set(['.xml', '.json', '.c', '.cfg', '.txt', '.yaml', '.yml', '.ini', '.csv', '.md', '.map']);
@@ -72,15 +74,34 @@ function removeFile(root: string, file: string): void {
   }
 }
 
+/** Copies a file in one step: the target is the old or the new file, never a part, like `writeAtomic`. */
 function copyFile(source: string, target: string): void {
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.copyFileSync(source, target);
+  const temp = `${target}.${randomBytes(6).toString('hex')}.tmp`;
+  try {
+    fs.copyFileSync(source, temp);
+    fs.renameSync(temp, target);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
 }
 
 const sameContent = (a: string, b: string) => fs.readFileSync(a).equals(fs.readFileSync(b));
 
+/** What `writeAtomic` and `copyFile` leave behind when the manager is killed in the middle of a write. */
+const LEFTOVER = /\.[0-9a-f]{12}\.tmp$/;
+
+/**
+ * Native code and scripts, by extension. Never configuration: no mod keeps such files in profiles/
+ * or the mission, and one brought in by a config package or a backup could be loaded by the game.
+ * Archives refuse them, the configuration leaves them out.
+ */
+export const NATIVE_EXTENSIONS = ['so', 'dll', 'exe', 'dylib', 'sh', 'bat', 'cmd', 'ps1', 'msi', 'scr', 'com'];
+const NATIVE_CODE = new RegExp(`\\.(${NATIVE_EXTENSIONS.join('|')})(\\.\\d+)*$`, 'i');
+export const isNativeCode = (relative: string) => NATIVE_CODE.test(relative);
+
 const isHidden = (relative: string) =>
-  RUNTIME_FILE.test(relative) || relative.split('/').some((part) => RUNTIME_FOLDER.test(part));
+  RUNTIME_FILE.test(relative) || LEFTOVER.test(relative) || isNativeCode(relative) || relative.split('/').some((part) => RUNTIME_FOLDER.test(part));
 
 const isEditable = (file: string, size: number) =>
   TEXT_EXTENSIONS.has(path.extname(file).toLowerCase()) && size <= MAX_EDIT_BYTES;
@@ -155,16 +176,31 @@ export class ConfigFiles {
       });
   }
 
-  read(relative: string): string {
-    const text = readText(this.locate(relative).file);
-    if (text === null) throw new HttpError(404, 'File not found');
-    return text;
+  /** A text file and its revision, which changes with every change of the file, also one by a mod. */
+  read(relative: string): { content: string; revision: string } {
+    const content = readText(this.locate(relative).file);
+    if (content === null) throw new HttpError(404, 'File not found');
+    return { content, revision: revisionOf(content) };
   }
 
-  write(relative: string, content: string): void {
+  /**
+   * Writes a text file and returns its new revision. A person's save names the revision it was
+   * based on, so it never replaces a version it has not seen: a string replaces that revision
+   * only, null creates a file that must not exist yet. The manager's own edits, which read and
+   * write in one step, leave it out.
+   */
+  write(relative: string, content: string, revision?: string | null): string {
     const { file } = this.locate(relative, true);
     if (!isEditable(file, Buffer.byteLength(content))) throw new HttpError(400, 'File type or size not allowed');
+    if (revision !== undefined) {
+      const current = readText(file);
+      if (revision === null && current !== null) throw new HttpError(409, `${relative} already exists`);
+      if (revision !== null && (current === null || revisionOf(current) !== revision)) {
+        throw new HttpError(409, `${relative} was changed on the server since it was opened. Reload it or compare.`, { stale: true });
+      }
+    }
     writeAtomic(file, content);
+    return revisionOf(content);
   }
 
   remove(relative: string): void {
@@ -305,9 +341,9 @@ export class ConfigFiles {
     const folder = this.missionRoot(mission);
     const next = new Set(filesIn(source, folder));
     const root = resolveWithoutLinks(this.serverDir, folder);
-    for (const relative of filesIn(this.serverDir, folder)) {
-      if (!next.has(relative)) removeFile(root, resolveWithoutLinks(this.serverDir, relative));
-    }
+    const obsolete = filesIn(this.serverDir, folder).filter((relative) => !next.has(relative));
+    // The new files first, each in one step; only then go the files the package does not have.
     for (const relative of [...next, ...profiles]) copyFile(path.join(source, relative), resolveWithoutLinks(this.serverDir, relative));
+    for (const relative of obsolete) removeFile(root, resolveWithoutLinks(this.serverDir, relative));
   }
 }

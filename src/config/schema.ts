@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MAX_MESSAGE } from '../shared/messages.js';
-import { MAX_PLAYERS, type CfgValue } from '../shared/settings.js';
+import { MAX_PLAYERS, settingsProblem, type CfgValue } from '../shared/settings.js';
 
 const workshopId = z.string().regex(/^\d+$/, 'Workshop id must be numeric');
 
@@ -17,16 +17,19 @@ const mod = z.strictObject({
 
 const cfgValue = z.union([z.string(), z.number(), z.array(z.string())]) satisfies z.ZodType<CfgValue>;
 
+/** A value written into serverDZ.cfg: a line break would end its entry. */
+const cfgText = z.string().regex(/^[^\r\n]*$/, 'Line breaks are not allowed');
+
 /**
  * Settings of this one installation. They stay local and are never part of a config package:
  * a dev and a production instance differ here on purpose.
  */
 export const instanceSchema = z.strictObject({
   /** Server name in the browser (hostname) */
-  name: z.string().min(1),
+  name: cfgText.min(1),
   maxPlayers: z.number().int().min(1).max(MAX_PLAYERS),
   /** Password to join, empty for a public server */
-  password: z.string(),
+  password: cfgText,
   autoStart: z.boolean(),
   launchArgs: z.array(z.string()),
   /** Logs and dumps of this many server starts are kept, per kind of file */
@@ -79,6 +82,16 @@ export const contentSchema = z.strictObject({
   serverMods: z.array(mod),
   /** serverDZ.cfg entries, passed through as they are */
   settings: z.record(z.string().regex(/^[A-Za-z_]\w*$/), cfgValue),
+}).superRefine(({ mods, serverMods, settings }, context) => {
+  // What the UI refuses as well; a content.yaml from a package or written by hand must not get around it.
+  const problem = settingsProblem(settings);
+  if (problem) context.addIssue({ code: 'custom', path: ['settings'], message: problem });
+  const all = [...mods, ...serverMods];
+  for (const key of ['id', 'name'] as const) {
+    const twice = all.find((mod, index) => all.findIndex((other) => other[key] === mod[key]) !== index);
+    // Two mods in one `@name` folder would overwrite each other on the server.
+    if (twice) context.addIssue({ code: 'custom', path: ['mods'], message: `Two mods have the ${key === 'id' ? 'Workshop id' : 'folder name'} ${twice[key]}` });
+  }
 });
 
 export type InstanceConfig = z.infer<typeof instanceSchema>;

@@ -2,18 +2,27 @@ import { useState, type FormEvent } from 'react';
 import { STEAM64 } from '../../../../src/shared/players';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
-import { Button, Card, Empty, Field, IconButton, Loading, RetryBanner } from '../../components';
+import { Button, Card, Field, IconButton, Loaded } from '../../components';
+import { useConfirm } from '../../confirm';
 import { PlusIcon, QueueIcon, TrashIcon } from '../../icons';
 
 /** priority.txt: players who skip the login queue. */
 export function Priority() {
-  const { data: ids, error, reload, setData } = useLoad(api.priority);
+  const loaded = useLoad(api.priority);
+  const { data: ids, setData } = loaded;
   const { run, pending } = useAction();
+  const confirm = useConfirm();
   const [id, setId] = useState('');
   const value = id.trim();
   const valid = STEAM64.test(value) && !ids?.includes(value);
 
   const save = (next: string[], message: string) => run(async () => setData(await api.savePriority(next)), message);
+
+  const remove = async (id: string) => {
+    if (ids && (await confirm({ title: `Remove ${id} from the priority queue?`, action: 'Remove' }))) {
+      await save(ids.filter((kept) => kept !== id), 'Removed');
+    }
+  };
 
   const add = async (event: FormEvent) => {
     event.preventDefault();
@@ -22,21 +31,18 @@ export function Priority() {
 
   return (
     <Card title="Priority queue" icon={QueueIcon}>
-      {error && <RetryBanner error={error} onRetry={() => void reload()} />}
-      {!ids ? (
-        !error && <Loading />
-      ) : ids.length === 0 ? (
-        <Empty>Nobody in the priority queue</Empty>
-      ) : (
-        <ul className="id-list bare-list">
-          {ids.map((other) => (
-            <li key={other}>
-              <span className="mono">{other}</span>
-              <IconButton icon={TrashIcon} label={`Remove ${other}`} disabled={pending} onClick={() => void save(ids.filter((kept) => kept !== other), 'Removed')} />
-            </li>
-          ))}
-        </ul>
-      )}
+      <Loaded state={loaded} empty="Nobody in the priority queue">
+        {(list) => (
+          <ul className="id-list stack tight bare-list">
+            {list.map((other) => (
+              <li key={other}>
+                <span className="mono">{other}</span>
+                <IconButton icon={TrashIcon} label={`Remove ${other}`} disabled={pending} onClick={() => void remove(other)} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </Loaded>
       {ids && (
         <form className="row add-value card-foot" onSubmit={add}>
           <Field label="Steam64 ID" error={value !== '' && !valid && (ids.includes(value) ? 'Already in the list' : 'Not a Steam64 ID')} width="s">

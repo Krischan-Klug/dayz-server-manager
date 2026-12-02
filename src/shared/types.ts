@@ -111,6 +111,8 @@ export interface Session {
   setupRequired: boolean;
   /** UI_PASSWORD is set, so the built-in owner signs in before the setup wizard */
   builtInOwner: boolean;
+  /** The manager's version */
+  version: string;
 }
 
 export interface LoginRequest {
@@ -145,6 +147,8 @@ export interface PasswordChange {
 
 /** What the setup wizard needs to know before it starts. */
 export interface SetupInfo {
+  /** The setup is open to anyone, so it needs the setup code from the manager log */
+  codeRequired: boolean;
   serverInstalled: boolean;
   /** False until the first Steam login check installs it */
   steamcmdInstalled: boolean;
@@ -161,6 +165,8 @@ export interface SetupServer {
 
 /** Everything the wizard asks for, saved in one request. Empty strings mean "not set". */
 export interface SetupRequest {
+  /** The setup code from the manager log, while `SetupInfo.codeRequired` */
+  code?: string;
   /** The first owner; required unless the built-in owner exists */
   owner?: { name: string; password: string };
   steamUsername: string;

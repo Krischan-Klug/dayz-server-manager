@@ -96,7 +96,9 @@ describe('Hooks', () => {
       data: { victim: 'Ann', killer: 'Bob' },
     });
     const raw = JSON.stringify(webhook.body);
-    expect(webhook.headers['x-signature-256']).toBe(`sha256=${createHmac('sha256', 'shared-secret').update(raw).digest('hex')}`);
+    const timestamp = String(NOW.getTime() / 1000);
+    expect(webhook.headers['x-signature-timestamp']).toBe(timestamp);
+    expect(webhook.headers['x-signature-256']).toBe(`sha256=${createHmac('sha256', 'shared-secret').update(`${timestamp}.${raw}`).digest('hex')}`);
     expect(requests[0]!.headers['x-signature-256']).toBeUndefined();
   });
 

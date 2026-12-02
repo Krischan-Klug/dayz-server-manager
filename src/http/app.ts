@@ -82,6 +82,10 @@ interface AppOptions {
   log: LogBus;
   logFiles: LogFiles;
   metrics: Metrics;
+  /** The manager's version, from package.json */
+  version: string;
+  /** ALLOW_PRIVATE_HOOKS, see docs/hooks.md */
+  allowPrivateHooks: boolean;
 }
 
 const SSE_HEARTBEAT_MS = 25_000;
@@ -129,7 +133,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
   });
 
   securityHooks(app);
-  accessControl(app, { auth: options.auth, setupOpen: () => !secrets.isSetUp && !users.hasBuiltIn });
+  accessControl(app, options.auth);
 
   // Uploaded archives arrive as the raw file and are streamed to disk by their route, which limits their size.
   app.addContentTypeParser('application/gzip', (_request, payload, done) => done(null, payload));
@@ -164,6 +168,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
     server: controller,
     start: () => maintenance.act('start'),
     record,
+    version: options.version,
   });
   userRoutes(app, users, record);
 
@@ -212,7 +217,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
     return events.list(limit, group).map(({ report, ...event }) => (report && crashes.has(report) ? { ...event, report } : event));
   });
 
-  hookRoutes(app, options.hooks, record);
+  hookRoutes(app, options.hooks, record, options.allowPrivateHooks);
 
   app.post('/api/rcon', allow('server'), async (request) => {
     const { command } = z.object({ command: text }).parse(request.body);
@@ -270,7 +275,8 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   // --- Config --------------------------------------------------------------
 
-  app.get('/api/config', allow('config'), async (): Promise<ConfigState> => store.load());
+  // Not the last valid version the rest of the manager goes on with: a file broken on disk is named here.
+  app.get('/api/config', allow('config'), async (): Promise<ConfigState> => store.loadExact());
 
   app.put('/api/config/instance', allow('config'), async (request): Promise<ConfigState> => {
     const { revision, instance } = z.object({ revision: revisionField, instance: z.unknown() }).parse(request.body);
@@ -311,21 +317,26 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   app.get('/api/files', allow('config'), async () => files.list());
 
-  app.get('/api/files/content', allow('config'), async (request) => ({ content: files.read(pathQuery.parse(request.query).path) }));
+  app.get('/api/files/content', allow('config'), async (request) => files.read(pathQuery.parse(request.query).path));
 
-  /** XML and JSON that is not well-formed is refused with the problem, unless `force` saves it anyway. */
+  /**
+   * Saves the revision the editor loaded, or creates a new file with `revision: null`; a file
+   * changed on the server meanwhile is refused with `stale`. XML and JSON that is not well-formed
+   * is refused with the problem, unless `force` saves it anyway.
+   */
   app.put('/api/files/content', allow('config', FILE_BODY), async (request) => {
-    const { content, force } = z.object({ content: z.string(), force: z.boolean().default(false) }).parse(request.body);
-    const { path: file } = pathQuery.parse(request.query);
+    const { path: file, content, revision, force } = z
+      .object({ path: z.string().min(1), content: z.string(), revision: z.string().min(1).nullable(), force: z.boolean().default(false) })
+      .parse(request.body);
     const problem = force ? null : syntaxError(file, content);
     if (problem) {
       const where = problem.line === undefined ? '' : `Line ${problem.line}: `;
       throw new HttpError(422, `Invalid ${problem.kind}. ${where}${problem.message}`, { line: problem.line ?? null });
     }
-    files.write(file, content);
+    const saved = files.write(file, content, revision);
     restartNeeded();
-    record('changed', `File saved: ${file}`);
-    return { ok: true };
+    record('changed', `File ${revision === null ? 'created' : 'saved'}: ${file}`);
+    return { ok: true, revision: saved };
   });
 
   app.delete('/api/files', allow('config'), async (request) => {

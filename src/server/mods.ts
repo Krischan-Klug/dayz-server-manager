@@ -45,7 +45,8 @@ export function installMods(mods: ModRef[], sourceOf: (id: string) => string, se
       fs.mkdirSync(path.dirname(to), { recursive: true });
       linkOrCopy(path.join(source, relative), to);
     }
-    for (const relative of files.filter(isKey)) fs.copyFileSync(path.join(source, relative), path.join(keysDir, path.basename(relative)));
+    // Lowercase like the mod files: one file per key on a case-sensitive file system, whatever the mod's spelling.
+    for (const relative of files.filter(isKey)) fs.copyFileSync(path.join(source, relative), path.join(keysDir, path.basename(relative).toLowerCase()));
     keysIn(files).forEach((key) => keys.add(key));
     return folder;
   });
@@ -57,9 +58,12 @@ export function installMods(mods: ModRef[], sourceOf: (id: string) => string, se
     keysIn(walk(dir)).forEach((key) => stale.add(key));
     fs.rmSync(dir, { recursive: true, force: true });
   }
-  for (const entry of fs.readdirSync(keysDir)) {
+  const entries = fs.readdirSync(keysDir);
+  for (const entry of entries) {
     const key = entry.toLowerCase();
-    if (stale.has(key) && !keys.has(key)) fs.rmSync(path.join(keysDir, entry), { force: true });
+    // A stale key goes in every spelling; a kept one also loses other spellings next to its lowercase copy.
+    const otherSpelling = entry !== key && entries.includes(key);
+    if ((stale.has(key) && !keys.has(key)) || (keys.has(key) && otherSpelling)) fs.rmSync(path.join(keysDir, entry), { force: true });
   }
   return folders;
 }

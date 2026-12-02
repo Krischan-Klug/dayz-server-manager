@@ -72,15 +72,6 @@ function AccountTitle({ title, help, set }: { title: string; help: ReactNode; se
   );
 }
 
-/** A destructive action at the foot of an account card. */
-function RemoveButton({ label, pending, onClick }: { label: string; pending: boolean; onClick: () => void }) {
-  return (
-    <Button variant="ghost-danger" disabled={pending} onClick={onClick}>
-      {label}
-    </Button>
-  );
-}
-
 function SteamAccount({ accounts, onSaved }: AccountProps) {
   const [username, setUsername] = useState(accounts.steamUsername);
   const [password, setPassword] = useState('');
@@ -135,7 +126,7 @@ function ApiKey({ accounts, onSaved }: AccountProps) {
     if (await save({ steamApiKey: key.trim() }, 'Steam Web API key saved')) setKey('');
   };
   const remove = async () => {
-    if (await confirm({ title: 'Remove the Steam Web API key?', message: 'The Workshop search stops working.', action: 'Remove', danger: true })) {
+    if (await confirm({ title: 'Remove the Steam Web API key?', message: 'The Workshop search stops working.', action: 'Remove' })) {
       await save({ steamApiKey: '' }, 'Steam Web API key removed');
     }
   };
@@ -153,7 +144,13 @@ function ApiKey({ accounts, onSaved }: AccountProps) {
         setKey('');
         clearError();
       }}
-      footer={accounts.steamApiKey && <RemoveButton label="Remove key" pending={pending} onClick={() => void remove()} />}
+      footer={
+        accounts.steamApiKey && (
+          <Button variant="ghost" disabled={pending} onClick={() => void remove()}>
+            Remove key
+          </Button>
+        )
+      }
     >
       <Field label={accounts.steamApiKey ? 'New key' : 'Key'} width="l">
         <input className="mono" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)} />
@@ -171,7 +168,7 @@ function AdminPassword({ accounts, onSaved }: AccountProps) {
     if (await save({ adminPassword: password }, 'Admin password saved')) setPassword('');
   };
   const remove = async () => {
-    if (await confirm({ title: 'Remove the admin password?', message: 'Nobody can log in as admin in game.', action: 'Remove', danger: true })) {
+    if (await confirm({ title: 'Remove the admin password?', message: 'Nobody can log in as admin in game.', action: 'Remove' })) {
       await save({ adminPassword: '' }, 'Admin password removed');
     }
   };
@@ -198,7 +195,13 @@ function AdminPassword({ accounts, onSaved }: AccountProps) {
         setPassword('');
         clearError();
       }}
-      footer={accounts.adminPassword && <RemoveButton label="Remove password" pending={pending} onClick={() => void remove()} />}
+      footer={
+        accounts.adminPassword && (
+          <Button variant="ghost" disabled={pending} onClick={() => void remove()}>
+            Remove password
+          </Button>
+        )
+      }
     >
       <Field label={accounts.adminPassword ? 'New password' : 'Password'} width="m">
         <input type="password" autoComplete="off" value={password} onChange={(event) => setPassword(event.target.value)} />

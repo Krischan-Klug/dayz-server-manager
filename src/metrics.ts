@@ -103,7 +103,10 @@ export class Metrics {
     this.samples = [...this.samples.filter((kept) => Date.parse(kept.at) >= since), sample];
     this.store.append(sample, this.samples);
     try {
-      this.disk();
+      const { low, free, total } = this.disk();
+      // Only here, never from a request: the event is the manager's own and names nobody.
+      if (low && !this.diskLow) this.options.record('disk-low', `Low disk space: ${formatBytes(free)} free of ${formatBytes(total)}`);
+      this.diskLow = low;
     } catch (error) {
       this.options.log(`Free disk space unknown: ${messageOf(error)}`);
     }
@@ -132,12 +135,9 @@ export class Metrics {
     };
   }
 
-  /** The data volume's space, read fresh. Records `disk-low` once when it runs low, again only after it recovered. */
+  /** The data volume's space, read fresh. */
   disk(): DiskSpace {
     const { free, total } = (this.options.space ?? statfs)(this.options.dataDir);
-    const low = total > 0 && total - free >= total * LOW_USED_SHARE;
-    if (low && !this.diskLow) this.options.record('disk-low', `Low disk space: ${formatBytes(free)} free of ${formatBytes(total)}`);
-    this.diskLow = low;
-    return { free, total, low };
+    return { free, total, low: total > 0 && total - free >= total * LOW_USED_SHARE };
   }
 }

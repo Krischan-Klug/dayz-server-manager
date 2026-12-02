@@ -47,7 +47,7 @@ export function Sections({ page, name, groups: allGroups }: SectionsProps) {
     <div className="sectioned">
       <nav className="subnav" aria-label={`${name} sections`}>
         {groups.map((group, index) => (
-          <div key={group.label ?? index} className="subnav-group">
+          <div key={group.label ?? index} className="stack hairline">
             {group.label && <span className="subnav-label group-label">{group.label}</span>}
             {group.sections.map((candidate) => (
               <a

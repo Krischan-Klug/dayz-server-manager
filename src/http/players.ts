@@ -10,7 +10,7 @@ import { guidOf, type Bans } from '../players/bans.js';
 import type { KnownPlayers } from '../players/known.js';
 import { parsePlayers } from '../server/rcon.js';
 import { plural } from '../shared/format.js';
-import { MAX_MESSAGE } from '../shared/messages.js';
+import { MAX_MESSAGE, oneLine } from '../shared/messages.js';
 import type { Ban, BanRequest, KickRequest, KnownPlayer, TellRequest, Whitelist, WhitelistInput } from '../shared/types.js';
 import { allow } from './access.js';
 import { counted } from './changes.js';
@@ -87,11 +87,13 @@ export function playerRoutes(app: FastifyInstance, options: PlayerOptions): void
     const { slot } = slotParams.parse(request.params);
     const body = kickRequest.parse(request.body);
     const player = await playerIn(slot, body.guid);
-    await command(`kick ${slot} ${body.reason}`.trim());
-    record('kicked', `Kicked ${player.name}${body.reason ? `: ${body.reason}` : ''}`, {
+    // One line, like a ban's: the reason is shown to the player and ends the RCon command.
+    const reason = oneLine(body.reason);
+    await command(`kick ${slot} ${reason}`.trim());
+    record('kicked', `Kicked ${player.name}${reason ? `: ${reason}` : ''}`, {
       name: player.name,
       guid: player.guid,
-      ...(body.reason && { reason: body.reason }),
+      ...(reason && { reason }),
     });
     return { ok: true };
   });

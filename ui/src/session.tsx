@@ -35,6 +35,40 @@ export function useConfig(): SharedConfig {
   return shared;
 }
 
+/** A save refused because the config changed elsewhere; the config has been reloaded meanwhile. */
+export class ConfigChangedError extends Error {
+  constructor() {
+    super('Changed elsewhere in the meantime. Reloaded with your changes kept; check them and save again.');
+  }
+}
+
+interface ConfigSaving {
+  /** The config held now */
+  latest: () => ConfigState | undefined;
+  /** Takes the config a save answered with */
+  apply: (config: ConfigState) => void;
+  reload: () => Promise<void>;
+}
+
+/**
+ * Sends a save with the revisions of the config held now and keeps its answer. A save refused as
+ * outdated reloads the config and fails with `ConfigChangedError`; the forms keep their drafts.
+ */
+export async function saveConfig(
+  { latest, apply, reload }: ConfigSaving,
+  send: (revisions: ConfigState['revisions']) => Promise<ConfigState>,
+): Promise<void> {
+  const config = latest();
+  if (!config) throw new Error('The config is not loaded yet');
+  try {
+    apply(await send(config.revisions));
+  } catch (error) {
+    if (!isStale(error)) throw error;
+    await reload();
+    throw new ConfigChangedError();
+  }
+}
+
 export function ConfigProvider({ children }: { children: ReactNode }) {
   const allowed = useCan('config');
   const { data: config, error, reload, setData } = useLoad(async () => (allowed ? api.config() : undefined));
@@ -42,16 +76,19 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   latest.current = config;
 
   const save = useCallback(
-    async (send: (revisions: ConfigState['revisions']) => Promise<ConfigState>) => {
-      if (!latest.current) throw new Error('The config is not loaded yet');
-      try {
-        setData(await send(latest.current.revisions));
-      } catch (error) {
-        if (!isStale(error)) throw error;
-        await reload();
-        throw new Error('Changed elsewhere in the meantime. Reloaded with your changes kept; check them and save again.');
-      }
-    },
+    (send: (revisions: ConfigState['revisions']) => Promise<ConfigState>) =>
+      saveConfig(
+        {
+          latest: () => latest.current,
+          // At once, so a save that follows in the same handler sends the new revisions.
+          apply: (next) => {
+            latest.current = next;
+            setData(next);
+          },
+          reload,
+        },
+        send,
+      ),
     [reload, setData],
   );
 

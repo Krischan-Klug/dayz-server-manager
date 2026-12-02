@@ -2,9 +2,9 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { MIN_PASSWORD_LENGTH, USER_NAME, USER_NAME_RULE } from '../../src/shared/roles';
 import { MAX_PLAYERS } from '../../src/shared/settings';
 import type { SetupInfo, SetupServer } from '../../src/shared/types';
-import { api } from './api';
+import { api, ApiError } from './api';
 import { useAction, useLoad } from './async';
-import { Banner, Button, Check, Field, Loading, NumberInput, numberError } from './components';
+import { Banner, Button, Check, Field, LoadingCard, NumberInput, numberError } from './components';
 import { ApiKeyHelp, SteamAccountHelp } from './pages/config/Accounts';
 
 type Step = 'owner' | 'steam' | 'apiKey' | 'server' | 'finish';
@@ -18,6 +18,8 @@ const LABELS: Record<Step, string> = {
 };
 
 interface Form {
+  /** The one-time code from the manager log, while the setup is open to anyone */
+  code: string;
   ownerName: string;
   ownerPassword: string;
   ownerPasswordRepeat: string;
@@ -34,7 +36,8 @@ const steamOf = (form: Form) => JSON.stringify([form.steamUsername.trim(), form.
 /** Names are kept in lowercase; the manager compares them ignoring case. */
 const ownerNameOf = (form: Form) => form.ownerName.trim().toLowerCase();
 
-function isValid(step: Step, form: Form): boolean {
+function isValid(step: Step, form: Form, info: SetupInfo, first: boolean): boolean {
+  if (first && info.codeRequired && !form.code.trim()) return false;
   switch (step) {
     case 'owner':
       return USER_NAME.test(ownerNameOf(form)) && form.ownerPassword.length >= MIN_PASSWORD_LENGTH && form.ownerPassword === form.ownerPasswordRepeat;
@@ -52,11 +55,11 @@ function isValid(step: Step, form: Form): boolean {
  * request at the end. The Steam login and the API key are checked with Steam on "Next".
  */
 export function Setup({ askOwner, onDone }: { askOwner: boolean; onDone: () => void }) {
-  const { data: info, error } = useLoad(api.setupInfo);
+  const { data: info, error, reload } = useLoad(api.setupInfo);
   return (
     <div className="setup">
       <h1>DayZ Server Manager</h1>
-      {info ? <Wizard info={info} askOwner={askOwner} onDone={onDone} /> : error ? <Banner kind="error">{error}</Banner> : <Loading />}
+      {info ? <Wizard info={info} askOwner={askOwner} onDone={onDone} /> : <LoadingCard error={error} onRetry={() => void reload()} />}
     </div>
   );
 }
@@ -66,6 +69,7 @@ function Wizard({ info: loaded, askOwner, onDone }: { info: SetupInfo; askOwner:
   const [info, setInfo] = useState(loaded);
   const [index, setIndex] = useState(0);
   const [form, setForm] = useState<Form>(() => ({
+    code: '',
     ownerName: '',
     ownerPassword: '',
     ownerPasswordRepeat: '',
@@ -79,13 +83,30 @@ function Wizard({ info: loaded, askOwner, onDone }: { info: SetupInfo; askOwner:
   /** What passed the check with Steam, so going back and forth does not ask again */
   const [checked, setChecked] = useState({ steam: '', apiKey: '' });
   // A failed check or save stays on this step with Steam's answer.
-  const { run: attempt, pending, error: problem, clearError } = useAction({ inline: true });
+  const { run, pending, error: problem, clearError } = useAction({ inline: true });
+  /** The manager refused the setup code: shown at its field on the first step */
+  const [codeError, setCodeError] = useState<string>();
   const step = steps[index]!;
+  const valid = isValid(step, form, info, index === 0);
+  const code = info.codeRequired ? form.code.trim() : undefined;
 
   const patch = (changes: Partial<Form>) => {
     setForm({ ...form, ...changes });
+    if ('code' in changes) setCodeError(undefined);
     clearError();
   };
+
+  /** Runs a request to the manager; a refused setup code leads back to its field. */
+  const attempt = (action: () => Promise<void>) =>
+    run(async () => {
+      try {
+        await action();
+      } catch (error) {
+        if (!(code !== undefined && error instanceof ApiError && error.status === 403)) throw error;
+        setCodeError(error.message);
+        setIndex(0);
+      }
+    });
   const go = (to: number) => {
     setIndex(to);
     clearError();
@@ -93,12 +114,12 @@ function Wizard({ info: loaded, askOwner, onDone }: { info: SetupInfo; askOwner:
 
   const next = async (event: FormEvent) => {
     event.preventDefault();
-    if (pending || !isValid(step, form)) return;
+    if (pending || !valid) return;
     const advance = () => go(index + 1);
 
     if (step === 'steam' && !form.withoutSteam && checked.steam !== steamOf(form)) {
       return attempt(async () => {
-        await api.verifySteam(form.steamUsername.trim(), form.steamPassword);
+        await api.verifySteam(form.steamUsername.trim(), form.steamPassword, code);
         setChecked({ ...checked, steam: steamOf(form) });
         setInfo({ ...info, steamcmdInstalled: true });
         advance();
@@ -107,7 +128,7 @@ function Wizard({ info: loaded, askOwner, onDone }: { info: SetupInfo; askOwner:
     const key = form.steamApiKey.trim();
     if (step === 'apiKey' && key && checked.apiKey !== key) {
       return attempt(async () => {
-        await api.verifyApiKey(key);
+        await api.verifyApiKey(key, code);
         setChecked({ ...checked, apiKey: key });
         advance();
       });
@@ -116,6 +137,7 @@ function Wizard({ info: loaded, askOwner, onDone }: { info: SetupInfo; askOwner:
       const steam = !form.withoutSteam;
       return attempt(async () => {
         await api.setup({
+          code,
           ...(askOwner && { owner: { name: ownerNameOf(form), password: form.ownerPassword } }),
           steamUsername: steam ? form.steamUsername.trim() : '',
           steamPassword: steam ? form.steamPassword : '',
@@ -140,15 +162,27 @@ function Wizard({ info: loaded, askOwner, onDone }: { info: SetupInfo; askOwner:
       </ol>
 
       <form className="card" onSubmit={(event) => void next(event)}>
+        {index === 0 && info.codeRequired && (
+          <Field
+            label="Setup code"
+            help={
+              <>
+                Printed in the manager's log: <code>docker compose logs manager</code>
+              </>
+            }
+            error={codeError}
+          >
+            <input className="mono" autoComplete="off" value={form.code} onChange={(event) => patch({ code: event.target.value })} />
+          </Field>
+        )}
         <StepContent step={step} form={form} info={info} askOwner={askOwner} patch={patch} />
-        {pending && <Progress step={step} info={info} />}
         {problem && <Banner kind="error">{problem}</Banner>}
         <div className="row card-foot">
           <Button variant="ghost" disabled={index === 0 || pending} onClick={() => go(index - 1)}>
             Back
           </Button>
-          <span className="grow" />
-          <Button type="submit" variant="primary" disabled={pending || !isValid(step, form)}>
+          <Progress step={step} info={info} pending={pending} />
+          <Button type="submit" variant="primary" disabled={pending || !valid}>
             {nextLabel(step, form, info)}
           </Button>
         </div>
@@ -163,13 +197,18 @@ function nextLabel(step: Step, form: Form, info: SetupInfo): string {
   return 'Next';
 }
 
-function Progress({ step, info }: { step: Step; info: SetupInfo }) {
+/** What a long request is doing; the live region stays mounted so screen readers announce it. */
+function Progress({ step, info, pending }: { step: Step; info: SetupInfo; pending: boolean }) {
   const text: Partial<Record<Step, string>> = {
     steam: info.steamcmdInstalled ? 'Signing in to Steam …' : 'Installing SteamCMD and signing in. This takes a minute or two …',
     apiKey: 'Checking the key with Steam …',
     finish: 'Saving …',
   };
-  return <p className="hint">{text[step]}</p>;
+  return (
+    <p className="hint grow" role="status">
+      {pending && text[step]}
+    </p>
+  );
 }
 
 interface StepProps {

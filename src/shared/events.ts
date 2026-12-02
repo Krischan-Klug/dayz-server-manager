@@ -18,8 +18,12 @@ export const EVENT_TYPES = [
   'updated',
   'update-failed',
   'backup',
+  /** A backup that was asked for or due could not be taken */
+  'backup-failed',
   'restored',
   'imported',
+  /** A restore, wipe or config package import failed */
+  'operation-failed',
   'kicked',
   'banned',
   'unbanned',
@@ -65,8 +69,10 @@ export const EVENT_INFO: Record<EventType | SignalType, EventInfo> = {
   updated: { group: 'Updates', label: 'Updated', severity: 'good' },
   'update-failed': { group: 'Updates', label: 'Update failed', severity: 'failure' },
   backup: { group: 'Data', label: 'Backup created', severity: 'neutral' },
+  'backup-failed': { group: 'Data', label: 'Backup failed', severity: 'failure' },
   restored: { group: 'Data', label: 'Backup restored', severity: 'warning' },
   imported: { group: 'Data', label: 'Config imported', severity: 'neutral' },
+  'operation-failed': { group: 'Data', label: 'Operation failed', severity: 'failure' },
   wiped: { group: 'Data', label: 'World wiped', severity: 'warning' },
   kicked: { group: 'Players', label: 'Player kicked', severity: 'warning' },
   banned: { group: 'Players', label: 'Player banned', severity: 'warning' },

@@ -1,5 +1,5 @@
 import { HttpError } from '../errors.js';
-import { attribute, elements, rootElement, withoutComments } from './xml.js';
+import { attribute, blankComments, elements, rootElement, xmlError } from './xml.js';
 
 // cfgeconomycore.xml can load extra economy files next to the mission's own db/ files:
 //   <ce folder="some/folder"> <file name="types.xml" type="types" /> </ce>
@@ -53,25 +53,51 @@ export function fileKind(xml: string): FileKind {
   return null;
 }
 
+/** An attribute value the manager writes back exactly as it read it. */
+const VALUE = '"[^"&<]*"';
+/** The opening tag of a `<ce>` block in exactly the form `writeCeFolders` writes. */
+const EXACT_HEAD = new RegExp(`^\\s+folder=${VALUE}\\s*$`);
+/** One `<file>` element in exactly the form `writeCeFolders` writes, attributes in either order. */
+const EXACT_FILE = new RegExp(`<file\\s+(?:name=${VALUE}\\s+type=${VALUE}|type=${VALUE}\\s+name=${VALUE})\\s*/>`, 'g');
+
+/** The `<ce>` blocks that are not commented out, with their position and whether writing them back would keep everything they say. */
+function ceBlocks(core: string) {
+  const text = blankComments(core);
+  return elements(text, 'ce').map(({ start, end, head, body }) => ({
+    start,
+    end,
+    folder: attribute(head, 'folder') ?? '',
+    files: [...body.matchAll(/<file\s([^>]*)>/g)].map(([, tag]) => ({ name: attribute(tag!, 'name') ?? '', type: attribute(tag!, 'type') ?? '' })),
+    // Comments in the block count as unknown content too: rewriting the block would drop them.
+    exact: EXACT_HEAD.test(head) && core.slice(start, end) === text.slice(start, end) && !body.replace(EXACT_FILE, '').trim(),
+  }));
+}
+
 /** The `<ce>` blocks of a cfgeconomycore.xml, without those that are commented out. */
 export function parseCeFolders(core: string): CeFolder[] {
-  return elements(withoutComments(core), 'ce').map(({ head, body }) => ({
-    folder: attribute(head, 'folder') ?? '',
-    files: [...body.matchAll(/<file\s([^>]*)>/g)].map(([, tag]) => ({
-      name: attribute(tag!, 'name') ?? '',
-      type: attribute(tag!, 'type') ?? '',
-    })),
-  }));
+  return ceBlocks(core).map(({ folder, files }) => ({ folder, files }));
 }
 
 const isBlank = (char: string | undefined) => char === ' ' || char === '\t';
 
-/** Replaces all `<ce>` blocks of a cfgeconomycore.xml and leaves the rest of the file as it is. */
+/**
+ * Replaces the `<ce>` blocks of a cfgeconomycore.xml that are not commented out and leaves the
+ * rest of the file as it is. Refuses, before anything is written, a block it could not write back
+ * as it was (other attributes, single quotes, comments inside) and a result that is no valid XML.
+ */
 export function writeCeFolders(core: string, folders: CeFolder[]): string {
+  const blocks = ceBlocks(core);
+  const unknown = blocks.find((block) => !block.exact);
+  if (unknown) {
+    throw new HttpError(
+      409,
+      `The <ce folder="${unknown.folder}"> block of cfgeconomycore.xml has content the manager cannot keep (other attributes, single quotes or comments). Edit the file in Config files instead.`,
+    );
+  }
   // Every block goes with the indentation before it and the line end after it.
   let stripped = '';
   let position = 0;
-  for (let { start, end } of elements(core, 'ce')) {
+  for (let { start, end } of blocks) {
     while (start > position && isBlank(core[start - 1])) start--;
     while (isBlank(core[end])) end++;
     if (core[end] === '\r' && core[end + 1] === '\n') end += 2;
@@ -80,11 +106,11 @@ export function writeCeFolders(core: string, folders: CeFolder[]): string {
     position = end;
   }
   stripped += core.slice(position);
-  const closing = stripped.lastIndexOf('</economycore>');
+  const closing = blankComments(stripped).lastIndexOf('</economycore>');
   if (closing < 0) throw new HttpError(409, 'cfgeconomycore.xml has no <economycore> root');
 
   const eol = core.includes('\r\n') ? '\r\n' : '\n';
-  const blocks = folders
+  const written = folders
     .filter((folder) => folder.files.length > 0)
     .map((folder) =>
       [
@@ -94,5 +120,8 @@ export function writeCeFolders(core: string, folders: CeFolder[]): string {
       ].join(eol),
     );
   const head = stripped.slice(0, closing).trimEnd();
-  return [head, ...blocks, stripped.slice(closing)].join(eol);
+  const result = [head, ...written, stripped.slice(closing)].join(eol);
+  const problem = xmlError(result);
+  if (problem) throw new HttpError(409, `cfgeconomycore.xml would not be valid XML (line ${problem.line}: ${problem.message}); nothing was changed`);
+  return result;
 }

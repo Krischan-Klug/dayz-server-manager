@@ -41,8 +41,8 @@ export function useContentForm<F extends object>(spec: FormSpec<F, ContentConfig
 
 /**
  * A form over part of the config. It saves on top of the shared config, so the fields of other
- * sections are never written back from an old copy. `save` reports the outcome as a toast and
- * resolves to whether it saved; `write` throws instead, for a card that saves several forms at once.
+ * sections are never written back from an old copy. `props` saves with a toast for the outcome;
+ * `write` throws instead, for a card that saves several forms at once.
  */
 function useConfigForm<F extends object, C>(spec: FormSpec<F, C>, config: C | undefined, saveConfig: (next: C) => Promise<void>) {
   const { run, pending } = useAction();
@@ -74,7 +74,8 @@ function useConfigForm<F extends object, C>(spec: FormSpec<F, C>, config: C | un
     const written = spec.read(next);
     setState({ base: written, draft: written });
   };
-  const save = () => run(write, 'Saved');
+  /** The props of a `SettingsForm` that holds only this form; it saves with a toast for the outcome */
+  const props = { dirty, invalid, pending, onSave: () => void run(write, 'Saved'), onDiscard: discard };
 
-  return { draft, problems, invalid, dirty, pending, patch, discard, save, write };
+  return { draft, problems, invalid, dirty, patch, discard, write, props };
 }

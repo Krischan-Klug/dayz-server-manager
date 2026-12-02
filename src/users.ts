@@ -1,28 +1,33 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
-import fs from 'node:fs';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { HttpError } from './errors.js';
-import { hashPassword, verifyPassword, writeSecretFile } from './secrets.js';
+import { hashPassword, readSecretFile, verifyPassword, writeSecretFile } from './secrets.js';
 import { BUILT_IN_OWNER, MIN_PASSWORD_LENGTH, ROLES, USER_NAME, USER_NAME_RULE } from './shared/roles.js';
 import type { NewUser, SessionUser, User, UserUpdate } from './shared/types.js';
+
+/** A new random session id: part of every session cookie of a user, replaced to end them all. */
+const newSession = () => randomBytes(16).toString('hex');
+
+/** A user stored without a session id gets a new one, which signs it out. */
+const sessionId = z.string().min(1).default(newSession);
 
 const storedUser = z.object({
   /** Lowercase */
   name: z.string(),
   role: z.enum(ROLES),
-  /** `scrypt$<salt hex>$<key hex>` */
+  /** `scrypt$<N>$<r>$<p>$<salt hex>$<key hex>` */
   passwordHash: z.string(),
-  createdAt: z.string(),
-  lastLogin: z.string().nullable(),
-  /** Part of every session cookie; raising it ends the user's sessions */
-  sessions: z.number().int().min(0),
+  createdAt: z.string().default(() => new Date().toISOString()),
+  lastLogin: z.string().nullable().default(null),
+  session: sessionId,
 });
 type StoredUser = z.infer<typeof storedUser>;
 
 /** `users.json`. Of the built-in owner only its sign-ins are kept, never its password. */
 const fileSchema = z.object({
-  users: z.array(storedUser),
-  builtIn: storedUser.pick({ lastLogin: true, sessions: true }),
+  version: z.literal(1).default(1),
+  users: z.array(storedUser).default([]),
+  builtIn: z.object({ lastLogin: z.string().nullable().default(null), session: sessionId }).default(() => ({ lastLogin: null, session: newSession() })),
 });
 type StoredUsers = z.infer<typeof fileSchema>;
 
@@ -35,9 +40,9 @@ const userName = z
 const newPassword = z.string().min(MIN_PASSWORD_LENGTH, `At least ${MIN_PASSWORD_LENGTH} characters`).max(1024);
 const newUser = z.object({ name: userName, role: z.enum(ROLES), password: newPassword });
 
-/** A user as a session sees it, with the session counter its cookie must carry. */
+/** A user as a session sees it, with the session id its cookie must carry. */
 export interface Principal extends SessionUser {
-  sessions: number;
+  session: string;
 }
 
 const sha256 = (value: string) => createHash('sha256').update(value).digest();
@@ -46,7 +51,9 @@ const sha256 = (value: string) => createHash('sha256').update(value).digest();
  * The users of the manager, in `users.json` in the manager's secrets volume. With `UI_PASSWORD`
  * set there is also the built-in owner `owner`, whose password is that variable; it is never
  * stored and cannot be changed or removed here. There is always at least one owner, and changing
- * a user's password or role, or removing the user, ends that user's sessions.
+ * a user's password or role, or removing the user, ends that user's sessions: each user has a
+ * random session id that every cookie carries, and a new id ends them all. A removed user's id goes
+ * with it, so a new user of the same name never takes over its sessions.
  */
 export class UserStore {
   private state: StoredUsers;
@@ -57,9 +64,7 @@ export class UserStore {
     private readonly file: string,
     private readonly envPassword = '',
   ) {
-    this.state = fs.existsSync(file)
-      ? fileSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8')))
-      : { users: [], builtIn: { lastLogin: null, sessions: 0 } };
+    this.state = readSecretFile(file, fileSchema) ?? fileSchema.parse({});
   }
 
   /** UI_PASSWORD is set. */
@@ -79,9 +84,9 @@ export class UserStore {
   }
 
   find(name: string): Principal | undefined {
-    if (this.isBuiltIn(name)) return { name: BUILT_IN_OWNER, role: 'owner', builtIn: true, sessions: this.state.builtIn.sessions };
+    if (this.isBuiltIn(name)) return { name: BUILT_IN_OWNER, role: 'owner', builtIn: true, session: this.state.builtIn.session };
     const user = this.stored(name);
-    return user && { name: user.name, role: user.role, builtIn: false, sessions: user.sessions };
+    return user && { name: user.name, role: user.role, builtIn: false, session: user.session };
   }
 
   /** The user with this name and password, null otherwise. Records the login. */
@@ -105,7 +110,7 @@ export class UserStore {
   async prepare(input: NewUser): Promise<StoredUser> {
     const { name, role, password } = newUser.parse(input);
     if (name === BUILT_IN_OWNER) throw new HttpError(409, `The name "${BUILT_IN_OWNER}" is reserved for the owner set by UI_PASSWORD`);
-    return { name, role, passwordHash: await hashPassword(password), createdAt: new Date().toISOString(), lastLogin: null, sessions: 0 };
+    return { name, role, passwordHash: await hashPassword(password), createdAt: new Date().toISOString(), lastLogin: null, session: newSession() };
   }
 
   /** Stores a user `prepare` made. */
@@ -130,7 +135,7 @@ export class UserStore {
       user.role = role;
     }
     if (passwordHash !== undefined) user.passwordHash = passwordHash;
-    user.sessions++;
+    user.session = newSession();
     this.save();
   }
 
@@ -145,8 +150,8 @@ export class UserStore {
 
   /** Ends every session of the user, in every browser. */
   endSessions(name: string): void {
-    if (this.isBuiltIn(name)) this.state.builtIn.sessions++;
-    else this.editable(name).sessions++;
+    if (this.isBuiltIn(name)) this.state.builtIn.session = newSession();
+    else this.editable(name).session = newSession();
     this.save();
   }
 

@@ -35,17 +35,11 @@ export function signedIn(request: FastifyRequest): Principal {
 /** The user as the session API shows it. */
 export const sessionUser = ({ name, role, builtIn }: Principal): SessionUser => ({ name, role, builtIn });
 
-interface AccessOptions {
-  auth: Auth;
-  /** The first-run setup is open to anyone: not done yet and no built-in owner to do it */
-  setupOpen: () => boolean;
-}
-
 /**
  * Enforces what each `/api` route declares, before its body is read, and runs the request on
  * behalf of its user. A route that declares nothing fails at startup.
  */
-export function accessControl(app: FastifyInstance, { auth, setupOpen }: AccessOptions): void {
+export function accessControl(app: FastifyInstance, auth: Auth): void {
   const openAttempts = new RateLimit(20);
   app.decorateRequest('user', null);
 
@@ -62,8 +56,9 @@ export function accessControl(app: FastifyInstance, { auth, setupOpen }: AccessO
     // Only a route that does not exist has no declaration; it is answered to signed-in users alone.
     const access = request.routeOptions.config.access ?? 'session';
     try {
-      if (access === 'setup' && setupOpen()) {
-        // Anyone can reach these now; each of them can make the manager talk to Steam.
+      if (access === 'setup' && auth.setupOpen) {
+        // Anyone can reach these now; each of them can make the manager talk to Steam. Every
+        // attempt counts, also one with a wrong setup code, which the routes check.
         if (request.method !== 'GET') openAttempts.take();
       } else if (access !== 'public') {
         if (!user) throw new HttpError(401, 'Not signed in');

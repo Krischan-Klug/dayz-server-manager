@@ -1,9 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import YAML from 'yaml';
-import type { z } from 'zod';
+import { ZodError, type z } from 'zod';
 import { writeAtomic } from '../atomic.js';
 import { HttpError } from '../errors.js';
+import { messageOf } from '../shared/format.js';
 import type { ConfigState } from '../shared/types.js';
 import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from './defaults.js';
 import { contentSchema, instanceSchema, tolerant, type ContentConfig, type InstanceConfig } from './schema.js';
@@ -13,14 +15,22 @@ const storedContent = tolerant(contentSchema, DEFAULT_CONTENT);
 
 const write = (file: string, value: object) => writeAtomic(file, YAML.stringify(value));
 
-/** Changes with every change of the file, also one made on disk. */
-const revisionOf = (text: string) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
+/** Changes with every change of a text, also one made on disk. */
+export const revisionOf = (text: string) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 
 /** Reads and validates a content.yaml, wherever it lies. */
 export const readContent = (file: string): ContentConfig => storedContent.parse(YAML.parse(fs.readFileSync(file, 'utf8')) ?? {});
 
+/** Why a config file cannot be used, in one line. */
+export function problemOf(file: string, error: unknown): string {
+  const issue = error instanceof ZodError ? error.issues[0] : undefined;
+  // A YAML error shows the lines around the problem below its first line.
+  const reason = issue ? `${issue.path.join('.') || 'file'}: ${issue.message}` : messageOf(error).split('\n')[0];
+  return `${path.basename(file)} is not valid: ${reason}`;
+}
+
 interface Loaded<T> {
-  /** Modification time and size of the file this was read from */
+  /** Inode, change and modification time and size of the file this was read from */
   stamp: string;
   value: T;
   revision: string;
@@ -31,19 +41,31 @@ interface Loaded<T> {
  * Edits on disk apply without a manager restart.
  */
 export class ConfigStore {
-  // Loaded on every status poll and timer tick: a file is parsed again only when its modification
-  // time or size changed, which every write, also one by hand, does.
+  // Loaded on every status poll and timer tick: a file is parsed again only when it changed on
+  // disk. The inode changes with every atomic write and the change time with every other one, also
+  // where a copy keeps the modification time and the size stays the same.
   private readonly loaded = new Map<string, Loaded<unknown>>();
+  /** The stamp and the problem of a file that is invalid now */
+  private readonly invalid = new Map<string, { stamp: string; problem: string }>();
 
   constructor(
     private readonly instanceFile: string,
     private readonly contentFile: string,
+    /** Hears once that a file became invalid */
+    private readonly log: (text: string) => void,
   ) {}
 
+  /**
+   * The config. A file that became invalid, by a hand edit for instance, is used as it was last
+   * valid, so the running parts of the manager go on; `loadExact` names the problem.
+   */
   load(): ConfigState {
-    const instance = this.read(this.instanceFile, storedInstance, DEFAULT_INSTANCE);
-    const content = this.read(this.contentFile, storedContent, DEFAULT_CONTENT);
-    return { instance: instance.value, content: content.value, revisions: { instance: instance.revision, content: content.revision } };
+    return this.loadAs(false);
+  }
+
+  /** The config as it is on disk: refuses with 422 and the reason while a file is invalid. For the config page. */
+  loadExact(): ConfigState {
+    return this.loadAs(true);
   }
 
   /** With `revision`, the save is refused when the file changed since that revision was read. */
@@ -55,18 +77,36 @@ export class ConfigStore {
     return this.save(this.contentFile, contentSchema.parse(next), revision);
   }
 
+  private loadAs(exact: boolean): ConfigState {
+    const instance = this.read(this.instanceFile, storedInstance, DEFAULT_INSTANCE, exact);
+    const content = this.read(this.contentFile, storedContent, DEFAULT_CONTENT, exact);
+    return { instance: instance.value, content: content.value, revisions: { instance: instance.revision, content: content.revision } };
+  }
+
   /** A config file and its revision, created from the defaults on first use. A copy: callers may change it. */
-  private read<T>(file: string, schema: z.ZodType<T>, defaults: T): { value: T; revision: string } {
+  private read<T>(file: string, schema: z.ZodType<T>, defaults: T, exact: boolean): { value: T; revision: string } {
     if (!fs.existsSync(file)) write(file, defaults as object);
-    const { mtimeMs, size } = fs.statSync(file);
-    const stamp = `${mtimeMs}:${size}`;
+    const { ino, ctimeMs, mtimeMs, size } = fs.statSync(file);
+    const stamp = `${ino}:${ctimeMs}:${mtimeMs}:${size}`;
     let loaded = this.loaded.get(file) as Loaded<T> | undefined;
     if (loaded?.stamp !== stamp) {
-      const text = fs.readFileSync(file, 'utf8');
-      loaded = { stamp, value: schema.parse(YAML.parse(text) ?? {}), revision: revisionOf(text) };
-      this.loaded.set(file, loaded);
+      const known = this.invalid.get(file);
+      let problem = known?.stamp === stamp ? known.problem : null;
+      if (problem === null) {
+        const text = fs.readFileSync(file, 'utf8');
+        try {
+          loaded = { stamp, value: schema.parse(YAML.parse(text) ?? {}), revision: revisionOf(text) };
+          this.loaded.set(file, loaded);
+          this.invalid.delete(file);
+        } catch (error) {
+          problem = problemOf(file, error);
+          if (loaded && known?.problem !== problem) this.log(`${problem}. Its last valid version is used until it is fixed.`);
+          this.invalid.set(file, { stamp, problem });
+        }
+      }
+      if (problem !== null && (exact || !loaded)) throw new HttpError(422, problem);
     }
-    return { value: structuredClone(loaded.value), revision: loaded.revision };
+    return { value: structuredClone(loaded!.value), revision: loaded!.revision };
   }
 
   private save<T extends object>(file: string, value: T, revision: string | undefined): T {

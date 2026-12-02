@@ -1,4 +1,3 @@
-import { plural } from '../../src/shared/format';
 import type { ServerAction, Status } from '../../src/shared/types';
 import { api } from './api';
 import { useAction } from './async';
@@ -6,7 +5,7 @@ import { Badge, Button, isUp, ServerStatus, viewOf } from './components';
 import { useConfirm } from './confirm';
 import { RestartIcon, StartIcon, StopIcon } from './icons';
 import { useCan } from './session';
-import { useReachable, useRefreshStatus, useStatus, useStatusOf } from './status';
+import { playersOnline, useReachable, useRefreshStatus, useStatus, useStatusOf } from './status';
 
 const QUESTIONS = {
   stop: { title: 'Stop the server?', action: 'Stop' },
@@ -20,9 +19,9 @@ function useServerAction() {
   const refresh = useRefreshStatus();
 
   const act = async (action: ServerAction, status: Status) => {
-    const online = status.players.length;
-    if (action !== 'start' && online > 0) {
-      const confirmed = await confirm({ ...QUESTIONS[action], message: `${plural(online, 'player')} online.`, danger: true });
+    const online = playersOnline(status.players.map((player) => player.name));
+    if (action !== 'start' && online) {
+      const confirmed = await confirm({ ...QUESTIONS[action], message: online, danger: true });
       if (!confirmed) return;
     }
     if (await run(() => api.action(action))) await refresh();
@@ -31,7 +30,7 @@ function useServerAction() {
   return { act, pending };
 }
 
-/** The server state and its actions, in the header of every page. Locked while the manager does not answer. */
+/** The server state and its actions, in the header of every page. Locked while the manager or the server container does not answer. */
 export function ServerControls() {
   const status = useStatus();
   const reachable = useReachable();
@@ -39,7 +38,7 @@ export function ServerControls() {
   const control = useCan('server');
   if (!status || !control) return <ServerStatus status={status} reachable={reachable} />;
 
-  const locked = pending || status.busy || !reachable;
+  const locked = pending || status.busy || !reachable || !status.runnerConnected;
   const up = isUp(status);
 
   return (

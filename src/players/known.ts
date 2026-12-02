@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { z } from 'zod';
 import { writeAtomic } from '../atomic.js';
 import { messageOf } from '../shared/format.js';
 import type { KnownPlayer } from '../shared/types.js';
@@ -10,6 +11,19 @@ const CAPACITY = 5000;
 const MAX_NAMES = 10;
 const WRITE_DELAY_MS = 10_000;
 
+const knownPlayer = z.object({
+  guid: z.string(),
+  name: z.string(),
+  names: z.array(z.string()).default([]),
+  lastSeen: z.string(),
+}) satisfies z.ZodType<KnownPlayer>;
+
+/** `players.json` */
+const fileSchema = z.object({
+  version: z.literal(1).default(1),
+  players: z.array(knownPlayer).default([]),
+});
+
 interface KnownPlayersOptions {
   capacity?: number;
   writeDelayMs?: number;
@@ -18,7 +32,8 @@ interface KnownPlayersOptions {
 
 /**
  * Every player who has been on the server, by BattlEye GUID, in `players.json`. Written a while
- * after a change, so a burst of joins is one write. Holds no IP addresses.
+ * after a change, so a burst of joins is one write. Holds no IP addresses. It is only a cache of
+ * who was seen: a file that cannot be read is moved aside and a new list begins.
  */
 export class KnownPlayers {
   private readonly players = new Map<string, KnownPlayer>();
@@ -35,12 +50,15 @@ export class KnownPlayers {
     this.capacity = options.capacity ?? CAPACITY;
     this.writeDelayMs = options.writeDelayMs ?? WRITE_DELAY_MS;
     this.now = options.now ?? (() => new Date());
+    if (!fs.existsSync(file)) return;
     try {
-      const saved = fs.existsSync(file) ? (JSON.parse(fs.readFileSync(file, 'utf8')) as KnownPlayer[]) : [];
-      saved.sort((a, b) => a.lastSeen.localeCompare(b.lastSeen));
-      for (const player of saved) this.players.set(player.guid, player);
+      const { players } = fileSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8')));
+      players.sort((a, b) => a.lastSeen.localeCompare(b.lastSeen));
+      for (const player of players) this.players.set(player.guid, player);
     } catch (error) {
-      log(`Known players could not be read, starting a new list: ${messageOf(error)}`);
+      const aside = `${file}.unreadable`;
+      fs.renameSync(file, aside);
+      log(`Known players could not be read, starting a new list; the old file is now ${aside}: ${messageOf(error)}`);
     }
   }
 
@@ -80,7 +98,7 @@ export class KnownPlayers {
     clearTimeout(this.timer);
     this.timer = undefined;
     try {
-      writeAtomic(this.file, JSON.stringify([...this.players.values()]));
+      writeAtomic(this.file, JSON.stringify({ version: 1, players: [...this.players.values()] }));
     } catch (error) {
       this.log(`Known players could not be saved: ${messageOf(error)}`);
     }

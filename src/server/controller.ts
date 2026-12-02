@@ -67,22 +67,25 @@ export type RunStatus = Pick<Status, 'state' | 'startedAt' | 'rconConnected' | '
 
 export type ServerSteam = Pick<SteamCmd, 'configured' | 'modDir' | 'update' | 'installedBuild' | 'installedMods' | 'modChangedSince'>;
 
-export interface WhileStoppedOptions {
-  /** Start the game again also when `task` fails: for work that changes nothing on the server, like a backup */
-  startOnFailure?: boolean;
-}
+/**
+ * Work that needs the game stopped. It calls `changing` right before it changes anything on the
+ * server; work that changes nothing, like a backup, never calls it.
+ */
+export type StoppedTask = (changing: () => void) => Promise<void>;
 
 /** Runs work that needs the game stopped. */
 export interface Downtime {
   /**
-   * One exclusive operation: stops the game cleanly when it runs, runs `task`, and starts the
-   * game again when it ran and `task` succeeded (or failed, with `startOnFailure`). A failure of
-   * `task` is the outcome either way.
+   * One exclusive operation: stops the game cleanly when it runs (or is about to be started again
+   * after a crash), runs `task`, and starts the game again when it ran, unless `task` failed after
+   * it began to change the server: then it stays stopped for someone to look. A failure of `task`
+   * is the outcome either way.
    */
-  whileStopped(operation: string, task: () => Promise<void>, options?: WhileStoppedOptions): Promise<void>;
+  whileStopped(operation: string, task: StoppedTask): Promise<void>;
   /**
    * Whether the game last ended on its own, with an exit code; false when a signal ended it (a
-   * kill or a crash), so the world on disk may be half-written. True when no end is known.
+   * kill or a crash) or the server container lost it, so the world on disk may be half-written.
+   * True when no end is known.
    */
   readonly cleanEnd: boolean;
 }
@@ -214,7 +217,7 @@ export class ServerController implements Downtime {
 
   get cleanEnd(): boolean {
     // A clean shutdown, through RCon or SIGTERM, ends with an exit code (255).
-    return !this.lastExit?.signal;
+    return this.lastExit === undefined || this.lastExit.code !== null;
   }
 
   /** The state of the game process, from memory: what the polling parts of the manager follow. */
@@ -261,7 +264,8 @@ export class ServerController implements Downtime {
       line: (text, at) => this.options.log.push('server', text, at),
       exit: (exit) => {
         this.lastExit = exit;
-        if (this.run && exit.at >= this.run.startedAt) this.onExit(exit);
+        // A run is named by its start time; the time of an exit can equal the next run's start.
+        if (this.run && exit.startedAt === this.run.startedAt) this.onExit(exit);
       },
       stopping: () => this.onStopping(),
     });
@@ -297,24 +301,27 @@ export class ServerController implements Downtime {
       if (options.backup) {
         this.currentOperation = 'Creating backup';
         // A failed backup must not keep the server down.
-        await this.options.backups
-          .create('restart', this.cleanEnd)
-          .catch((error) => this.log(`Backup skipped: ${messageOf(error)}`));
+        await this.options.backups.create('restart', this.cleanEnd).then(
+          (backup) => backup ?? this.log('Backup skipped: nothing to back up yet'),
+          (error) => this.options.record('backup-failed', `Backup before the restart failed: ${messageOf(error)}`),
+        );
       }
       await this.startAgain(options.update);
     });
   }
 
-  whileStopped(operation: string, task: () => Promise<void>, { startOnFailure = false }: WhileStoppedOptions = {}): Promise<void> {
+  whileStopped(operation: string, task: StoppedTask): Promise<void> {
     return this.exclusive(async () => {
-      const wasRunning = Boolean(this.run);
+      // A server waiting to be started again after a crash or a failed start counts as running.
+      const wasRunning = Boolean(this.run) || this.wanted;
       await this.doStop();
       this.currentOperation = operation;
+      let changing = false;
       try {
-        await task();
+        await task(() => (changing = true));
       } catch (error) {
         // The task's error stays the outcome; a failed start is retried and recorded by startAgain.
-        if (wasRunning && startOnFailure) await this.startAgain().catch(() => {});
+        if (wasRunning && !changing) await this.startAgain().catch(() => {});
         throw error;
       }
       if (wasRunning) await this.startAgain();
@@ -361,8 +368,11 @@ export class ServerController implements Downtime {
       this.log(`Server is already running (pid ${status.pid}), taking it over`);
       this.begin(status.startedAt ?? new Date().toISOString());
     } else if (!status.running && this.run) {
-      // It ended while the connection was down.
-      this.onExit(status.exit ?? { code: null, signal: null, at: new Date().toISOString() });
+      // It ended while the connection was down; without its exit, the server container lost it.
+      const { startedAt } = this.run;
+      const exit = status.exit?.startedAt === startedAt ? status.exit : { code: null, signal: null, at: new Date().toISOString(), startedAt };
+      this.lastExit = exit;
+      this.onExit(exit);
     }
     if (this.booted || status.stopping) return;
     this.booted = true;
@@ -497,7 +507,7 @@ export class ServerController implements Downtime {
     this.begin(startedAt ?? new Date().toISOString());
     this.failedStarts = 0;
     // The exit of a server that died at once can arrive before the answer to the start.
-    if (this.lastExit && this.lastExit.at >= this.run!.startedAt) this.onExit(this.lastExit);
+    if (this.lastExit?.startedAt === this.run!.startedAt) this.onExit(this.lastExit);
   }
 
   /**
@@ -526,16 +536,21 @@ export class ServerController implements Downtime {
     if (remaining > 0) {
       this.currentState = 'starting';
       this.currentOperation = 'Waiting for the server to accept players';
-      run.readyTimer = setTimeout(() => {
-        this.log(`No RCon connection after ${minutes(readyTimeoutMs)}, counting the server as running`);
-        this.markReady();
-      }, remaining);
+      // The supervision is the manager's own work, also of a run a user started: what it records names nobody.
+      run.readyTimer = unattended(() =>
+        setTimeout(() => {
+          this.log(`No RCon connection after ${minutes(readyTimeoutMs)}, counting the server as running`);
+          this.markReady();
+        }, remaining),
+      );
     } else {
       this.currentState = 'running';
       this.currentOperation = null;
     }
-    run.rconPoll = setInterval(() => void this.pollRcon(), rconPollMs);
-    void this.pollRcon();
+    unattended(() => {
+      run.rconPoll = setInterval(() => void this.pollRcon(), rconPollMs);
+      void this.pollRcon();
+    });
   }
 
   /** Installs what the policy asks for, plus whatever is missing: the server itself and mods not downloaded yet. */
@@ -600,11 +615,13 @@ export class ServerController implements Downtime {
       );
     const { stopRepeatMs, killAfterMs, killWaitMs } = this.timing;
 
+    /** A clean shutdown request reached the game */
+    let asked = false;
     try {
       // Only clean requests, as long as the game may still be saving; a kill is the very last resort.
-      const asked = this.rcon.connected && (await this.rcon.command('#shutdown').then(() => true, () => false));
+      asked = this.rcon.connected && (await this.rcon.command('#shutdown').then(() => true, () => false));
       // The exit closes RCon, which can fail the command although the shutdown worked.
-      if (!asked && this.run === run) await signal('SIGTERM');
+      if (!asked && this.run === run) asked = await signal('SIGTERM');
       if (!(await within(run.exited, stopRepeatMs))) await signal('SIGTERM');
       if (!(await within(run.exited, killAfterMs - stopRepeatMs)) && (await signal('SIGKILL'))) {
         this.options.record('killed', `Server did not shut down within ${minutes(killAfterMs)} and was killed`);
@@ -614,7 +631,8 @@ export class ServerController implements Downtime {
       if (this.run === run) {
         this.currentState = state;
         this.currentOperation = operation;
-        this.wanted = wanted;
+        // Once asked to shut down, the game's exit is the stop, not a crash to recover from.
+        this.wanted = wanted && !asked;
       }
       throw error;
     }

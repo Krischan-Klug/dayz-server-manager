@@ -3,7 +3,7 @@ import { can, type Permission } from '../../src/shared/roles';
 import type { Session, SessionUser } from '../../src/shared/types';
 import { api, UNAUTHORIZED_EVENT } from './api';
 import { useAction } from './async';
-import { Button, ErrorBoundary, Field, NotAllowed } from './components';
+import { Banner, Button, ErrorBoundary, Field, NotAllowed } from './components';
 import { Dialog, useConfirmDiscard } from './confirm';
 import { BackupsIcon, ConfigIcon, ConsoleIcon, ModsIcon, OverviewIcon, UsersIcon, type Icon } from './icons';
 import { guardLeaving, hasUnsaved, useRoute } from './navigation';
@@ -39,8 +39,13 @@ const PAGES: Page[] = [
   { id: 'backups', label: 'Backups', icon: BackupsIcon, component: Backups, permission: 'data' },
 ];
 
+/** Waits this long before asking a manager that did not answer again. */
+const RETRY_MS = 3000;
+
 export function App() {
   const [session, setSession] = useState<Session>();
+  /** Session requests that failed in a row; the last session known stays meanwhile */
+  const [failures, setFailures] = useState(0);
   /** The session ended while something was unsaved: the login shows over the page, which stays. */
   const [relogin, setRelogin] = useState(false);
   /** Who was signed in last, for the page that stays behind the login */
@@ -49,10 +54,15 @@ export function App() {
     if (session?.user) lastUser.current = session.user;
   }, [session]);
 
+  // The session request is public: a failure means the manager does not answer, not a lost login.
   const reload = useCallback(
     () =>
-      api.session().then(setSession, () =>
-        setSession((current) => ({ setupRequired: false, builtInOwner: false, ...current, user: null })),
+      api.session().then(
+        (next) => {
+          setSession(next);
+          setFailures(0);
+        },
+        () => setFailures((count) => count + 1),
       ),
     [],
   );
@@ -67,7 +77,13 @@ export function App() {
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
   }, [reload]);
 
-  if (!session) return null;
+  useEffect(() => {
+    if (failures === 0) return;
+    const timer = setTimeout(() => void reload(), RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [failures, reload]);
+
+  if (!session) return failures > 0 ? <Unreachable onRetry={() => void reload()} /> : null;
   // With UI_PASSWORD the built-in owner signs in first; without it the wizard starts by creating the owner.
   if (session.setupRequired && (session.user || !session.builtInOwner)) {
     return (
@@ -94,6 +110,7 @@ export function App() {
   return (
     <UserContext.Provider value={user}>
       <Shell
+        version={session.version}
         signedOut={!session.user}
         onLogin={() => {
           setRelogin(false);
@@ -105,6 +122,19 @@ export function App() {
         }}
       />
     </UserContext.Provider>
+  );
+}
+
+/** In place of the app while the manager has never answered; it is asked again on its own. */
+function Unreachable({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="center">
+      <div className="card login">
+        <h1>DayZ Server Manager</h1>
+        <Banner kind="error">The manager does not answer. Trying again …</Banner>
+        <Button onClick={onRetry}>Retry now</Button>
+      </div>
+    </div>
   );
 }
 
@@ -134,27 +164,31 @@ function LoginForm({ onLogin }: { onLogin: () => void }) {
 }
 
 interface ShellProps {
+  /** The manager's version */
+  version: string;
   /** The session ended; the page stays behind the login so unsaved changes survive */
   signedOut: boolean;
   onLogin: () => void;
   onLogout: () => void;
 }
 
-function Shell({ signedOut, onLogin, onLogout }: ShellProps) {
+function Shell({ version, signedOut, onLogin, onLogout }: ShellProps) {
   const [statusStore] = useState(() => new StatusStore());
   const confirmDiscard = useConfirmDiscard();
+  const { run } = useAction();
 
   useEffect(() => (signedOut ? undefined : statusStore.start()), [statusStore, signedOut]);
   useEffect(() => guardLeaving(confirmDiscard), [confirmDiscard]);
 
+  // Signed out only once the manager ended the session; a failure stays signed in, with its toast.
   const signOut = async () => {
-    if (await confirmDiscard()) void api.logout().finally(onLogout);
+    if ((await confirmDiscard()) && (await run(api.logout))) onLogout();
   };
 
   return (
     <StatusContext.Provider value={statusStore}>
       <ConfigProvider>
-        <ShellLayout onSignOut={() => void signOut()} onSignedOut={onLogout} />
+        <ShellLayout version={version} onSignOut={() => void signOut()} onSignedOut={onLogout} />
         {signedOut && (
           // Signing in is the only way on; Escape and a click outside do nothing.
           <Dialog title="Signed out" onClose={() => {}}>
@@ -167,7 +201,7 @@ function Shell({ signedOut, onLogin, onLogout }: ShellProps) {
   );
 }
 
-function ShellLayout({ onSignOut, onSignedOut }: { onSignOut: () => void; onSignedOut: () => void }) {
+function ShellLayout({ version, onSignOut, onSignedOut }: { version: string; onSignOut: () => void; onSignedOut: () => void }) {
   const route = useRoute();
   const { role } = useUser();
   const pages = PAGES.filter((candidate) => can(role, candidate.permission));
@@ -181,6 +215,7 @@ function ShellLayout({ onSignOut, onSignedOut }: { onSignOut: () => void; onSign
       <aside className="sidebar">
         <div className="brand">
           <strong className="ellipsis">DayZ Server Manager</strong>
+          <span className="brand-version">Version {version}</span>
           <span>{serverName ?? ' '}</span>
         </div>
         <nav aria-label="Main">

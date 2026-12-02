@@ -12,8 +12,16 @@ describe('loadEnv', () => {
     expect([env.secretsFile, env.usersFile, env.sessionKeyFile, env.hooksFile]).toEqual(
       ['secrets.json', 'users.json', 'session-key', 'hooks.json'].map((file) => path.join('/secrets', file)),
     );
+    // SteamCMD runs in the manager: the game must not be able to replace it or read its saved login.
+    expect([env.steamcmdDir, env.steamHomeDir]).toEqual([path.join('/steam', 'steamcmd'), path.join('/steam', 'home')]);
     // Shared with the runner by design
     expect(fs.readdirSync(data).sort()).toEqual(['rcon-password', 'runner-token']);
+  });
+
+  it('refuses a UI_PASSWORD shorter than a user password may be', () => {
+    expect(() => loadEnv({ DATA_DIR: tempDir(), UI_PASSWORD: 'short-pw' })).toThrow('UI_PASSWORD must be at least 10 characters');
+    expect(loadEnv({ DATA_DIR: tempDir(), UI_PASSWORD: 'long-enough' }).secrets.uiPassword).toBe('long-enough');
+    expect(loadEnv({ DATA_DIR: tempDir() }).secrets.uiPassword).toBe('');
   });
 
   it('refuses an RCon password BattlEye cannot use', () => {
@@ -26,7 +34,8 @@ describe('loadEnv', () => {
 
   it('reads the proxy and cookie settings', () => {
     const base = { DATA_DIR: tempDir() };
-    expect(loadEnv(base)).toMatchObject({ trustProxy: false, secureCookies: false });
+    expect(loadEnv(base)).toMatchObject({ trustProxy: false, secureCookies: false, allowPrivateHooks: false });
+    expect(loadEnv({ ...base, ALLOW_PRIVATE_HOOKS: 'true' }).allowPrivateHooks).toBe(true);
     expect(loadEnv({ ...base, TRUST_PROXY: '1', COOKIE_SECURE: 'true' })).toMatchObject({ trustProxy: 1, secureCookies: true });
     expect(loadEnv({ ...base, TRUST_PROXY: '10.0.0.0/8' }).trustProxy).toBe('10.0.0.0/8');
   });

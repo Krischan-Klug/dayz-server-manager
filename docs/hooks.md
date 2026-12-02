@@ -12,6 +12,13 @@ not keep: `player-joined`, `player-left` (from RCon) and `player-killed` (from t
 URLs and secrets are kept in the secrets volume, because Discord webhook URLs carry a token. After
 saving they are never shown again, only the URL's host.
 
+A URL whose host is or resolves to an address of this machine or a private network (loopback,
+`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, link-local, IPv6 unique local)
+is refused, so a hook cannot reach the services next to the manager, such as the runner or a
+cloud's metadata service. For a service in your own network, set `ALLOW_PRIVATE_HOOKS=true` in
+`.env`. The check runs when the URL is saved; a name that later resolves elsewhere is not checked
+again.
+
 ## Discord
 
 A Discord hook posts one embed per event: the event's label as title, its text, the user who caused
@@ -26,8 +33,15 @@ nothing, so the message keeps its last state.
 ## Webhook
 
 A webhook receives each event as a JSON `POST`, see the [payload](reference.md#webhook-payload).
-With a secret set, each request carries `X-Signature-256: sha256=<hex>`, the HMAC-SHA256 of the raw
-body with the secret. Compute it over the body exactly as received and compare in constant time.
+With a secret set, each request carries two headers:
+
+- `X-Signature-Timestamp`: when the request was made, in unix seconds.
+- `X-Signature-256: sha256=<hex>`: the HMAC-SHA256 with the secret of the timestamp, a `.` and the
+  raw body (`<timestamp>.<body>`).
+
+Compute it over the body exactly as received, compare in constant time, and refuse a timestamp
+older than a few minutes, so a recorded request cannot be replayed. Retries keep the timestamp of
+the first attempt, at most about a minute and a half earlier.
 
 ## Kill feed
 

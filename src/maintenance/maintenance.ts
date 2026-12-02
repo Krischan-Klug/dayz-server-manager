@@ -106,6 +106,8 @@ export class Maintenance {
    */
   manual(operation: () => Promise<void>): Promise<void> {
     if (this.options.server.busy) throw new HttpError(409, 'Another operation is in progress');
+    // Its start would wait for SteamCMD, with the game down, until the download is done.
+    if (this.download) throw new HttpError(409, 'Mod updates are being downloaded for the planned restart; try again once the download is done');
     this.planner.reset(this.now());
     return operation();
   }

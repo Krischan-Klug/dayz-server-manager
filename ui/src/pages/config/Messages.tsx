@@ -61,11 +61,7 @@ export function Messages() {
       title="Messages"
       icon={MessageIcon}
       className="settings"
-      dirty={form.dirty}
-      invalid={form.invalid}
-      pending={form.pending}
-      onSave={form.save}
-      onDiscard={form.discard}
+      {...form.props}
     >
       <FormSection
         title="Welcome"

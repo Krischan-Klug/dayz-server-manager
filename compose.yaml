@@ -12,12 +12,22 @@ x-logging: &logging
     max-size: "10m"
     max-file: "5"
 
+# Neither the manager, SteamCMD nor the game needs any Linux capability or a way to gain privileges.
+x-hardening: &hardening
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
 services:
   manager:
-    build: .
+    build:
+      context: .
+      args:
+        # The manager's version for the image label. Keep it equal to package.json; CI checks it.
+        VERSION: "0.1.0"
     init: true
     restart: unless-stopped
     stop_grace_period: 90s
+    <<: *hardening
     # The game comes first on a shared machine: a quarter of the default CPU weight, and the first
     # process the kernel ends when memory runs out.
     cpu_shares: 512
@@ -30,6 +40,7 @@ services:
       QUERY_PORT: ${QUERY_PORT:-27016}
       TRUST_PROXY: ${TRUST_PROXY:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-}
+      ALLOW_PRIVATE_HOOKS: ${ALLOW_PRIVATE_HOOKS:-}
       TZ: ${TZ:-UTC}
     expose:
       # Manager UI. Publish it through a reverse proxy with HTTPS.
@@ -39,6 +50,9 @@ services:
       # The manager's own secrets: accounts and the session key. Only this service mounts it, so
       # the game process cannot read them.
       - secrets:/secrets
+      # SteamCMD and its saved Steam login. Only this service mounts it: the manager runs SteamCMD,
+      # so the game process must not be able to replace it.
+      - steam:/steam
 
   server:
     build: runner
@@ -47,8 +61,12 @@ services:
     # Longer than the whole shutdown of the runner: a minute for the manager's clean shutdown
     # through RCon, then SIGTERM, SIGKILL only after 10.5 minutes. Saving a large world takes time.
     stop_grace_period: 11m
+    <<: *hardening
     # Four times the default CPU weight: the game gets the CPU when backups or downloads want it too.
     cpu_shares: 4096
+    # No memory limit by default: what a DayZ server needs depends on the map, the mods and the
+    # players. To cap it, for instance on a machine that runs more than this:
+    # mem_limit: 12g
     logging: *logging
     # `docker compose down` stops the server first, while the manager is still there to shut the
     # game down cleanly through RCon. Recreating the manager does not touch this container.
@@ -66,3 +84,4 @@ services:
 volumes:
   data:
   secrets:
+  steam:

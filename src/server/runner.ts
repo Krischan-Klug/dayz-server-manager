@@ -4,9 +4,12 @@ import { messageOf } from '../shared/format.js';
 
 /** How a game process ended. Times are ISO strings from the runner's clock. */
 export interface GameExit {
+  /** Both null when the end is not known: the server container lost the process with itself */
   code: number | null;
   signal: string | null;
   at: string;
+  /** The `startedAt` of the run that ended: it names the run */
+  startedAt: string;
 }
 
 export interface RunnerStatus {
@@ -183,7 +186,7 @@ export class RunnerClient implements Runner {
       case 'line':
         return this.listener?.line(data.text ?? '', data.at);
       case 'exit':
-        return this.listener?.exit({ code: data.code, signal: data.signal, at: data.at });
+        return this.listener?.exit({ code: data.code, signal: data.signal, at: data.at, startedAt: data.startedAt });
       case 'stopping':
         return this.listener?.stopping();
     }

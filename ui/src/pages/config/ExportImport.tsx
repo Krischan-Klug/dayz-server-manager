@@ -3,12 +3,12 @@ import { formatBytes } from '../../../../src/shared/format';
 import type { ApplyRequest, ModListChange, PackagePreview, SettingChange } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
-import { Badge, Button, ButtonLink, Card, Check, CompareView, Empty, FormSection, Help, Loading, RetryBanner } from '../../components';
-import { Dialog, useConfirm } from '../../confirm';
+import { Badge, Button, ButtonLink, Card, Check, CompareView, Empty, FormSection, Help, Loaded, RetryBanner, StopNotice } from '../../components';
+import { CompareDialog, useConfirm } from '../../confirm';
 import { formatDateTime } from '../../format';
 import { DownloadIcon, HistoryIcon, PlusIcon, TransferIcon, UploadIcon } from '../../icons';
 import { useConfig } from '../../session';
-import { useServerOperation, useStatusOf } from '../../status';
+import { usePlayersOnline, useServerOperation, useStatusOf } from '../../status';
 
 /** Starts the download of a file the manager serves, like a click on a download link. */
 function download(url: string): void {
@@ -20,7 +20,8 @@ function download(url: string): void {
 
 export function ExportImport() {
   const server = useStatusOf(({ status }) => ({ busy: status?.busy ?? false, running: status?.state !== 'stopped' }));
-  const { data: packages, error: packagesError, reload: reloadPackages } = useLoad(api.packages);
+  const packages = useLoad(api.packages);
+  const reloadPackages = packages.reload;
   const { data: staged, error: stagedError, setData: setStaged, reload: reloadStaged } = useLoad(api.staged);
   const { reload: reloadConfig } = useConfig();
   const { run, pending } = useAction();
@@ -31,6 +32,7 @@ export function ExportImport() {
     void reloadConfig();
   });
   const confirm = useConfirm();
+  const online = usePlayersOnline();
   const fileInput = useRef<HTMLInputElement>(null);
   const busy = pending || operation.running || server.busy;
 
@@ -45,6 +47,21 @@ export function ExportImport() {
 
   const discard = async () => {
     if (await run(api.discardStaged)) setStaged({ preview: null });
+  };
+
+  const apply = async (selection: ApplyRequest) => {
+    const confirmed = await confirm({
+      title: 'Apply this package?',
+      message: (
+        <StopNotice online={online}>
+          {server.running ? 'The server stops, the changes listed are applied, and it starts again.' : 'The changes listed are applied.'} The
+          current config is kept in the history first.
+        </StopNotice>
+      ),
+      action: server.running ? 'Apply and restart' : 'Apply',
+      danger: server.running,
+    });
+    if (confirmed) void operation.start(() => api.applyStaged(selection), 'Package applied');
   };
 
   const remove = async (name: string) => {
@@ -91,7 +108,7 @@ export function ExportImport() {
             busy={busy}
             running={server.running}
             onDiscard={() => void discard()}
-            onApply={(selection) => void operation.start(() => api.applyStaged(selection), 'Package applied')}
+            onApply={(selection) => void apply(selection)}
           />
         ) : (
           !stagedError && <Empty>No package staged</Empty>
@@ -107,60 +124,57 @@ export function ExportImport() {
           </Button>
         }
       >
-        {packagesError && <RetryBanner error={packagesError} onRetry={() => void reloadPackages()} />}
-        {!packages ? (
-          !packagesError && <Loading />
-        ) : packages.length === 0 ? (
-          <Empty>No packages</Empty>
-        ) : (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Created</th>
-                  <th>Label</th>
-                  <th>From</th>
-                  <th>Mission</th>
-                  <th className="num">Mods</th>
-                  <th className="num">Size</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {packages.map(({ name, size, createdAt, manifest }) => (
-                  <tr key={name}>
-                    <td>{formatDateTime(createdAt)}</td>
-                    <td>
-                      <span className="row">
-                        {manifest?.label || '–'}
-                        {manifest?.automatic && (
-                          <Badge tone="muted" title="Made before an import; only the newest 30 are kept">
-                            Automatic
-                          </Badge>
-                        )}
-                      </span>
-                    </td>
-                    <td>{manifest?.instance ?? <span className="hint">Unknown</span>}</td>
-                    <td>{manifest?.mission ?? '–'}</td>
-                    <td className="num">{manifest?.mods.length ?? '–'}</td>
-                    <td className="num">{formatBytes(size)}</td>
-                    <td className="actions">
-                      <Button variant="ghost" disabled={busy} onClick={() => void stage(() => api.stagePackage(name))}>
-                        Preview
-                      </Button>
-                      <ButtonLink variant="ghost" icon={DownloadIcon} href={api.packageUrl(name)} download>
-                        Download
-                      </ButtonLink>
-                      <Button variant="ghost-danger" disabled={busy} onClick={() => void remove(name)}>
-                        Delete
-                      </Button>
-                    </td>
+        <Loaded state={packages} empty="No packages">
+          {(list) => (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Created</th>
+                    <th>Label</th>
+                    <th>From</th>
+                    <th>Mission</th>
+                    <th className="num">Mods</th>
+                    <th className="num">Size</th>
+                    <th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+                </thead>
+                <tbody>
+                  {list.map(({ name, size, createdAt, manifest }) => (
+                    <tr key={name}>
+                      <td>{formatDateTime(createdAt)}</td>
+                      <td>
+                        <span className="row">
+                          {manifest?.label || '–'}
+                          {manifest?.automatic && (
+                            <Badge tone="muted" title="Made before an import; only the newest 30 are kept">
+                              Automatic
+                            </Badge>
+                          )}
+                        </span>
+                      </td>
+                      <td>{manifest?.instance ?? <span className="hint">Unknown</span>}</td>
+                      <td>{manifest?.mission ?? '–'}</td>
+                      <td className="num">{manifest?.mods.length ?? '–'}</td>
+                      <td className="num">{formatBytes(size)}</td>
+                      <td className="actions">
+                        <Button variant="ghost" disabled={busy} onClick={() => void stage(() => api.stagePackage(name))}>
+                          Preview
+                        </Button>
+                        <ButtonLink variant="ghost" icon={DownloadIcon} href={api.packageUrl(name)} download>
+                          Download
+                        </ButtonLink>
+                        <Button variant="ghost-danger" disabled={busy} onClick={() => void remove(name)}>
+                          Delete
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Loaded>
       </Card>
     </div>
   );
@@ -211,7 +225,7 @@ function Preview({ preview, busy, running, onDiscard, onApply }: PreviewProps) {
       {unchanged ? (
         <Empty>No differences</Empty>
       ) : (
-        <div className="diff-groups">
+        <div className="stack tight">
           {mission && (
             <FormSection title="Mission">
               <p className="mono">
@@ -257,11 +271,11 @@ function Preview({ preview, busy, running, onDiscard, onApply }: PreviewProps) {
         <Button variant="ghost" disabled={busy} onClick={onDiscard}>
           Discard
         </Button>
-        <Button variant="primary" disabled={busy} onClick={() => onApply({ profiles: [...selected], keepWorld })}>
+        <Button variant={running ? 'danger' : 'primary'} disabled={busy} onClick={() => onApply({ profiles: [...selected], keepWorld })}>
           {running ? 'Apply and restart' : 'Apply'}
         </Button>
       </div>
-      {comparing && <CompareDialog path={comparing} onClose={() => setComparing(undefined)} />}
+      {comparing && <PackageCompare path={comparing} onClose={() => setComparing(undefined)} />}
     </>
   );
 }
@@ -365,7 +379,7 @@ function ProfileChoice({ profiles, selected, onChange, onCompare }: ProfileChoic
   };
 
   return (
-    <div className="profile-folders">
+    <div className="stack tight">
       {[...folders].map(([folder, files]) => {
         const count = files.filter((file) => selected.has(file)).length;
         return (
@@ -408,27 +422,11 @@ function CompareButton({ path, onCompare }: { path: string; onCompare: (path: st
   );
 }
 
-function CompareDialog({ path, onClose }: { path: string; onClose: () => void }) {
-  const { data: texts, error, reload } = useLoad(() => api.compareStaged(path), undefined, path);
-
+function PackageCompare({ path, onClose }: { path: string; onClose: () => void }) {
+  const texts = useLoad(() => api.compareStaged(path), undefined, path);
   return (
-    <Dialog title={<span className="mono">{path}</span>} wide onClose={onClose}>
-      <div className="compare-labels">
-        <span>Current</span>
-        <span>Package</span>
-      </div>
-      {texts ? (
-        <CompareView path={path} current={texts.current} next={texts.package} />
-      ) : error ? (
-        <RetryBanner error={error} onRetry={() => void reload()} />
-      ) : (
-        <Loading />
-      )}
-      <div className="row right">
-        <Button data-autofocus onClick={onClose}>
-          Close
-        </Button>
-      </div>
-    </Dialog>
+    <CompareDialog path={path} labels={['Current', 'Package']} onClose={onClose}>
+      <Loaded state={texts}>{({ current, package: next }) => <CompareView path={path} current={current} next={next} />}</Loaded>
+    </CompareDialog>
   );
 }

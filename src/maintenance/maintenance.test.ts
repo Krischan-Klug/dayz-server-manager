@@ -430,6 +430,9 @@ describe('Mod updates downloaded ahead', () => {
     maintenance.planManual(1);
     await advance(2);
     expect(server.restarts).toEqual([]);
+    // A manual action would wait for SteamCMD with the game down: refused until the download is done.
+    expect(() => maintenance.act('restart')).toThrow('being downloaded');
+    expect(() => maintenance.manual(async () => {})).toThrow('being downloaded');
 
     open();
     await settle();

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { Ban } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
-import { Button, Card, Empty, Loading, RetryBanner } from '../../components';
+import { Button, Card, Loaded } from '../../components';
 import { useConfirm } from '../../confirm';
 import { formatTimeLeft } from '../../format';
 import { BanIcon, PlusIcon } from '../../icons';
@@ -10,7 +10,8 @@ import { BanDialog } from './BanDialog';
 
 /** BattlEye's ban list; it works while the server is stopped too. */
 export function Bans() {
-  const { data: bans, error, reload } = useLoad(api.bans);
+  const bans = useLoad(api.bans);
+  const { reload } = bans;
   const { run, pending } = useAction();
   const confirm = useConfirm();
   const [adding, setAdding] = useState(false);
@@ -30,41 +31,38 @@ export function Bans() {
         </Button>
       }
     >
-      {error && <RetryBanner error={error} onRetry={() => void reload()} />}
-      {!bans ? (
-        !error && <Loading />
-      ) : bans.length === 0 ? (
-        <Empty>No bans</Empty>
-      ) : (
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>GUID or IP</th>
-                <th>Player</th>
-                <th>Time left</th>
-                <th>Reason</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {bans.map((ban) => (
-                <tr key={`${ban.index}-${ban.id}`}>
-                  <td className="mono">{ban.id}</td>
-                  <td>{ban.name ?? '–'}</td>
-                  <td>{formatTimeLeft(ban.minutesLeft)}</td>
-                  <td>{ban.reason || '–'}</td>
-                  <td className="actions">
-                    <Button variant="ghost" disabled={pending} onClick={() => void unban(ban)}>
-                      Unban
-                    </Button>
-                  </td>
+      <Loaded state={bans} empty="No bans">
+        {(list) => (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>GUID or IP</th>
+                  <th>Player</th>
+                  <th>Time left</th>
+                  <th>Reason</th>
+                  <th />
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+              </thead>
+              <tbody>
+                {list.map((ban) => (
+                  <tr key={`${ban.index}-${ban.id}`}>
+                    <td className="mono">{ban.id}</td>
+                    <td>{ban.name ?? '–'}</td>
+                    <td>{formatTimeLeft(ban.minutesLeft)}</td>
+                    <td>{ban.reason || '–'}</td>
+                    <td className="actions">
+                      <Button variant="ghost" disabled={pending} onClick={() => void unban(ban)}>
+                        Unban
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Loaded>
       {adding && <BanDialog onClose={() => setAdding(false)} onBanned={() => void reload()} />}
     </Card>
   );

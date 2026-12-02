@@ -40,7 +40,7 @@ const log = new LogBus();
 log.redact(() => [...Object.values(env.secrets), ...secrets.redactable()]);
 const logManager = (text: string) => log.push('manager', text);
 
-const store = new ConfigStore(env.instanceFile, path.join(env.contentDir, 'content.yaml'));
+const store = new ConfigStore(env.instanceFile, path.join(env.contentDir, 'content.yaml'), logManager);
 const events = new EventLog(env.eventsFile, logManager);
 
 const files = new ConfigFiles(env.serverDir, () => store.load().content.mission);
@@ -49,7 +49,7 @@ for (const mission of files.putBackMission()) logManager(`Mission folder ${missi
 const steam = new SteamCmd(
   {
     dir: env.steamcmdDir,
-    homeDir: env.homeDir,
+    homeDir: env.steamHomeDir,
     serverDir: env.serverDir,
     credentials: () => ({ username: secrets.values.steamUsername, password: secrets.values.steamPassword }),
     keepMission: (task) => files.keepMission(task),
@@ -176,7 +176,13 @@ const messages = new ScheduledMessages({
 });
 const app = buildApp({
   uiDir: env.uiDir,
-  auth: new Auth({ keyFile: env.sessionKeyFile, envPassword: env.secrets.uiPassword, users }),
+  auth: new Auth({
+    keyFile: env.sessionKeyFile,
+    envPassword: env.secrets.uiPassword,
+    users,
+    setupOpen: () => !secrets.isSetUp && !users.hasBuiltIn,
+    log: logManager,
+  }),
   users,
   trustProxy: env.trustProxy,
   secureCookies: env.secureCookies,
@@ -197,6 +203,8 @@ const app = buildApp({
   log,
   logFiles: new LogFiles(env.serverDir, () => controller.runStatus().startedAt),
   metrics,
+  version,
+  allowPrivateHooks: env.allowPrivateHooks,
 });
 
 let shuttingDown = false;

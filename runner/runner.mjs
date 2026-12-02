@@ -5,11 +5,12 @@
  * restarting the manager leaves the game running.
  *
  * HTTP API, every request with `Authorization: Bearer <token>` (token in `/data/runner-token`):
- *   GET  /status              { running, pid, startedAt, exit: { code, signal, at } | null, stopping }
+ *   GET  /status              { running, pid, startedAt, exit: { code, signal, at, startedAt } | null, stopping }
  *   POST /start { args }      starts /data/server/DayZServer; 409 when it is running
  *   POST /stop  { signal }    sends SIGTERM or SIGKILL; 409 when it is not running
- *   GET  /events?after=<id>   Server-Sent Events `line` { text, at }, `exit` { code, signal, at }
- *                             and `stopping`, numbered. Events after `id` are replayed from a ring
+ *   GET  /events?after=<id>   Server-Sent Events `line` { text, at }, `exit` { code, signal, at,
+ *                             startedAt } and `stopping`, numbered. An exit names its run by the
+ *                             `startedAt` that run had. Events after `id` are replayed from a ring
  *                             of the last 2000 first.
  *   GET  /stats               { cpu, memory, memoryTotal } of the game process: cpu in percent
  *                             of one core over the last 5 s, memory resident bytes, both null while
@@ -46,7 +47,7 @@ const CLOCK_TICKS = 100;
 /** cgroup v2, then v1; a limit that is not set reads `max` or a huge number. */
 const MEMORY_LIMITS = ['/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes'];
 
-/** @typedef {{ code: number | null, signal: string | null, at: string }} Exit */
+/** @typedef {{ code: number | null, signal: string | null, at: string, startedAt: string }} Exit */
 /** @typedef {{ id: number, event: 'line' | 'exit' | 'stopping', data: object }} RunnerEvent */
 /** @typedef {{ command: string, args: string[] }} Launch */
 
@@ -242,9 +243,10 @@ export function createRunner({ dataDir = DATA_DIR, launch, graceMs = GRACE_MS, k
     }
     exited = new Promise((resolve) =>
       process_.once('exit', (code, signal) => {
+        // The run's start time names the run: an exit time could equal the next run's start time.
+        lastExit = { code, signal, at: new Date().toISOString(), startedAt: /** @type {string} */ (startedAt) };
         child = undefined;
         startedAt = null;
-        lastExit = { code, signal, at: new Date().toISOString() };
         log(`Server exited (${signal ?? `code ${code}`})`);
         emit('exit', lastExit);
         resolve(undefined);

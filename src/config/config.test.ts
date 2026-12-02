@@ -9,7 +9,7 @@ import { ConfigStore, readContent } from './store.js';
 const { at, put, text, exists } = testFolder();
 
 describe('ConfigStore', () => {
-  const store = () => new ConfigStore(at('instance.yaml'), at('content/content.yaml'));
+  const store = () => new ConfigStore(at('instance.yaml'), at('content/content.yaml'), () => {});
 
   it('creates both files from the defaults on first use', () => {
     expect(store().load()).toMatchObject({ instance: DEFAULT_INSTANCE, content: DEFAULT_CONTENT });
@@ -40,6 +40,16 @@ describe('ConfigStore', () => {
     expect(() => store().saveContent({ ...DEFAULT_CONTENT, mods: [{ id: 'abc', name: 'x' }] })).toThrow();
   });
 
+  it('refuses what the UI refuses: mods twice, entries the manager writes, line breaks in serverDZ.cfg values', () => {
+    const saved = (content: object) => () => store().saveContent({ ...DEFAULT_CONTENT, ...content });
+    expect(saved({ mods: [{ id: '1', name: 'a' }], serverMods: [{ id: '1', name: 'b' }] })).toThrow('Workshop id 1');
+    expect(saved({ mods: [{ id: '1', name: 'a' }, { id: '2', name: 'a' }] })).toThrow('folder name a');
+    expect(saved({ settings: { Hostname: 'x' } })).toThrow('Hostname is written by the manager');
+    expect(saved({ settings: { motd: 'a', MOTD: 'b' } })).toThrow('MOTD is set twice');
+    expect(saved({ settings: { motd: ['a', 'b\nclass Missions {};'] } })).toThrow('line breaks');
+    expect(() => store().saveInstance({ ...DEFAULT_INSTANCE, name: 'a\nb' })).toThrow('Line breaks');
+  });
+
   it('fills missing keys and drops unknown ones at every level when reading, but saves only valid settings', () => {
     put('instance.yaml', 'name: Nested\nrestart: { times: ["06:00"], retired: 1 }\nmessages: { recurring: [{ text: Hi, everyMinutes: 5, enabled: true, colour: red }] }\n');
     const { instance } = store().load();
@@ -55,6 +65,37 @@ describe('ConfigStore', () => {
     expect(config.load().instance.restart.times).toEqual(DEFAULT_INSTANCE.restart.times);
     put('instance.yaml', 'name: Edited by hand\n');
     expect(config.load().instance.name).toBe('Edited by hand');
+  });
+
+  it('goes on with the last valid version of a file broken on disk, says so once, and names the problem to the config page', () => {
+    const logs: string[] = [];
+    const config = new ConfigStore(at('instance.yaml'), at('content/content.yaml'), (line) => logs.push(line));
+    put('instance.yaml', 'name: Good\n');
+    expect(config.load().instance.name).toBe('Good');
+
+    put('instance.yaml', 'name: Good\nmaxPlayers: 500\n');
+    expect(config.load().instance.name).toBe('Good');
+    expect(config.load().instance.maxPlayers).toBe(DEFAULT_INSTANCE.maxPlayers);
+    expect(logs).toEqual([expect.stringMatching(/^instance\.yaml is not valid: maxPlayers: .+ Its last valid version is used until it is fixed\.$/)]);
+    expect(() => config.loadExact()).toThrow(expect.objectContaining({ status: 422, message: expect.stringMatching(/^instance\.yaml is not valid: maxPlayers/) }));
+    // A save based on the version shown before is stale now.
+    expect(() => config.saveInstance(config.load().instance, config.load().revisions.instance)).toThrow(expect.objectContaining({ status: 409 }));
+
+    put('instance.yaml', 'name: Fixed\n');
+    expect(config.loadExact().instance.name).toBe('Fixed');
+    // Without any valid version yet, there is nothing to go on with.
+    put('content/content.yaml', 'mission: [broken');
+    expect(() => new ConfigStore(at('instance.yaml'), at('content/content.yaml'), () => {}).load()).toThrow('content.yaml is not valid');
+  });
+
+  it('reads a file again after a change that keeps its size and modification time', () => {
+    const config = store();
+    put('instance.yaml', 'name: AAAA\n');
+    const { mtime } = fs.statSync(at('instance.yaml'));
+    expect(config.load().instance.name).toBe('AAAA');
+    fs.writeFileSync(at('instance.yaml'), 'name: BBBB\n');
+    fs.utimesSync(at('instance.yaml'), mtime, mtime);
+    expect(config.load().instance.name).toBe('BBBB');
   });
 
   it('ignores keys of content.yaml it does not know, but still validates known ones', () => {
@@ -93,11 +134,35 @@ describe('ConfigFiles', () => {
 
     // A file a mod writes at runtime is read as it is.
     put('install/mpmissions/m/expansion/settings/General.json', '{"v":2,"upgraded":true}');
-    expect(files().read('mpmissions/m/expansion/settings/General.json')).toBe('{"v":2,"upgraded":true}');
+    expect(files().read('mpmissions/m/expansion/settings/General.json').content).toBe('{"v":2,"upgraded":true}');
     expect(files().text('mpmissions/m/expansion/settings/General.json')).toBe('{"v":2,"upgraded":true}');
     // Other missions only as reference.
     expect(files().text('mpmissions/other/types.xml')).toBe('another mission');
     expect(() => files().write('mpmissions/other/types.xml', 'x')).toThrow();
+  });
+
+  it('saves a person\'s edit only over the version it was based on, and creates only what does not exist', () => {
+    put('install/mpmissions/m/types.xml', 'v1');
+    const { revision } = files().read('mpmissions/m/types.xml');
+    // A mod or another person changes the file meanwhile.
+    put('install/mpmissions/m/types.xml', 'v2 by a mod');
+    expect(() => files().write('mpmissions/m/types.xml', 'mine', revision)).toThrow(expect.objectContaining({ status: 409, details: { stale: true } }));
+    expect(text('install/mpmissions/m/types.xml')).toBe('v2 by a mod');
+
+    const current = files().read('mpmissions/m/types.xml').revision;
+    const saved = files().write('mpmissions/m/types.xml', 'mine', current);
+    expect(files().read('mpmissions/m/types.xml')).toEqual({ content: 'mine', revision: saved });
+
+    expect(() => files().write('mpmissions/m/types.xml', 'new', null)).toThrow('already exists');
+    files().write('mpmissions/m/db/new.xml', 'new', null);
+    expect(text('install/mpmissions/m/db/new.xml')).toBe('new');
+    expect(() => files().write('mpmissions/m/gone.xml', 'x', saved)).toThrow(expect.objectContaining({ status: 409 }));
+  });
+
+  it('hides what an interrupted atomic write leaves behind', () => {
+    put('install/mpmissions/m/types.xml', 'v1');
+    put('install/mpmissions/m/types.xml.0123456789ab.tmp', 'half');
+    expect(files().list().map((file) => file.path)).toEqual(['mpmissions/m/types.xml']);
   });
 
   it('reads, writes and deletes profiles/ files on the server', () => {
@@ -118,6 +183,7 @@ describe('ConfigFiles', () => {
     put('install/profiles/DayZServer_x64.RPT', 'noise');
     put('install/mpmissions/m/storage_1/players.db', 'db');
     put('install/mpmissions/m/init.c', '');
+    put('install/profiles/Mod/loader.dll', 'native code is never config');
     expect(files().list().map((file) => file.path)).toEqual(['mpmissions/m/init.c']);
     expect(() => files().read('profiles/server.log')).toThrow();
     expect(() => files().write('mpmissions/m/storage_1/x.json', '{}')).toThrow();
@@ -214,7 +280,7 @@ describe('ConfigFiles', () => {
     fs.mkdirSync(at('install/mpmissions/m'), { recursive: true });
     fs.symlinkSync(at('outside'), at('install/mpmissions/m/db'), 'junction');
 
-    expect(files().read('profiles/real.json')).toBe('{}');
+    expect(files().read('profiles/real.json').content).toBe('{}');
     expect(() => files().read('profiles/link/secret.json')).toThrow('symbolic links are not followed');
     expect(() => files().write('profiles/link/secret.json', '{}')).toThrow('symbolic links are not followed');
     expect(() => files().write('profiles/link/new/file.json', '{}')).toThrow('symbolic links are not followed');

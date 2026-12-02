@@ -3,11 +3,11 @@ import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { ArchiveFolder, extract, originFields, receive, tar } from './archives.js';
+import { ArchiveDir, extract, originFields, receive, tar } from './archives.js';
 import { writeAtomic } from './atomic.js';
-import type { ConfigFiles } from './config/files.js';
-import type { ModRef } from './config/schema.js';
-import { readContent } from './config/store.js';
+import { isNativeCode, type ConfigFiles } from './config/files.js';
+import { contentSchema, type ModRef } from './config/schema.js';
+import { problemOf, readContent } from './config/store.js';
 import { HttpError } from './errors.js';
 import type { RecordEvent } from './events.js';
 import type { Downtime } from './server/controller.js';
@@ -48,7 +48,7 @@ function allows(entry: string, type: 'file' | 'directory'): boolean {
   if (entry === SETTINGS) return type === 'file';
   const parts = entry.split('/');
   const [top, area] = parts;
-  if (top !== FILES) return false;
+  if (top !== FILES || (type === 'file' && isNativeCode(entry))) return false;
   if (area === undefined) return type === 'directory';
   // Files only inside profiles/ and inside a mission folder.
   if (area === 'profiles') return parts.length > 2 || type === 'directory';
@@ -101,7 +101,10 @@ interface PackagesOptions {
  * The same format serves as export, as import and as the local history. Bringing a package in is
  * always two steps: stage it to see what would change, then apply or discard it.
  */
-export class Packages extends ArchiveFolder<PackageManifest> {
+export class Packages extends ArchiveDir<PackageManifest> {
+  /** Staging or importing in progress: the staged package must not change meanwhile */
+  private busy: 'staging' | 'importing' | null = null;
+
   constructor(private readonly options: PackagesOptions) {
     super(options.dir, { manifest: MANIFEST, parse: (value) => manifestSchema.parse(value), allows, maxUnpackedBytes: MAX_UNPACKED_BYTES });
   }
@@ -112,7 +115,7 @@ export class Packages extends ArchiveFolder<PackageManifest> {
   }
 
   private async save(label: string, automatic: boolean): Promise<ConfigPackage> {
-    const work = this.archives.tempDir();
+    const work = this.workDir();
     try {
       const manifest: PackageManifest = {
         format: 1,
@@ -127,8 +130,8 @@ export class Packages extends ArchiveFolder<PackageManifest> {
       if (fs.existsSync(settings)) fs.copyFileSync(settings, path.join(work, SETTINGS));
       this.options.files.copyInto(path.join(work, FILES));
       const entries = [MANIFEST, SETTINGS, FILES].filter((entry) => fs.existsSync(path.join(work, entry)));
-      const created = await this.archives.create(label, (file) => tar('-czf', file, ['-C', work, ...entries]));
-      await this.archives.prune(KEEP_AUTOMATIC, (archive) => archive.manifest?.automatic === true);
+      const created = await this.addArchive(label, (file) => tar('-czf', file, ['-C', work, ...entries]));
+      await this.pruneArchives(KEEP_AUTOMATIC, (archive) => archive.manifest?.automatic === true);
       return created;
     } finally {
       fs.rmSync(work, { recursive: true, force: true });
@@ -137,23 +140,33 @@ export class Packages extends ArchiveFolder<PackageManifest> {
 
   /** Unpacks a package next to the content, after checking every entry, and reports what applying it would change. */
   async stage(archiveFile: string): Promise<PackagePreview> {
-    this.discard();
+    this.ensureIdle();
+    this.busy = 'staging';
     try {
-      const { manifest, entries } = await this.archives.validate(archiveFile);
-      if (!manifest) throw new Error(`${MANIFEST} is missing`);
-      if (!entries.includes(SETTINGS)) throw new Error(`${SETTINGS} is missing`);
-      fs.mkdirSync(this.options.stagingDir, { recursive: true });
-      await extract(archiveFile, this.options.stagingDir);
-      readSettings(this.options.stagingDir);
-    } catch (error) {
-      this.discard();
-      throw new HttpError(400, `Not a valid config package: ${messageOf(error)}`);
+      this.clear();
+      try {
+        const { manifest, entries } = await this.validate(archiveFile);
+        if (!manifest) throw new Error(`${MANIFEST} is missing`);
+        if (!entries.includes(SETTINGS)) throw new Error(`${SETTINGS} is missing`);
+        fs.mkdirSync(this.options.stagingDir, { recursive: true });
+        await extract(archiveFile, this.options.stagingDir);
+        // Read tolerantly like the live file, then held to what a save accepts.
+        const settings = contentSchema.safeParse(readSettings(this.options.stagingDir));
+        if (!settings.success) throw new Error(problemOf(SETTINGS, settings.error));
+      } catch (error) {
+        this.clear();
+        throw new HttpError(400, `Not a valid config package: ${messageOf(error)}`);
+      }
+      return this.preview()!;
+    } finally {
+      this.busy = null;
     }
-    return this.preview()!;
   }
 
   async stageUpload(stream: Readable): Promise<PackagePreview> {
-    const work = this.archives.tempDir();
+    // Before a large upload is received, not only after.
+    this.ensureIdle();
+    const work = this.workDir();
     try {
       const upload = path.join(work, 'upload.tar.gz');
       await receive(stream, upload, MAX_UPLOAD_BYTES);
@@ -190,34 +203,63 @@ export class Packages extends ArchiveFolder<PackageManifest> {
    * Takes over the staged package as one operation: the game is stopped when it runs, the current
    * configuration is saved to the history, the package applied and the game started again. Mission
    * files and settings are taken as a whole, of profiles/ only the chosen files. Throws at once
-   * when the selection does not fit the package.
+   * when the selection does not fit the package. Until it is done, the staged package cannot be
+   * replaced or discarded, so what is applied is what this preview showed.
    */
   apply({ profiles, keepWorld }: ApplyRequest, server: Downtime): Promise<void> {
-    const preview = this.preview();
-    if (!preview) throw new HttpError(409, 'No package is staged');
-    const offered = new Set([...preview.profiles.added, ...preview.profiles.changed]);
-    const unknown = profiles.find((file) => !offered.has(file));
-    if (unknown) throw new HttpError(400, `${unknown}: not a profiles/ file of this package`);
+    this.ensureIdle();
+    this.busy = 'importing';
+    let started = false;
+    try {
+      const preview = this.preview();
+      if (!preview) throw new HttpError(409, 'No package is staged');
+      const offered = new Set([...preview.profiles.added, ...preview.profiles.changed]);
+      const unknown = profiles.find((file) => !offered.has(file));
+      if (unknown) throw new HttpError(400, `${unknown}: not a profiles/ file of this package`);
 
-    return server.whileStopped('Applying config package', async () => {
-      const { stagingDir, contentDir, serverDir, files } = this.options;
-      await this.save('before-import', true);
-      files.restore(path.join(stagingDir, FILES), readSettings(stagingDir).mission, profiles);
-      writeAtomic(path.join(contentDir, SETTINGS), fs.readFileSync(path.join(stagingDir, SETTINGS), 'utf8'));
-      const moved = keepWorld && preview.mission?.sameMap === true && moveWorld(serverDir, preview.mission.from, preview.mission.to);
-      this.discard();
+      started = true;
+      return server
+        .whileStopped('Applying config package', async (changing) => {
+          const { stagingDir, contentDir, serverDir, files } = this.options;
+          try {
+            await this.save('before-import', true);
+            changing();
+            files.restore(path.join(stagingDir, FILES), readSettings(stagingDir).mission, profiles);
+            writeAtomic(path.join(contentDir, SETTINGS), fs.readFileSync(path.join(stagingDir, SETTINGS), 'utf8'));
+          } catch (error) {
+            this.options.record('operation-failed', `Config package import failed: ${messageOf(error)}`);
+            throw error;
+          }
+          const moved = keepWorld && preview.mission?.sameMap === true && moveWorld(serverDir, preview.mission.from, preview.mission.to);
+          this.clear();
 
-      const { manifest } = preview;
-      const label = manifest.label ? ` "${manifest.label}"` : '';
-      this.options.record('imported', `Config package${label} from ${manifest.instance} imported${moved ? `, world moved to ${preview.mission!.to}` : ''}`);
-    });
+          const { manifest } = preview;
+          const label = manifest.label ? ` "${manifest.label}"` : '';
+          this.options.record('imported', `Config package${label} from ${manifest.instance} imported${moved ? `, world moved to ${preview.mission!.to}` : ''}`);
+        })
+        .finally(() => (this.busy = null));
+    } finally {
+      if (!started) this.busy = null;
+    }
+  }
+
+  /** Drops the staged package. */
+  discard(): void {
+    this.ensureIdle();
+    this.clear();
+  }
+
+  /** Refuses while a package is being staged or imported. */
+  private ensureIdle(): void {
+    if (this.busy === 'importing') throw new HttpError(409, 'The staged config package is being imported; try again once that is done');
+    if (this.busy === 'staging') throw new HttpError(409, 'A config package is being staged; try again in a moment');
   }
 
   private staged(): boolean {
     return fs.existsSync(path.join(this.options.stagingDir, SETTINGS));
   }
 
-  discard(): void {
+  private clear(): void {
     fs.rmSync(this.options.stagingDir, { recursive: true, force: true });
   }
 }

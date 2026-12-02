@@ -65,15 +65,11 @@ function RestartTimes() {
       title="Restarts"
       icon={RestartIcon}
       className="settings"
-      dirty={form.dirty}
-      invalid={form.invalid}
-      pending={form.pending}
-      onSave={form.save}
-      onDiscard={form.discard}
+      {...form.props}
     >
       <FormSection title="Times" help="Local time of the server. A time is skipped when the server started less than 30 minutes before it.">
         {times.length === 0 && <p className="hint">No scheduled restarts</p>}
-        <ul className="time-list bare-list">
+        <ul className="time-list stack tight bare-list">
           {times.map((time, index) => (
             <li key={index}>
               <input
@@ -162,11 +158,7 @@ function Recovery() {
       title="Recovery"
       icon={LiveIcon}
       className="settings"
-      dirty={form.dirty}
-      invalid={form.invalid}
-      pending={form.pending}
-      onSave={form.save}
-      onDiscard={form.discard}
+      {...form.props}
     >
       <FormSection
         title="Frozen server"
@@ -212,11 +204,7 @@ export function Updates() {
       title="Updates"
       icon={DownloadIcon}
       className="settings"
-      dirty={form.dirty}
-      invalid={form.invalid}
-      pending={form.pending}
-      onSave={form.save}
-      onDiscard={form.discard}
+      {...form.props}
     >
       <FormSection title="Install automatically" help="Installed at every start, and a new release plans a restart. Otherwise updates are only reported.">
         <Toggle label="Game updates" checked={draft.game} onChange={(game) => patch({ game })} />
@@ -282,11 +270,7 @@ function BackupsAndLogFiles() {
       title="Backups and logs"
       icon={BackupsIcon}
       className="settings"
-      dirty={form.dirty}
-      invalid={form.invalid}
-      pending={form.pending}
-      onSave={form.save}
-      onDiscard={form.discard}
+      {...form.props}
     >
       <FormSection title="World backups">
         <Toggle label="Back up on every planned restart" checked={draft.onRestart} onChange={(onRestart) => patch({ onRestart })} />

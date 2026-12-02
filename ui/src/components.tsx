@@ -235,11 +235,14 @@ interface FieldProps {
   children: ReactNode;
 }
 
-/** A label above its control, with optional help and an error line. */
+type ControlProps = { id?: string; 'aria-invalid'?: boolean; 'aria-describedby'?: string };
+
+/** A label above its control, with optional help and an error line that the control is described by. */
 export function Field({ label, help, error, width, children }: FieldProps) {
   const generated = useId();
-  const control = isValidElement<{ id?: string }>(children) ? (children as ReactElement<{ id?: string; 'aria-invalid'?: boolean }>) : null;
+  const control = isValidElement<ControlProps>(children) ? (children as ReactElement<ControlProps>) : null;
   const id = control?.props.id ?? generated;
+  const errorId = `${id}-error`;
 
   return (
     <div className={classes('field', width && `w-${width}`)}>
@@ -247,8 +250,14 @@ export function Field({ label, help, error, width, children }: FieldProps) {
         <label htmlFor={id}>{label}</label>
         {help && <Help topic={label}>{help}</Help>}
       </span>
-      {control ? cloneElement(control, { id, 'aria-invalid': error ? true : undefined }) : children}
-      {error && <span className="field-error">{error}</span>}
+      {control
+        ? cloneElement(control, { id, 'aria-invalid': error ? true : undefined, 'aria-describedby': error ? errorId : undefined })
+        : children}
+      {error && (
+        <span id={errorId} className="field-error">
+          {error}
+        </span>
+      )}
     </div>
   );
 }
@@ -260,6 +269,7 @@ export function Fields({ children }: { children: ReactNode }) {
 
 interface NumberInputProps {
   id?: string;
+  'aria-describedby'?: string;
   /** As typed, so an empty or half-typed value stays in the field */
   value: string;
   onChange: (text: string) => void;
@@ -387,6 +397,38 @@ export function RetryBanner({ error, onRetry }: { error: string; onRetry: () => 
 
 export function Empty({ children }: { children: ReactNode }) {
   return <p className="empty">{children}</p>;
+}
+
+interface LoadedProps<T> {
+  /** What `useLoad` returns */
+  state: { data: T | undefined; error: string | undefined; reload: () => Promise<void> };
+  /** Shown instead of `children` for an empty list */
+  empty?: ReactNode;
+  children: (data: T) => ReactNode;
+}
+
+/** Loaded data, with its failure and a retry above it, a loading line before it and the empty state of a list. */
+export function Loaded<T>({ state: { data, error, reload }, empty, children }: LoadedProps<T>) {
+  let content: ReactNode;
+  if (data === undefined) content = !error && <Loading />;
+  else if (empty !== undefined && Array.isArray(data) && data.length === 0) content = <Empty>{empty}</Empty>;
+  else content = children(data);
+  return (
+    <>
+      {error && <RetryBanner error={error} onRetry={() => void reload()} />}
+      {content}
+    </>
+  );
+}
+
+/** The message of a confirmation that stops the server: what happens, then who is online (`usePlayersOnline`). */
+export function StopNotice({ online, children }: { online: string | undefined; children: ReactNode }) {
+  return (
+    <>
+      <p>{children}</p>
+      {online && <p className="warn-text">{online}</p>}
+    </>
+  );
 }
 
 /** In place of a page or section the user's role does not allow, reached by its address. */

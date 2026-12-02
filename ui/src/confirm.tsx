@@ -18,6 +18,8 @@ interface PromptRequest extends ConfirmRequest {
   placeholder?: string;
   /** The field must not be empty */
   required?: boolean;
+  /** What is wrong with the trimmed text, shown at the field; the action waits for it */
+  problem?: (text: string) => string | undefined;
 }
 
 type Confirm = (request: ConfirmRequest) => Promise<boolean>;
@@ -93,6 +95,12 @@ interface DialogProps {
   children: ReactNode;
 }
 
+/** Whether a pointer event lies outside the dialog's box, on its backdrop. */
+const outside = (dialog: HTMLDialogElement, event: { clientX: number; clientY: number }) => {
+  const box = dialog.getBoundingClientRect();
+  return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+};
+
 /**
  * A native modal dialog: the page behind it is inert, Escape or a click outside closes it, focus
  * returns afterwards. The element marked `data-autofocus` gets the focus.
@@ -100,6 +108,8 @@ interface DialogProps {
 export function Dialog({ title, wide, onClose, children }: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  /** The press of the current click began on the backdrop, not inside the dialog */
+  const pressedOutside = useRef(false);
 
   useLayoutEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -117,11 +127,46 @@ export function Dialog({ title, wide, onClose, children }: DialogProps) {
         event.preventDefault();
         onClose();
       }}
-      onClick={(event) => event.target === dialog.current && onClose()}
+      // A click in the dialog's padding also targets the dialog itself, and a text selection that
+      // ends outside reports a click there: only a press and release both on the backdrop close it.
+      onPointerDown={(event) => {
+        pressedOutside.current = event.target === dialog.current && outside(dialog.current, event);
+      }}
+      onClick={(event) => {
+        if (pressedOutside.current && event.target === dialog.current && outside(dialog.current, event)) onClose();
+        pressedOutside.current = false;
+      }}
     >
       <h2 id={titleId}>{title}</h2>
       {children}
     </dialog>
+  );
+}
+
+interface CompareDialogProps {
+  path: string;
+  /** What the left and the right side are, e.g. "On disk" and "Yours" */
+  labels: [string, string];
+  onClose: () => void;
+  /** The `CompareView`, or its loading state */
+  children: ReactNode;
+}
+
+/** Two versions of a file side by side in a wide dialog. */
+export function CompareDialog({ path, labels, onClose, children }: CompareDialogProps) {
+  return (
+    <Dialog title={<span className="mono">{path}</span>} wide onClose={onClose}>
+      <div className="compare-labels">
+        <span>{labels[0]}</span>
+        <span>{labels[1]}</span>
+      </div>
+      {children}
+      <div className="row right">
+        <Button data-autofocus onClick={onClose}>
+          Close
+        </Button>
+      </div>
+    </Dialog>
   );
 }
 
@@ -145,22 +190,24 @@ function ConfirmDialog({ request, onClose }: { request: ConfirmRequest; onClose:
 function PromptDialog({ request, onClose }: { request: PromptRequest; onClose: (answer: string | null) => void }) {
   const [text, setText] = useState(request.initial ?? '');
   const empty = request.required === true && text.trim() === '';
+  const problem = request.problem?.(text.trim());
+  const blocked = empty || problem !== undefined;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!empty) onClose(text.trim());
+    if (!blocked) onClose(text.trim());
   };
 
   return (
     <Dialog title={request.title} onClose={() => onClose(null)}>
       {request.message && <div className="dialog-message">{request.message}</div>}
       <form className="stack" onSubmit={submit}>
-        <Field label={request.label} help={request.help}>
+        <Field label={request.label} help={request.help} error={problem}>
           <input data-autofocus autoComplete="off" placeholder={request.placeholder} value={text} onChange={(event) => setText(event.target.value)} />
         </Field>
         <div className="row right">
           <Button onClick={() => onClose(null)}>Cancel</Button>
-          <Button type="submit" variant={request.danger ? 'danger' : 'primary'} disabled={empty}>
+          <Button type="submit" variant={request.danger ? 'danger' : 'primary'} disabled={blocked}>
             {request.action}
           </Button>
         </div>

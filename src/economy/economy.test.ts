@@ -34,6 +34,49 @@ describe('cfgeconomycore', () => {
     expect(writeCeFolders(next, parseCeFolders(next))).toBe(next);
   });
 
+  /** The file without its `<ce>` blocks and the line ends: what must stay byte for byte. */
+  const rest = (xml: string) => xml.replace(/^[ \t]*<ce folder="[^"]*">.*?<\/ce>\r?\n/gms, '');
+
+  it('keeps commented-out blocks and everything else in the file as it is', () => {
+    const next = writeCeFolders(CORE, [{ folder: 'extra', files: [] }, { folder: 'misc', files: [{ name: 'a.xml', type: 'types' }] }]);
+    expect(next).toContain('<!-- <ce folder="disabled"><file name="x.xml" type="types" /></ce> -->');
+    expect(rest(next)).toBe(rest(CORE));
+    expect(parseCeFolders(next)).toEqual([{ folder: 'misc', files: [{ name: 'a.xml', type: 'types' }] }]);
+  });
+
+  it('never pairs a block opened in a comment with a closing tag outside it', () => {
+    const core = '<economycore>\n\t<!-- disabled: <ce folder="old"> -->\n\t<ce folder="x">\n\t\t<file name="b.xml" type="types" />\n\t</ce>\n</economycore>\n';
+    expect(parseCeFolders(core)).toEqual([{ folder: 'x', files: [{ name: 'b.xml', type: 'types' }] }]);
+    const next = writeCeFolders(core, [{ folder: 'x', files: [{ name: 'b.xml', type: 'types' }, { name: 'c.xml', type: 'events' }] }]);
+    expect(next).toBe(
+      '<economycore>\n\t<!-- disabled: <ce folder="old"> -->\n\t<ce folder="x">\n\t\t<file name="b.xml" type="types" />\n\t\t<file name="c.xml" type="events" />\n\t</ce>\n</economycore>\n',
+    );
+  });
+
+  it('keeps CRLF line ends', () => {
+    const core = CORE.replaceAll('\n', '\r\n');
+    const next = writeCeFolders(core, parseCeFolders(core));
+    expect(next).toBe(core);
+    expect(writeCeFolders(core, [{ folder: 'misc', files: [{ name: 'a.xml', type: 'types' }] }])).not.toMatch(/[^\r]\n/);
+  });
+
+  it('refuses to rewrite a block it cannot write back as it was', () => {
+    const blocks = [
+      `<ce folder='extra'><file name="Cars.xml" type="types" /></ce>`,
+      `<ce folder="extra"><file name='Cars.xml' type="types" /></ce>`,
+      `<ce folder="extra" mod="x"><file name="Cars.xml" type="types" /></ce>`,
+      `<ce folder="extra"><!-- cars --><file name="Cars.xml" type="types" /></ce>`,
+    ];
+    for (const block of blocks) {
+      const core = `<economycore>\n\t${block}\n</economycore>\n`;
+      expect(() => writeCeFolders(core, parseCeFolders(core))).toThrow('cannot keep');
+    }
+  });
+
+  it('refuses a result that is no valid XML', () => {
+    expect(() => writeCeFolders('<economycore>\n<classes>\n</economycore>\n', [])).toThrow('would not be valid XML');
+  });
+
   it('recognises what a file is by its root element', () => {
     expect(fileKind('<?xml version="1.0"?><!-- c --><types></types>')).toEqual({ type: 'types' });
     expect(fileKind('<variables></variables>')).toEqual({ type: 'globals' });

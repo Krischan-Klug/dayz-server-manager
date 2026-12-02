@@ -1,6 +1,6 @@
 # Architecture
 
-How one instance is built: two containers, two volumes, the files of an instance and the event
+How one instance is built: two containers, three volumes, the files of an instance and the event
 source. The images contain no server content: mission, mods and config files are data of the
 instance and live in its volume.
 
@@ -8,7 +8,7 @@ instance and live in its volume.
 
 | Service | Role |
 | --- | --- |
-| `manager` | Web UI and API, configuration, SteamCMD, schedule, backups, RCon. The only service that mounts the secrets volume. |
+| `manager` | Web UI and API, configuration, SteamCMD, schedule, backups, RCon. The only service that mounts the secrets and Steam volumes. |
 | `server` | The runner (`runner/runner.mjs`): a small script whose only job is to own the `DayZServer` process. It publishes the game ports. |
 
 The manager starts and stops the game through the runner's HTTP API on port 8090. It is reachable
@@ -37,17 +37,22 @@ port right after `SERVER_PORTS`.
 
 ## Volumes and files
 
-Everything an instance owns lives in its data volume, mounted at `/data` in both containers. The
-manager's secrets live in a second volume, `/secrets`, that only the `manager` service mounts, so
-the game process, which runs mods and their scripts, cannot read them. Nothing in `/secrets` is
-ever exported or sent to the browser.
+Everything an instance owns lives in its data volume, mounted at `/data` in both containers. Two
+more volumes are mounted only by the `manager` service, so that the game process, which runs mods
+and their scripts, can neither read nor change them:
+
+- `/secrets`: the manager's accounts, users, hooks and session key. Nothing in it is ever exported
+  or sent to the browser.
+- `/steam`: SteamCMD and its home folder, which holds the saved Steam login. The manager runs
+  SteamCMD, so it must not be a program the game could replace.
 
 | Path | Contents |
 | --- | --- |
 | `/secrets/secrets.json` | Steam account, Steam Web API key, in-game admin password. Its existence means the setup is done. |
-| `/secrets/users.json` | Users: name, role, salted scrypt hash, created, last sign-in, session counter. For the built-in owner only the last two. |
+| `/secrets/users.json` | Users: name, role, scrypt hash with its parameters, created, last sign-in, session id. For the built-in owner only the last two. |
 | `/secrets/session-key` | Signs the session cookies. |
 | `/secrets/hooks.json` | The [hooks](hooks.md), here because their URLs carry tokens. |
+| `/steam/steamcmd/`, `/steam/home/` | SteamCMD, installed on first use, and its home folder with the saved Steam login. |
 | `instance.yaml` | Settings of this installation, see [below](#instanceyaml). |
 | `content/content.yaml` | Mission, mods, server mods, `serverDZ.cfg` entries. |
 | `events.jsonl` | Event history, the newest 2000 events. |
@@ -57,18 +62,33 @@ ever exported or sent to the browser.
 | `packages/` | Config packages: the history and the exports. |
 | `backups/` | World backups. |
 | `server/` | The DayZ server with Workshop downloads, `mpmissions/` and `profiles/`. |
-| `steamcmd/`, `home/` | SteamCMD and its home folder. |
+| `home/` | The game's home folder. |
 | `runner-token`, `rcon-password` | Shared by the two containers by design, created on first start. `RCON_PASSWORD` replaces the second. |
 
-Keys that this version does not know are ignored when `secrets.json`, `instance.yaml` or
-`content.yaml` is read, at every level; in the two YAML files missing keys take their defaults. So
-files and config packages of older or newer versions still load. The next save writes only the keys this version knows.
+Keys that this version does not know are ignored when `instance.yaml`, `content.yaml`,
+`secrets.json`, `users.json`, `hooks.json` or `players.json` is read, at every level, and missing
+keys take their defaults. So files and config packages of older or newer versions still load. The
+next save writes only the keys this version knows. The four JSON files carry `"version": 1`, the
+place for a migration should their meaning ever change. A file in `/secrets` that cannot be read at
+all stops the manager with a message that names it, instead of starting with empty accounts, users
+or hooks; repair it or put back a copy. An unreadable `players.json`, only a list of who was seen,
+is renamed to `players.json.unreadable` and a new list begins.
+
+Every file is written to a temporary name, flushed to disk and then renamed, so after a power loss
+it holds the old or the new content.
 
 Archives are written under a temporary name and renamed when complete. An unfinished write is
 never listed and is removed with the next start.
 
-The game can write to the data volume, so the manager never follows a symbolic link below
-`profiles/` or the mission, and deletes only files inside the server folder.
+### What the game can change
+
+The game process, and with it every mod's scripts, can write to the whole data volume. So the
+manager never follows a symbolic link below `profiles/` or the mission, deletes only files inside
+the server folder, and runs nothing from the data volume. What the game can still change is what it
+needs or what serves it: `instance.yaml` and `content/content.yaml` (and with them its own launch
+arguments, mods and `serverDZ.cfg` entries), the history in `events.jsonl`, the backups, config
+packages and crash reports. It cannot reach the accounts, users, hooks, session key or SteamCMD.
+The history is therefore a record of what happened, not proof against a compromised game server.
 
 ### Instance and content
 
@@ -120,7 +140,8 @@ so a password like `x +quit` would turn into commands.
 
 - Account names must match Steam's rules (3 to 64 letters, digits or `_`). Passwords with `"` or
   control characters cannot be passed and are refused.
-- SteamCMD never waits for input: with Steam Guard on, the login fails at once.
+- SteamCMD is never asked for input. With Steam Guard on, the login fails with Steam's message,
+  or, when Steam waits for a confirmation instead, the check gives up after 3 minutes and says so.
 - A run that prints nothing for too long is stopped with a message: 3 minutes for a login check,
   5 for the update check, 60 for downloads, since a Workshop item prints nothing until complete.
 - SteamCMD installs itself on first use. A failed or incomplete download leaves nothing behind and

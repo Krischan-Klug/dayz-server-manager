@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
 import { z } from 'zod';
 import { HttpError } from './errors.js';
-import { fileStamp } from './shared/format.js';
+import { fileStamp, messageOf } from './shared/format.js';
 import type { Archive } from './shared/types.js';
 
 const NAME = /^[\w-]+\.tar\.gz$/;
@@ -233,11 +233,13 @@ export async function receive(source: Readable, target: string, maxBytes: number
   }
 }
 
+
 /**
- * A folder of timestamped `.tar.gz` archives of one layout. Shared by world backups and config
- * packages. Manifests are read from the archives and cached by file name and modification time.
+ * A folder of timestamped `.tar.gz` archives of one layout, as the API offers them: listed,
+ * downloaded and deleted. World backups and config packages extend it with how their archives are
+ * made and used. Manifests are read from the archives and cached by file name and modification time.
  */
-export class ArchiveDir<M extends { createdAt: string }> {
+export abstract class ArchiveDir<M extends { createdAt: string }> {
   private readonly cache = new Map<string, { mtimeMs: number; manifest: M | null }>();
 
   constructor(
@@ -272,30 +274,35 @@ export class ArchiveDir<M extends { createdAt: string }> {
     return archives.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.name.localeCompare(a.name));
   }
 
-  private async info(file: string): Promise<Archive<M>> {
-    return (await this.list()).find((archive) => archive.name === path.basename(file))!;
-  }
-
   fileOf(name: string): string {
     const file = path.join(this.dir, name);
     if (!NAME.test(name) || !fs.existsSync(file)) throw new HttpError(404, 'Archive not found');
     return file;
   }
 
+  remove(name: string): void {
+    fs.rmSync(this.fileOf(name));
+  }
+
   /**
    * The one way to add an archive: `write` creates it at the temporary path it is given, next to
-   * the archives, and only a complete one is renamed to its final name, after the local time and
-   * `label`, e.g. `2026-11-30_16-00-21_label.tar.gz`. Until then it is neither listed nor offered
-   * for download, and an interrupted write is removed with the next start.
+   * the archives. It is checked like an upload, so an archive that could not be restored fails
+   * now, loudly, rather than when it is needed; only a complete and valid one is renamed to its
+   * final name, after the local time and `label`, e.g. `2026-11-30_16-00-21_label.tar.gz`. Until
+   * then it is neither listed nor offered for download, and an interrupted write is removed with
+   * the next start.
    */
-  async create(label: string, write: (file: string) => Promise<unknown>): Promise<Archive<M>> {
+  protected async addArchive(label: string, write: (file: string) => Promise<unknown>): Promise<Archive<M>> {
     fs.mkdirSync(this.dir, { recursive: true });
     const temp = path.join(this.dir, `${TEMP_PREFIX}${randomBytes(6).toString('hex')}.tar.gz`);
     try {
       await write(temp);
+      await this.validate(temp).catch((error: unknown) => {
+        throw new Error(`The new archive is not valid: ${messageOf(error)}`);
+      });
       const file = this.newFile(label);
       fs.renameSync(temp, file);
-      return await this.info(file);
+      return (await this.list()).find((archive) => archive.name === path.basename(file))!;
     } finally {
       fs.rmSync(temp, { force: true });
     }
@@ -311,20 +318,16 @@ export class ArchiveDir<M extends { createdAt: string }> {
   }
 
   /** A fresh work folder next to the archives, on the same volume as the server. The caller removes it. */
-  tempDir(): string {
+  protected workDir(): string {
     fs.mkdirSync(this.dir, { recursive: true });
     return fs.mkdtempSync(path.join(this.dir, TEMP_PREFIX));
-  }
-
-  remove(name: string): void {
-    fs.rmSync(this.fileOf(name));
   }
 
   /**
    * Deletes old archives among those `candidate` selects: the newest `keep` that `counts` accepts
    * stay, and so does every candidate newer than the oldest of them; older candidates are deleted.
    */
-  async prune(keep: number, candidate: (archive: Archive<M>) => boolean, counts: (archive: Archive<M>) => boolean = () => true): Promise<void> {
+  protected async pruneArchives(keep: number, candidate: (archive: Archive<M>) => boolean, counts: (archive: Archive<M>) => boolean = () => true): Promise<void> {
     let counted = 0;
     for (const archive of (await this.list()).filter(candidate)) {
       if (counted >= keep) fs.rmSync(path.join(this.dir, archive.name), { force: true });
@@ -337,7 +340,7 @@ export class ArchiveDir<M extends { createdAt: string }> {
    * paths, nothing that leaves the folder, no links or special files, within the size limit. The
    * manifest, when present, must be the first entry. Throws with the reason.
    */
-  async validate(file: string): Promise<{ manifest: M | null; entries: string[] }> {
+  protected async validate(file: string): Promise<{ manifest: M | null; entries: string[] }> {
     let manifest: M | null = null;
     const entries: string[] = [];
     let total = 0;
@@ -372,29 +375,5 @@ export class ArchiveDir<M extends { createdAt: string }> {
       return null;
     }
     return manifest;
-  }
-}
-
-/**
- * Backups and config packages as the API offers them alike: listed, downloaded and deleted. Each
- * adds how its archives are made and used.
- */
-export abstract class ArchiveFolder<M extends { createdAt: string }> {
-  protected readonly archives: ArchiveDir<M>;
-
-  constructor(dir: string, layout: Layout<M>) {
-    this.archives = new ArchiveDir(dir, layout);
-  }
-
-  list(): Promise<Archive<M>[]> {
-    return this.archives.list();
-  }
-
-  fileOf(name: string): string {
-    return this.archives.fileOf(name);
-  }
-
-  remove(name: string): void {
-    this.archives.remove(name);
   }
 }

@@ -20,7 +20,7 @@ export function Whitelist() {
   const save = (next: WhitelistInput[], message: string) => run(async () => setData(await api.saveWhitelist(next)), message);
 
   const remove = async (entry: WhitelistEntry) => {
-    const confirmed = await confirm({ title: `Remove ${entry.note || entry.steam64 || entry.id} from the whitelist?`, action: 'Remove', danger: true });
+    const confirmed = await confirm({ title: `Remove ${entry.note || entry.steam64 || entry.id} from the whitelist?`, action: 'Remove' });
     if (confirmed) await save(entries!.filter((other) => other !== entry).map(inputOf), 'Removed');
   };
 

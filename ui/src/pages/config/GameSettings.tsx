@@ -5,9 +5,10 @@ import { MAX_PLAYERS, parseSettings, renderSettings } from '../../../../src/shar
 import type { EditorHandle } from '../../CodeEditor';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
-import { CodeEditor, ConfigLoading, Field, Fields, FormSection, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
+import { Banner, Button, CodeEditor, CompareView, ConfigLoading, Field, Fields, FormSection, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
 import { GamepadIcon } from '../../icons';
-import { useConfig } from '../../session';
+import { CompareDialog } from '../../confirm';
+import { ConfigChangedError, useConfig } from '../../session';
 import { useInstanceForm, type FormSpec } from './form';
 
 interface ServerForm {
@@ -59,6 +60,10 @@ export function GameSettings() {
   const [editorDirty, setEditorDirty] = useState(false);
   /** The mission as chosen, and as saved when the choice was made */
   const [mission, setMission] = useState<{ base: string; draft: string }>();
+  /** The serverDZ.cfg text was refused as changed elsewhere; the text typed here is kept */
+  const [conflict, setConflict] = useState(false);
+  /** The text typed here, compared with the saved one */
+  const [comparing, setComparing] = useState<string>();
   const content = config?.content;
   const savedMission = content?.mission;
   const settingsText = content && renderSettings(content.settings);
@@ -91,8 +96,14 @@ export function GameSettings() {
       if (contentDirty) {
         const snapshot = editor.current?.snapshot();
         const settings = snapshot ? parseSettings(snapshot.text) : content.settings;
-        await saveContent({ ...content, mission: mission.draft, settings });
+        try {
+          await saveContent({ ...content, mission: mission.draft, settings });
+        } catch (error) {
+          if (error instanceof ConfigChangedError && editorDirty) setConflict(true);
+          throw error;
+        }
         snapshot?.saved();
+        setConflict(false);
         setMission({ base: mission.draft, draft: mission.draft });
       }
       if (server.dirty) await server.write();
@@ -102,6 +113,7 @@ export function GameSettings() {
     server.discard();
     setMission({ ...mission, draft: mission.base });
     editor.current?.discard();
+    setConflict(false);
   };
 
   return (
@@ -166,7 +178,22 @@ export function GameSettings() {
         title="serverDZ.cfg"
         help="Server name, player limit, passwords, query port and mission come from the settings above and are not set here. The logging entries have switches under Backups and logs."
       >
+        {conflict && editorDirty && (
+          <Banner kind="warn">
+            <div className="row wrap">
+              <span className="grow">serverDZ.cfg was changed elsewhere. Your text is kept; saving it replaces the other change.</span>
+              <Button variant="ghost" onClick={() => setComparing(editor.current?.snapshot().text)}>
+                Compare
+              </Button>
+            </div>
+          </Banner>
+        )}
         <CodeEditor label="serverDZ.cfg" path="serverDZ.cfg" initial={settingsText} handle={editor} onDirty={setEditorDirty} onSave={() => canSave && void save()} />
+        {comparing !== undefined && (
+          <CompareDialog path="serverDZ.cfg" labels={['Saved', 'Yours']} onClose={() => setComparing(undefined)}>
+            <CompareView path="serverDZ.cfg" current={settingsText} next={comparing} />
+          </CompareDialog>
+        )}
       </FormSection>
     </SettingsForm>
   );

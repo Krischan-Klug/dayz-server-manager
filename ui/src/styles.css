@@ -36,6 +36,8 @@
   --row-h: 40px;
   --radius: 8px;
   --radius-small: 6px;
+  /* Fully rounded ends, for badges, chips and bars */
+  --radius-pill: 999px;
   --sidebar-w: 224px;
   --content-max: 1200px;
   --form-max: 760px;
@@ -140,6 +142,11 @@ code,
   color: var(--muted);
   font-size: var(--fs-label);
   overflow-wrap: anywhere;
+}
+
+.brand .brand-version {
+  min-height: 0;
+  font-size: var(--fs-small);
 }
 
 .sidebar nav {
@@ -303,6 +310,18 @@ main {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+
+.stack.tight {
+  gap: var(--space-2);
+}
+
+.stack.dense {
+  gap: var(--space-1);
+}
+
+.stack.hairline {
+  gap: var(--space-0);
 }
 
 /* Cards in a row share their height. */
@@ -579,12 +598,6 @@ fieldset.checks.single {
 }
 
 /* The events of a hook: "All events", then one row per group that opens to its single events. */
-.hook-events {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
 .hook-event-row {
   padding-bottom: var(--space-1);
   border-bottom: 1px solid var(--line);
@@ -669,6 +682,7 @@ fieldset.form-body {
 
 /* The editor of a section takes the whole width. */
 .form-section > .editor,
+.form-section > .banner,
 .form-section > .table-scroll {
   align-self: stretch;
 }
@@ -721,7 +735,7 @@ fieldset.form-body {
   height: 18px;
   background: var(--panel-raised);
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   transition: background 0.15s;
 }
 
@@ -757,14 +771,7 @@ fieldset:disabled .toggle {
   cursor: not-allowed;
 }
 
-/* Restart times, one per row. */
-.time-list,
-.id-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
+/* Restart times and IDs, one per row. */
 .time-list li,
 .id-list li {
   display: flex;
@@ -898,11 +905,11 @@ fieldset:disabled .toggle {
 .help-popover {
   position: absolute;
   top: calc(100% + var(--space-1-5));
-  left: -8px;
+  left: calc(-1 * var(--space-2));
   z-index: 20;
   display: block;
   width: max-content;
-  max-width: min(320px, calc(100vw - 32px));
+  max-width: min(320px, calc(100vw - 2 * var(--space-4)));
   padding: var(--space-2) var(--space-3);
   color: var(--text);
   font-size: var(--fs-label);
@@ -920,8 +927,8 @@ fieldset:disabled .toggle {
 .help-popover::before {
   content: '';
   position: absolute;
-  inset: -8px 0 auto;
-  height: 8px;
+  inset: calc(-1 * var(--space-2)) 0 auto;
+  height: var(--space-2);
 }
 
 .help-popover[hidden] {
@@ -992,7 +999,7 @@ fieldset:disabled .toggle {
   right: var(--space-5);
   bottom: var(--space-5);
   z-index: 30;
-  max-width: min(420px, calc(100vw - 32px));
+  max-width: min(420px, calc(100vw - 2 * var(--space-4)));
   padding: var(--space-2) var(--space-4);
   border-radius: var(--radius);
   background: var(--panel-raised);
@@ -1051,7 +1058,7 @@ fieldset:disabled .toggle {
   align-items: center;
   gap: var(--space-1-5);
   padding: 1px var(--space-2);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-size: var(--fs-small);
   font-weight: 500;
   white-space: nowrap;
@@ -1114,7 +1121,7 @@ fieldset:disabled .toggle {
   color: var(--muted);
   background: transparent;
   border: 1px solid var(--line);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 
 .tag {
@@ -1350,12 +1357,6 @@ summary {
   overflow-wrap: anywhere;
 }
 
-.diff-groups {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
 .diff {
   margin: 0;
   padding-left: var(--space-5);
@@ -1383,12 +1384,6 @@ summary {
 .profile-folder .button {
   height: 22px;
   padding: 0 var(--space-2);
-}
-
-.profile-folders {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
 }
 
 /* The files of a folder, their checkboxes under the folder's label. */
@@ -1461,7 +1456,7 @@ summary {
   font: inherit;
   background: none;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
 }
 
@@ -1617,7 +1612,7 @@ summary {
   height: 6px;
   overflow: hidden;
   background: var(--panel-raised);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 
 .meter-bar span {
@@ -1710,12 +1705,6 @@ summary {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-}
-
-.subnav-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0);
 }
 
 .subnav-label {
@@ -1868,12 +1857,6 @@ summary {
   margin-bottom: var(--space-2);
 }
 
-.log-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0);
-}
-
 .log-group + .log-group {
   margin-top: var(--space-3);
 }
@@ -1891,12 +1874,6 @@ summary {
   gap: var(--space-1) var(--space-2);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-}
-
-.log-hits {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
 }
 
 .log-hits ol {
@@ -1952,7 +1929,7 @@ summary {
 /* --- Dialog -------------------------------------------------------------- */
 
 .dialog {
-  width: min(440px, calc(100vw - 32px));
+  width: min(440px, calc(100vw - 2 * var(--space-4)));
   padding: var(--space-5);
   color: var(--text);
   background: var(--panel);
@@ -1962,7 +1939,7 @@ summary {
 }
 
 .dialog.wide {
-  width: min(1200px, calc(100vw - 32px));
+  width: min(1200px, calc(100vw - 2 * var(--space-4)));
 }
 
 .dialog[open] {
@@ -1999,7 +1976,7 @@ summary {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  width: min(640px, calc(100vw - 32px));
+  width: min(640px, calc(100vw - 2 * var(--space-4)));
   margin: 8vh auto var(--space-6);
 }
 

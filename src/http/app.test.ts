@@ -56,11 +56,11 @@ interface CallOptions {
 }
 
 /** The app with fakes for Steam and the server, and real config files and crash reports. */
-function manager(envPassword = '', secureCookies = false) {
+function manager(envPassword = '', secureCookies = false, allowPrivateHooks = true) {
   const dir = tempDir();
   const secrets = new SecretStore(path.join(dir, 'secrets.json'));
   const users = new UserStore(path.join(dir, 'users.json'), envPassword);
-  const store = new ConfigStore(path.join(dir, 'instance.yaml'), path.join(dir, 'content/content.yaml'));
+  const store = new ConfigStore(path.join(dir, 'instance.yaml'), path.join(dir, 'content/content.yaml'), () => {});
   const files = new ConfigFiles(path.join(dir, 'server'), () => store.load().content.mission);
   const rcon: string[] = [];
   const events: string[] = [];
@@ -102,7 +102,13 @@ function manager(envPassword = '', secureCookies = false) {
 
   const app = buildApp({
     uiDir: path.join(dir, 'ui'),
-    auth: new Auth({ keyFile: path.join(dir, 'session-key'), envPassword, users }),
+    auth: new Auth({
+      keyFile: path.join(dir, 'session-key'),
+      envPassword,
+      users,
+      setupOpen: () => !secrets.isSetUp && !users.hasBuiltIn,
+      log: (text) => logs.push('manager', text),
+    }),
     users,
     trustProxy: false,
     secureCookies,
@@ -149,7 +155,11 @@ function manager(envPassword = '', secureCookies = false) {
       record: () => {},
       log: () => {},
     }),
+    version: '1.2.3',
+    allowPrivateHooks,
   });
+  /** The setup code the manager printed to its log, while the setup is open to anyone */
+  const code = /Setup code: (\w+)/.exec(logs.history().find((entry) => entry.text.startsWith('Setup code'))?.text ?? '')?.[1];
 
   const call = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object | string, cookie?: string | CallOptions) => {
     const options = typeof cookie === 'object' ? cookie : { cookie };
@@ -170,6 +180,7 @@ function manager(envPassword = '', secureCookies = false) {
   return {
     app,
     dir,
+    code,
     secrets,
     users,
     store,
@@ -204,7 +215,7 @@ function registeredRoutes(tree: string): [HTTPMethods, string][] {
 /** A manager that is set up, with the owner's session. */
 async function setUp(envPassword = '', secureCookies = false) {
   const instance = manager(envPassword, secureCookies);
-  const { cookie } = await instance.call('POST', '/api/setup', SETUP);
+  const { cookie } = await instance.call('POST', '/api/setup', { ...SETUP, code: instance.code });
   // The setup's own entry is checked with the setup; each test sees only what it caused.
   instance.events.length = 0;
   /** Adds a user and signs it in */
@@ -216,25 +227,39 @@ async function setUp(envPassword = '', secureCookies = false) {
 }
 
 describe('first-run setup', () => {
-  it('is open to the first visitor when UI_PASSWORD is not set, and closes once done', async () => {
-    const { call, actions, events, store, steamChecks, users } = manager();
-    expect((await call('GET', '/api/session')).body).toEqual({ user: null, setupRequired: true, builtInOwner: false });
+  it('is open to whoever has the setup code from the log when UI_PASSWORD is not set, and closes once done', async () => {
+    const { call, actions, events, store, steamChecks, users, code, logs, dir } = manager();
+    expect(code).toMatch(/^[0-9a-f]{10}$/);
+    expect((await call('GET', '/api/session')).body).toEqual({ user: null, setupRequired: true, builtInOwner: false, version: '1.2.3' });
     expect((await call('GET', '/api/config')).status).toBe(401);
-    expect((await call('GET', '/api/setup')).body).toMatchObject({ serverInstalled: false, steamcmdInstalled: true, server: { name: 'DayZ Server' } });
-    expect((await call('POST', '/api/verify/steam', { username: 'steam_user', password: 'steam-pass-1' })).body).toEqual({ ok: true });
+    expect((await call('GET', '/api/setup')).body).toMatchObject({ codeRequired: true, serverInstalled: false, steamcmdInstalled: true, server: { name: 'DayZ Server' } });
+    // Loading the wizard prints the same code again.
+    expect(logs.history().filter((entry) => entry.text.includes(`Setup code: ${code}`))).toHaveLength(2);
+
+    // Without the code, or with a wrong one, nothing happens.
+    expect(await call('POST', '/api/verify/steam', { username: 'steam_user', password: 'steam-pass-1' })).toMatchObject({ status: 403 });
+    expect(await call('POST', '/api/verify/api-key', { key: GOOD_KEY, code: 'wrong' })).toMatchObject({ status: 403 });
+    expect(await call('POST', '/api/setup', { ...SETUP, code: 'wrong' })).toMatchObject({
+      status: 403,
+      body: { error: 'Wrong setup code. It is printed in the manager log.' },
+    });
+    expect(steamChecks).toEqual([]);
+    const typed = ` ${code!.toUpperCase()} `;
+    expect((await call('POST', '/api/verify/steam', { username: 'steam_user', password: 'steam-pass-1', code: typed })).body).toEqual({ ok: true });
     expect(steamChecks).toEqual(['steam_user']);
 
-    const { owner: _, ...withoutOwner } = SETUP;
+    const setup = { ...SETUP, code };
+    const { owner: _, ...withoutOwner } = setup;
     expect((await call('POST', '/api/setup', withoutOwner)).body).toEqual({ error: 'Choose a name and a password for the owner' });
-    expect((await call('POST', '/api/setup', { ...SETUP, owner: { name: 'boss', password: 'short' } })).status).toBe(400);
-    expect((await call('POST', '/api/setup', { ...SETUP, owner: { name: 'no spaces', password: 'owner-pass-1' } })).status).toBe(400);
-    expect((await call('POST', '/api/setup', { ...SETUP, owner: { name: 'owner', password: 'owner-pass-1' } })).status).toBe(409);
-    expect((await call('POST', '/api/setup', { ...SETUP, steamUsername: '', steamPassword: '' })).body).toEqual({
+    expect((await call('POST', '/api/setup', { ...setup, owner: { name: 'boss', password: 'short' } })).status).toBe(400);
+    expect((await call('POST', '/api/setup', { ...setup, owner: { name: 'no spaces', password: 'owner-pass-1' } })).status).toBe(400);
+    expect((await call('POST', '/api/setup', { ...setup, owner: { name: 'owner', password: 'owner-pass-1' } })).status).toBe(409);
+    expect((await call('POST', '/api/setup', { ...setup, steamUsername: '', steamPassword: '' })).body).toEqual({
       error: 'A Steam account is needed to install the server',
     });
 
-    // The first visitor becomes the owner.
-    const done = await call('POST', '/api/setup', { ...SETUP, owner: { name: 'Boss', password: 'owner-pass-1' } });
+    // The first visitor with the code becomes the owner.
+    const done = await call('POST', '/api/setup', { ...setup, owner: { name: 'Boss', password: 'owner-pass-1' } });
     expect(done).toMatchObject({ status: 200, body: { user: { name: 'boss', role: 'owner', builtIn: false } } });
     expect(done.cookie).toMatch(/^dzm_session=/);
     expect(actions).toEqual(['start']);
@@ -245,38 +270,44 @@ describe('first-run setup', () => {
       user: { name: 'boss', role: 'owner', builtIn: false },
       setupRequired: false,
       builtInOwner: false,
+      version: '1.2.3',
     });
+    // The code is no account: it is not stored.
+    expect(fs.readFileSync(path.join(dir, 'secrets.json'), 'utf8')).not.toContain(code);
 
     // Closed now: nothing open without a session, and a second setup is refused.
-    expect((await call('POST', '/api/setup', { ...SETUP, owner: { name: 'other', password: 'other-pass-1' } })).status).toBe(401);
-    expect((await call('POST', '/api/verify/steam', { username: 'a', password: 'b' })).status).toBe(401);
-    expect((await call('POST', '/api/setup', SETUP, done.cookie)).status).toBe(409);
+    expect((await call('POST', '/api/setup', { ...setup, owner: { name: 'other', password: 'other-pass-1' } })).status).toBe(401);
+    expect((await call('POST', '/api/verify/steam', { username: 'a', password: 'b', code })).status).toBe(401);
+    expect((await call('POST', '/api/setup', setup, done.cookie)).status).toBe(409);
     expect(users.list()).toHaveLength(1);
 
     // Without a Steam account once the server is installed.
     const installed = manager();
     installed.server.installed = true;
-    expect((await installed.call('POST', '/api/setup', { ...SETUP, steamUsername: '', steamPassword: '' })).status).toBe(200);
+    expect((await installed.call('POST', '/api/setup', { ...SETUP, code: installed.code, steamUsername: '', steamPassword: '' })).status).toBe(200);
     expect(installed.secrets.summary().steamPassword).toBe(false);
   });
 
   it('lets only one of two setups at the same time through', async () => {
-    const { call, users } = manager();
+    const { call, users, code } = manager();
     const [first, second] = await Promise.all([
-      call('POST', '/api/setup', SETUP),
-      call('POST', '/api/setup', { ...SETUP, owner: { name: 'rival', password: 'rival-pass-1' } }),
+      call('POST', '/api/setup', { ...SETUP, code }),
+      call('POST', '/api/setup', { ...SETUP, code, owner: { name: 'rival', password: 'rival-pass-1' } }),
     ]);
     expect([first.status, second.status].sort()).toEqual([200, 409]);
     expect(users.list()).toHaveLength(1);
   });
 
   it('needs the built-in owner to sign in first when UI_PASSWORD is set', async () => {
-    const { call, login, secrets, users } = manager('env-pass-123');
-    expect((await call('GET', '/api/session')).body).toEqual({ user: null, setupRequired: true, builtInOwner: true });
+    const { call, login, secrets, users, code } = manager('env-pass-123');
+    // No setup code: only the built-in owner can do the setup.
+    expect(code).toBeUndefined();
+    expect((await call('GET', '/api/session')).body).toEqual({ user: null, setupRequired: true, builtInOwner: true, version: '1.2.3' });
     expect((await call('GET', '/api/setup')).status).toBe(401);
     expect((await call('POST', '/api/setup', SETUP)).status).toBe(401);
 
     const cookie = await login('Owner', 'env-pass-123');
+    expect((await call('GET', '/api/setup', undefined, cookie)).body).toMatchObject({ codeRequired: false });
     const { owner: _, ...withoutOwner } = SETUP;
     expect((await call('POST', '/api/setup', withoutOwner, cookie)).status).toBe(200);
     expect(secrets.summary()).toMatchObject({ steamUsername: 'steam_user' });
@@ -285,20 +316,21 @@ describe('first-run setup', () => {
   });
 
   it('shows what Steam says about an account or key', async () => {
-    const { call, failSteam } = manager();
+    const { call, failSteam, code } = manager();
     failSteam('Steam login failed: Steam Guard is switched on for this account');
-    expect(await call('POST', '/api/verify/steam', { username: 'steam_user', password: 'steam-pass-1' })).toMatchObject({
+    expect(await call('POST', '/api/verify/steam', { username: 'steam_user', password: 'steam-pass-1', code })).toMatchObject({
       status: 422,
       body: { error: 'Steam login failed: Steam Guard is switched on for this account' },
     });
-    expect((await call('POST', '/api/verify/api-key', { key: GOOD_KEY })).body).toEqual({ ok: true });
-    expect(await call('POST', '/api/verify/api-key', { key: 'test-key-rejected' })).toMatchObject({ status: 422 });
+    expect((await call('POST', '/api/verify/api-key', { key: GOOD_KEY, code })).body).toEqual({ ok: true });
+    expect(await call('POST', '/api/verify/api-key', { key: 'test-key-rejected', code })).toMatchObject({ status: 422 });
   });
 
   it('limits the open routes', async () => {
-    const { call } = manager();
-    for (let attempt = 0; attempt < 20; attempt++) await call('POST', '/api/verify/api-key', { key: GOOD_KEY });
-    expect((await call('POST', '/api/verify/api-key', { key: GOOD_KEY })).status).toBe(429);
+    const { call, code } = manager();
+    // Wrong codes count too, so the code cannot be guessed.
+    for (let attempt = 0; attempt < 20; attempt++) await call('POST', '/api/verify/api-key', { key: GOOD_KEY, code: 'guess' });
+    expect((await call('POST', '/api/verify/api-key', { key: GOOD_KEY, code })).status).toBe(429);
   });
 });
 
@@ -353,7 +385,7 @@ describe('accounts', () => {
 
   it('marks the cookie Secure behind HTTPS, or always with COOKIE_SECURE', async () => {
     const plain = manager();
-    expect((await plain.call('POST', '/api/setup', SETUP)).setCookie).not.toContain('Secure');
+    expect((await plain.call('POST', '/api/setup', { ...SETUP, code: plain.code })).setCookie).not.toContain('Secure');
     expect((await plain.call('POST', '/api/login', OWNER, { headers: { 'x-forwarded-proto': 'https' } })).setCookie).toContain('; Secure');
     const forced = await setUp('', true);
     expect((await forced.call('POST', '/api/login', OWNER)).setCookie).toContain('; Secure');
@@ -393,6 +425,14 @@ describe('sessions', () => {
       status: 409,
       body: { error: 'Your password is UI_PASSWORD in the environment; change it there' },
     });
+  });
+
+  it('never lets the sessions of a removed user sign in a new user of the same name', async () => {
+    const { call, cookie, signedIn } = await setUp();
+    const removed = await signedIn('mia', 'moderator');
+    expect((await call('DELETE', '/api/users/mia', undefined, cookie)).status).toBe(200);
+    await call('POST', '/api/users', { name: 'mia', role: 'admin', password: 'mia-pass-456' }, cookie);
+    expect((await call('GET', '/api/session', undefined, removed)).body).toMatchObject({ user: null });
   });
 
   it('signs out everywhere only the user who asks', async () => {
@@ -587,7 +627,7 @@ describe('audit', () => {
     await call('POST', '/api/updates/apply', undefined, cookie);
     await call('POST', '/api/users', { name: 'Mia', role: 'moderator', password: 'mia-pass-123' }, cookie);
     await call('PUT', '/api/users/mia', { role: 'moderator', password: 'mia-pass-456' }, cookie);
-    await call('PUT', '/api/files/content?path=profiles/notes.txt', { content: 'x' }, cookie);
+    await call('PUT', '/api/files/content', { path: 'profiles/notes.txt', content: 'x', revision: null }, cookie);
     await call('PUT', '/api/players/whitelist', [{ id: STEAM_ID, note: 'Friend' }], cookie);
     await call('PUT', '/api/players/priority', [STEAM_ID], cookie);
     await call('PUT', '/api/players/priority', [STEAM_ID], cookie);
@@ -604,7 +644,7 @@ describe('audit', () => {
         'Restart planned for the available updates',
         'User mia added as moderator',
         'User mia: password reset',
-        'File saved: profiles/notes.txt',
+        'File created: profiles/notes.txt',
         'Whitelist changed: 1 added',
         'Priority queue changed: 1 added',
         'Own password changed',
@@ -625,12 +665,23 @@ describe('login throttling', () => {
     expect((await call('POST', '/api/login', OWNER, { from: '10.0.0.2' })).status).toBe(200);
   });
 
-  it('has a ceiling for all addresses together', async () => {
-    const { call } = await setUp();
+  it('limits each name on its own, so behind one proxy a name under attack does not lock out the others', async () => {
+    const { call, signedIn } = await setUp();
+    await signedIn('mia', 'admin');
+    for (let attempt = 0; attempt < 10; attempt++) await call('POST', '/api/login', { name: 'boss', password: 'wrong-pass' }, { from: '10.0.0.1' });
+    expect((await call('POST', '/api/login', OWNER, { from: '10.0.0.1' })).status).toBe(429);
+    expect((await call('POST', '/api/login', { name: 'MIA', password: 'mia-pass-123' }, { from: '10.0.0.1' })).status).toBe(200);
+  });
+
+  // Each wrong password costs a full password hash, a hundred of them take a few seconds.
+  it('has a ceiling for all addresses together, and says so in the log once', { timeout: 30_000 }, async () => {
+    const { call, logs } = await setUp();
     for (let client = 0; client < 10; client++) {
       await Promise.all(Array.from({ length: 10 }, () => call('POST', '/api/login', { name: 'boss', password: 'wrong-pass' }, { from: `10.0.1.${client}` })));
     }
     expect((await call('POST', '/api/login', OWNER, { from: '10.0.2.1' })).status).toBe(429);
+    expect((await call('POST', '/api/login', OWNER, { from: '10.0.2.2' })).status).toBe(429);
+    expect(logs.history().filter((entry) => entry.text.startsWith('Sign-ins refused for a few minutes'))).toHaveLength(1);
   });
 });
 
@@ -682,7 +733,7 @@ describe('HTTP hardening', () => {
     const large = { revision: revisions.instance, instance: { ...instance, name: 'x'.repeat(2_000_000) } };
     expect((await call('PUT', '/api/config/instance', large, cookie)).status).toBe(413);
     // A large config file still fits.
-    expect((await call('PUT', '/api/files/content?path=profiles/big.txt', { content: 'x'.repeat(3_000_000) }, cookie)).status).toBe(200);
+    expect((await call('PUT', '/api/files/content', { path: 'profiles/big.txt', content: 'x'.repeat(3_000_000), revision: null }, cookie)).status).toBe(200);
   });
 });
 
@@ -707,9 +758,40 @@ describe('config saves', () => {
     expect((await call('PUT', '/api/config/content', { revision: revisions.content, content }, cookie)).status).toBe(409);
     expect((await call('PUT', '/api/config/content', { revision: store.load().revisions.content, content }, cookie)).status).toBe(200);
   });
+
+  it('names a file broken on disk to the config page, while the rest of the manager goes on with its last valid version', async () => {
+    const { call, cookie, store, dir } = await setUp();
+    const { instance, revisions } = store.load();
+    // Broken YAML: a key given twice.
+    fs.appendFileSync(path.join(dir, 'instance.yaml'), 'maxPlayers: 1000\n');
+    expect(store.load().instance).toEqual(instance);
+    expect(await call('GET', '/api/config', undefined, cookie)).toMatchObject({
+      status: 422,
+      body: { error: expect.stringMatching(/^instance\.yaml is not valid: Map keys must be unique/) },
+    });
+    // A save based on the version the page showed before is stale; reloading shows the problem above.
+    expect(await call('PUT', '/api/config/instance', { revision: revisions.instance, instance }, cookie)).toMatchObject({ status: 409, body: { stale: true } });
+  });
 });
 
 describe('hooks', () => {
+  it('refuses URLs of this machine and private networks unless ALLOW_PRIVATE_HOOKS is set', async () => {
+    const refusing = manager('', false, false);
+    const { cookie } = await refusing.call('POST', '/api/setup', { ...SETUP, code: refusing.code });
+    const add = (url: string) => refusing.call('POST', '/api/hooks', { name: 'Team', kind: 'webhook', url, events: [], enabled: true }, cookie!);
+    for (const url of ['http://127.0.0.1:8090/start', 'http://localhost/', 'http://10.1.2.3/', 'http://192.168.0.5/', 'http://169.254.169.254/', 'http://[::1]/', 'http://[::ffff:10.0.0.1]/']) {
+      expect(await add(url)).toMatchObject({ status: 400, body: { error: expect.stringContaining('ALLOW_PRIVATE_HOOKS') } });
+    }
+    expect((await add('http://name.invalid/')).body).toEqual({ error: 'name.invalid cannot be resolved' });
+    const created = await add('https://93.184.215.14/hook');
+    expect(created.status).toBe(200);
+    expect((await refusing.call('PUT', `/api/hooks/${created.body.id}`, { url: 'http://127.0.0.1/' }, cookie!)).status).toBe(400);
+
+    const allowing = await setUp();
+    const local = await allowing.call('POST', '/api/hooks', { name: 'Local', kind: 'webhook', url: 'http://127.0.0.1/', events: [], enabled: true }, allowing.cookie);
+    expect(local.status).toBe(200);
+  });
+
   const HOOK_URL = 'https://hooks.test/api/webhooks/1/token-part';
 
   it('takes URLs and secrets in but never sends them out', async () => {
@@ -802,7 +884,7 @@ describe('players', () => {
 describe('config file syntax on save', () => {
   it('refuses XML and JSON that is not well-formed, unless saved anyway', async () => {
     const { call, cookie, dir } = await setUp();
-    const save = (file: string, content: string, force?: boolean) => call('PUT', `/api/files/content?path=${file}`, { content, force }, cookie);
+    const save = (file: string, content: string, force?: boolean) => call('PUT', '/api/files/content', { path: file, content, force, revision: null }, cookie);
 
     expect(await save('profiles/test.xml', '<types>\n<type name="a">\n</types>')).toMatchObject({
       status: 422,
@@ -815,6 +897,24 @@ describe('config file syntax on save', () => {
     expect(fs.readFileSync(path.join(dir, 'server/profiles/test.xml'), 'utf8')).toContain('<type name="a">');
     expect((await save('profiles/test.json', '{"a": 1}')).status).toBe(200);
     expect((await save('profiles/notes.txt', '<not xml')).status).toBe(200);
+  });
+
+  it('saves only over the version the editor loaded', async () => {
+    const { call, cookie, dir } = await setUp();
+    const file = path.join(dir, 'server/profiles/notes.txt');
+    expect((await call('PUT', '/api/files/content', { path: 'profiles/notes.txt', content: 'v1', revision: null }, cookie)).status).toBe(200);
+    expect(await call('PUT', '/api/files/content', { path: 'profiles/notes.txt', content: 'again', revision: null }, cookie)).toMatchObject({ status: 409 });
+    const loaded = (await call('GET', '/api/files/content?path=profiles/notes.txt', undefined, cookie)).body as { content: string; revision: string };
+    expect(loaded.content).toBe('v1');
+    fs.writeFileSync(file, 'v2 by a mod');
+    expect(await call('PUT', '/api/files/content', { path: 'profiles/notes.txt', content: 'mine', revision: loaded.revision }, cookie)).toMatchObject({
+      status: 409,
+      body: { stale: true },
+    });
+    const current = (await call('GET', '/api/files/content?path=profiles/notes.txt', undefined, cookie)).body as { revision: string };
+    const saved = await call('PUT', '/api/files/content', { path: 'profiles/notes.txt', content: 'mine', revision: current.revision }, cookie);
+    expect(saved).toMatchObject({ status: 200, body: { ok: true, revision: expect.any(String) } });
+    expect(fs.readFileSync(file, 'utf8')).toBe('mine');
   });
 });
 
@@ -830,7 +930,7 @@ describe('crash reports', () => {
     fs.writeFileSync(path.join(profiles, 'DayZServer_x64_now.RPT'), Array.from({ length: 400 }, (_, index) => `line ${index}`).join('\n'));
     fs.writeFileSync(path.join(profiles, 'crash_2026-12-01_10-00-00.log'), 'Access violation ```');
     fs.writeFileSync(path.join(profiles, 'DayZServer_x64.mdmp'), 'dump');
-    const name = crashes.record(startedAt.toISOString(), { code: null, signal: 'SIGSEGV', at: new Date().toISOString() })!;
+    const name = crashes.record(startedAt.toISOString(), { code: null, signal: 'SIGSEGV', at: new Date().toISOString(), startedAt: startedAt.toISOString() })!;
 
     const report = await call('GET', `/api/crashes/${name}`, undefined, cookie);
     expect(report.headers['content-type']).toContain('text/markdown');

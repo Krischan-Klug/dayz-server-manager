@@ -3,7 +3,7 @@ import { EVENT_GROUPS, EVENT_INFO } from '../../../../src/shared/events';
 import { eventsOf, HOOK_EVENTS, type Delivery, type Hook, type HookEventType } from '../../../../src/shared/hooks';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
-import { Badge, Button, Card, Empty, Help, Loading, RetryBanner, Toggle } from '../../components';
+import { Badge, Button, Card, Help, Loaded, Toggle } from '../../components';
 import { useConfirm } from '../../confirm';
 import { formatWhen } from '../../format';
 import { HookIcon, PlusIcon } from '../../icons';
@@ -29,7 +29,8 @@ function summarize(events: HookEventType[]): string {
 
 /** The outgoing hooks: one row each, edited in a dialog. */
 export function Hooks() {
-  const { data: hooks, error, reload } = useLoad(api.hooks, REFRESH_MS);
+  const hooks = useLoad(api.hooks, REFRESH_MS);
+  const { reload } = hooks;
   const { run, pending } = useAction();
   const confirm = useConfirm();
   const [editing, setEditing] = useState<Hook | 'new'>();
@@ -46,8 +47,8 @@ export function Hooks() {
     await reload();
   };
   const remove = async (hook: Hook) => {
-    if (!(await confirm({ title: `Remove ${hook.name}?`, action: 'Remove', danger: true }))) return;
-    if (await run(() => api.deleteHook(hook.id), 'Hook removed')) await reload();
+    if (!(await confirm({ title: `Delete ${hook.name}?`, action: 'Delete', danger: true }))) return;
+    if (await run(() => api.deleteHook(hook.id), 'Hook deleted')) await reload();
   };
 
   return (
@@ -65,63 +66,60 @@ export function Hooks() {
         </Button>
       }
     >
-      {error && <RetryBanner error={error} onRetry={() => void reload()} />}
-      {!hooks ? (
-        !error && <Loading />
-      ) : hooks.length === 0 ? (
-        <Empty>Hooks send server events, such as crashes or bans, to a Discord channel or any web address.</Empty>
-      ) : (
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Sent for</th>
-                <th>Last delivery</th>
-                <th>Enabled</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {hooks.map((hook) => (
-                <tr key={hook.id}>
-                  <td>
-                    <div className="row">
-                      <Badge tone="muted">{KIND_LABELS[hook.kind]}</Badge>
-                      <span className="hook-name">
-                        {hook.name}
-                        <span className="hint mono">{hook.host}</span>
-                      </span>
-                    </div>
-                  </td>
-                  <td title={hook.events.map((type) => EVENT_INFO[type].label).join(', ')}>{summarize(hook.events)}</td>
-                  <td>
-                    <LastDelivery last={hook.last} />
-                  </td>
-                  <td>
-                    <Toggle
-                      label={<span className="sr-only">Send through {hook.name}</span>}
-                      checked={hook.enabled}
-                      onChange={(enabled) => void setEnabled(hook, enabled)}
-                    />
-                  </td>
-                  <td className="actions">
-                    <Button variant="ghost" disabled={pending} onClick={() => void test(hook)}>
-                      Test
-                    </Button>
-                    <Button variant="ghost" onClick={() => setEditing(hook)}>
-                      Edit
-                    </Button>
-                    <Button variant="ghost-danger" disabled={pending} onClick={() => void remove(hook)}>
-                      Remove
-                    </Button>
-                  </td>
+      <Loaded state={hooks} empty="Hooks send server events, such as crashes or bans, to a Discord channel or any web address.">
+        {(list) => (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Sent for</th>
+                  <th>Last delivery</th>
+                  <th>Enabled</th>
+                  <th />
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+              </thead>
+              <tbody>
+                {list.map((hook) => (
+                  <tr key={hook.id}>
+                    <td>
+                      <div className="row">
+                        <Badge tone="muted">{KIND_LABELS[hook.kind]}</Badge>
+                        <span className="hook-name">
+                          {hook.name}
+                          <span className="hint mono">{hook.host}</span>
+                        </span>
+                      </div>
+                    </td>
+                    <td title={hook.events.map((type) => EVENT_INFO[type].label).join(', ')}>{summarize(hook.events)}</td>
+                    <td>
+                      <LastDelivery last={hook.last} />
+                    </td>
+                    <td>
+                      <Toggle
+                        label={<span className="sr-only">Send through {hook.name}</span>}
+                        checked={hook.enabled}
+                        onChange={(enabled) => void setEnabled(hook, enabled)}
+                      />
+                    </td>
+                    <td className="actions">
+                      <Button variant="ghost" disabled={pending} onClick={() => void test(hook)}>
+                        Test
+                      </Button>
+                      <Button variant="ghost" onClick={() => setEditing(hook)}>
+                        Edit
+                      </Button>
+                      <Button variant="ghost-danger" disabled={pending} onClick={() => void remove(hook)}>
+                        Delete
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Loaded>
       {editing && <HookDialog hook={editing === 'new' ? undefined : editing} onClose={() => setEditing(undefined)} onSaved={() => void reload()} />}
     </Card>
   );

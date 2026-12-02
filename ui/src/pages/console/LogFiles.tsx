@@ -39,7 +39,7 @@ export function LogFiles() {
               const ofKind = files.filter((file) => file.kind === kind);
               return (
                 ofKind.length > 0 && (
-                  <section key={kind} className="log-group">
+                  <section key={kind} className="log-group stack hairline">
                     <h3 className="group-label">
                       {KIND_LABELS[kind]} <span className="count">{ofKind.length}</span>
                     </h3>
@@ -198,7 +198,7 @@ function Viewer({ file }: { file: LogFile }) {
 function Hits({ search }: { search: LogSearch & { query: string } }) {
   const { hits, truncated, query } = search;
   return (
-    <div className="log-hits">
+    <div className="log-hits stack dense">
       <p className="hint">
         {hits.length === 0
           ? `No line contains “${query}”`

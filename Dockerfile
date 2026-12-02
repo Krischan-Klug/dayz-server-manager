@@ -8,6 +8,12 @@ COPY . .
 RUN npm run build && npm prune --omit=dev
 
 FROM node:24-bookworm-slim
+# The manager's version: compose.yaml sets it, CI checks that it matches package.json.
+ARG VERSION=unknown
+LABEL org.opencontainers.image.title="dayz-server-manager" \
+      org.opencontainers.image.version="$VERSION" \
+      org.opencontainers.image.source="https://github.com/Krischan-Klug/dayz-server-manager" \
+      org.opencontainers.image.licenses="MIT"
 ENV NODE_ENV=production \
     TZ=UTC
 
@@ -18,7 +24,7 @@ RUN apt-get update \
       ca-certificates curl tzdata \
       lib32gcc-s1 lib32stdc++6 \
  && rm -rf /var/lib/apt/lists/* \
- && mkdir /data /secrets && chown node:node /data /secrets && chmod 700 /secrets
+ && mkdir /data /secrets /steam && chown node:node /data /secrets /steam && chmod 700 /secrets /steam
 
 WORKDIR /app
 COPY --from=build /app/package.json ./
@@ -30,6 +36,9 @@ USER node
 VOLUME /data
 # The manager's own secrets: accounts and the session key. Never shared with the runner.
 VOLUME /secrets
+# SteamCMD and its saved Steam login. Never shared with the runner: the manager runs SteamCMD, so the
+# game must not be able to replace it.
+VOLUME /steam
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD curl -fsS http://127.0.0.1:8080/api/health || exit 1

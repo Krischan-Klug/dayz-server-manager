@@ -107,6 +107,13 @@ describe('Metrics', () => {
     expect(events).toEqual(['disk-low: Low disk space: 10.0 GB free of 100.0 GB', 'disk-low: Low disk space: 1.5 GB free of 20.0 GB']);
   });
 
+  it('records the disk running low only from its own sample, never from a page that reads it', () => {
+    const { metrics, state, events } = setup();
+    state.space = { free: 1 * GB, total: 100 * GB };
+    expect(metrics.query('1h').disk.low).toBe(true);
+    expect(events).toEqual([]);
+  });
+
   it('samples without a reachable runner', async () => {
     const { metrics, state } = setup();
     state.stats = null;
