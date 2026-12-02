@@ -17,7 +17,7 @@ interface WorkshopProps {
   onAdd: (id: string) => void;
 }
 
-/** Search in the DayZ Workshop; without a Steam Web API key only a hint. */
+/** Search in the DayZ Workshop; without a Steam Web API key a toned-down card that leads to setting one. */
 export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
   const [input, setInput] = useState('');
   const [search, setSearch] = useState({ text: '', page: 1 });
@@ -26,16 +26,27 @@ export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
   const retry = error && <RetryBanner error={error} onRetry={() => void reload()} />;
   const accounts = useCan('accounts');
 
-  if (!data || !data.result.configured) {
+  if (!data) {
     return (
       <Card title="Steam Workshop" icon={SearchIcon}>
-        {data ? (
-          <Empty>
-            Searching needs a Steam Web API key. {accounts && <a href="#/config/accounts">Add one</a>}
-          </Empty>
-        ) : (
-          retry || <Loading />
-        )}
+        {retry || <Loading />}
+      </Card>
+    );
+  }
+
+  if (!data.result.configured) {
+    return (
+      <Card title="Steam Workshop" icon={SearchIcon} muted>
+        <div className="setup-step">
+          <p className="warn-text">Searching needs a Steam Web API key.</p>
+          {accounts ? (
+            <a className="button" href="#/config/accounts">
+              Add key
+            </a>
+          ) : (
+            <p className="hint">An owner can add one under Config → Accounts.</p>
+          )}
+        </div>
       </Card>
     );
   }

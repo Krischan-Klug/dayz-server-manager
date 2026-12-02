@@ -25,13 +25,15 @@ interface CardProps {
   /** Shown small and muted in front of the title */
   icon?: Icon;
   actions?: ReactNode;
+  /** Toned down, for a feature that still needs setting up */
+  muted?: boolean;
   className?: string;
   children?: ReactNode;
 }
 
-export function Card({ title, icon: Icon, actions, className = '', children }: CardProps) {
+export function Card({ title, icon: Icon, actions, muted = false, className = '', children }: CardProps) {
   return (
-    <section className={`card ${className}`}>
+    <section className={`card ${muted ? 'muted' : ''} ${className}`}>
       {(title || actions) && <CardHeader title={title} icon={Icon} actions={actions} />}
       {children}
     </section>
