@@ -4,13 +4,13 @@
 # the manager does not touch this image and the game keeps running.
 FROM node:24-bookworm-slim
 ENV NODE_ENV=production \
-    TZ=Europe/Berlin
+    TZ=UTC
 
-# Runtime libraries of the 64-bit DayZ server
+# The DayZ server needs only libcap.so.2 beyond the base image: found with ldd on the binary; its
+# curl is linked statically, and the running game maps no libcurl.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      ca-certificates tzdata \
-      libcap-dev libcurl4 libcurl4-openssl-dev \
+      ca-certificates tzdata libcap2 \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir /data && chown node:node /data
 

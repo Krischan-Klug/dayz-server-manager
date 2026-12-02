@@ -3,13 +3,15 @@ import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { ArchiveDir, extract, originFields, receive, tar } from './archives.js';
+import { ArchiveFolder, extract, originFields, receive, tar } from './archives.js';
+import { writeAtomic } from './atomic.js';
 import type { ConfigFiles } from './config/files.js';
 import type { ModRef } from './config/schema.js';
 import { readContent } from './config/store.js';
-import { HttpError, messageOf } from './errors.js';
+import { HttpError } from './errors.js';
 import type { RecordEvent } from './events.js';
 import type { Downtime } from './server/controller.js';
+import { messageOf } from './shared/format.js';
 import { mapOf } from './shared/missions.js';
 import type {
   ApplyRequest,
@@ -24,7 +26,7 @@ import type {
 } from './shared/types.js';
 import { moveWorld } from './world.js';
 
-/** Only the automatic `before-import` snapshots are pruned; packages a person made stay until deleted. */
+/** Only the automatic `before-import` packages are pruned; packages a person made stay until deleted. */
 const KEEP_AUTOMATIC = 30;
 const MANIFEST = 'manifest.json';
 const SETTINGS = 'content.yaml';
@@ -36,7 +38,7 @@ const manifestSchema = z.object({
   format: z.literal(1),
   createdAt: z.iso.datetime(),
   label: z.string(),
-  automatic: z.boolean().default(false),
+  automatic: z.boolean(),
   managerVersion: z.string(),
   ...originFields,
 }) satisfies z.ZodType<PackageManifest>;
@@ -75,7 +77,7 @@ function settingChanges(current: Record<string, SettingChange['to']>, next: Reco
     .filter((change) => !isDeepStrictEqual(change.from, change.to));
 }
 
-export interface PackagesOptions {
+interface PackagesOptions {
   /** content.yaml and files/ of this instance */
   contentDir: string;
   serverDir: string;
@@ -91,7 +93,7 @@ export interface PackagesOptions {
  * Config packages: the whole configuration of an instance.
  *
  * ```
- * manifest.json   first entry; missing in packages of older versions
+ * manifest.json   first entry
  * content.yaml
  * files/…         laid out like the server folder: the mission folder and profiles/, without runtime data
  * ```
@@ -99,28 +101,9 @@ export interface PackagesOptions {
  * The same format serves as export, as import and as the local history. Bringing a package in is
  * always two steps: stage it to see what would change, then apply or discard it.
  */
-export class Packages {
-  private readonly archives: ArchiveDir<PackageManifest>;
-
+export class Packages extends ArchiveFolder<PackageManifest> {
   constructor(private readonly options: PackagesOptions) {
-    this.archives = new ArchiveDir(options.dir, {
-      manifest: MANIFEST,
-      parse: (value) => manifestSchema.parse(value),
-      allows,
-      maxUnpackedBytes: MAX_UNPACKED_BYTES,
-    });
-  }
-
-  list(): Promise<ConfigPackage[]> {
-    return this.archives.list();
-  }
-
-  fileOf(name: string): string {
-    return this.archives.fileOf(name);
-  }
-
-  remove(name: string): void {
-    this.archives.remove(name);
+    super(options.dir, { manifest: MANIFEST, parse: (value) => manifestSchema.parse(value), allows, maxUnpackedBytes: MAX_UNPACKED_BYTES });
   }
 
   /** Saves the current configuration as a package a person made; it stays until deleted. */
@@ -142,7 +125,7 @@ export class Packages {
       fs.writeFileSync(path.join(work, MANIFEST), JSON.stringify(manifest, null, 2));
       const settings = path.join(this.options.contentDir, SETTINGS);
       if (fs.existsSync(settings)) fs.copyFileSync(settings, path.join(work, SETTINGS));
-      this.options.files.snapshot(path.join(work, FILES));
+      this.options.files.copyInto(path.join(work, FILES));
       const entries = [MANIFEST, SETTINGS, FILES].filter((entry) => fs.existsSync(path.join(work, entry)));
       const created = await this.archives.create(label, (file) => tar('-czf', file, ['-C', work, ...entries]));
       await this.archives.prune(KEEP_AUTOMATIC, (archive) => archive.manifest?.automatic === true);
@@ -156,7 +139,8 @@ export class Packages {
   async stage(archiveFile: string): Promise<PackagePreview> {
     this.discard();
     try {
-      const { entries } = await this.archives.validate(archiveFile);
+      const { manifest, entries } = await this.archives.validate(archiveFile);
+      if (!manifest) throw new Error(`${MANIFEST} is missing`);
       if (!entries.includes(SETTINGS)) throw new Error(`${SETTINGS} is missing`);
       fs.mkdirSync(this.options.stagingDir, { recursive: true });
       await extract(archiveFile, this.options.stagingDir);
@@ -182,11 +166,10 @@ export class Packages {
   /** What applying the staged package would change, or null when nothing is staged. */
   preview(): PackagePreview | null {
     const { stagingDir, contentDir, files, origin } = this.options;
-    if (!fs.existsSync(path.join(stagingDir, SETTINGS))) return null;
-    const manifestFile = path.join(stagingDir, MANIFEST);
+    if (!this.staged()) return null;
     const [current, next] = [readSettings(contentDir), readSettings(stagingDir)];
     return {
-      manifest: fs.existsSync(manifestFile) ? manifestSchema.parse(JSON.parse(fs.readFileSync(manifestFile, 'utf8'))) : null,
+      manifest: manifestSchema.parse(JSON.parse(fs.readFileSync(path.join(stagingDir, MANIFEST), 'utf8'))),
       installedBuild: origin().gameBuild,
       mission:
         current.mission === next.mission ? null : { from: current.mission, to: next.mission, sameMap: mapOf(current.mission) === mapOf(next.mission) },
@@ -199,7 +182,7 @@ export class Packages {
 
   /** Current and staged version of a changed text file. */
   compare(relative: string): FileComparison {
-    if (!this.preview()) throw new HttpError(409, 'No package is staged');
+    if (!this.staged()) throw new HttpError(409, 'No package is staged');
     return this.options.files.compare(path.join(this.options.stagingDir, FILES), relative);
   }
 
@@ -220,16 +203,18 @@ export class Packages {
       const { stagingDir, contentDir, serverDir, files } = this.options;
       await this.save('before-import', true);
       files.restore(path.join(stagingDir, FILES), readSettings(stagingDir).mission, profiles);
-      fs.mkdirSync(contentDir, { recursive: true });
-      fs.copyFileSync(path.join(stagingDir, SETTINGS), path.join(contentDir, SETTINGS));
+      writeAtomic(path.join(contentDir, SETTINGS), fs.readFileSync(path.join(stagingDir, SETTINGS), 'utf8'));
       const moved = keepWorld && preview.mission?.sameMap === true && moveWorld(serverDir, preview.mission.from, preview.mission.to);
       this.discard();
 
       const { manifest } = preview;
-      const label = manifest?.label ? ` "${manifest.label}"` : '';
-      const origin = manifest ? `from ${manifest.instance}` : 'of unknown origin';
-      this.options.record('imported', `Config package${label} ${origin} imported${moved ? `, world moved to ${preview.mission!.to}` : ''}`);
+      const label = manifest.label ? ` "${manifest.label}"` : '';
+      this.options.record('imported', `Config package${label} from ${manifest.instance} imported${moved ? `, world moved to ${preview.mission!.to}` : ''}`);
     });
+  }
+
+  private staged(): boolean {
+    return fs.existsSync(path.join(this.options.stagingDir, SETTINGS));
   }
 
   discard(): void {

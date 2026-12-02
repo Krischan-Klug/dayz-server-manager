@@ -1,35 +1,20 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { Readable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { ArchiveDir, receive, scanTar } from './archives.js';
+import { ArchiveDir, receive } from './archives.js';
 import { Backups } from './backups.js';
-import type { Downtime, WhileStoppedOptions } from './server/controller.js';
 import type { BackupManifest, Origin } from './shared/types.js';
+import { entriesOf, FakeServer, testFolder } from './testing.js';
 
-let root: string;
+const { at, put, text, exists } = testFolder();
 let origin: Origin;
 let events: string[];
-const at = (file: string) => path.join(root, file);
-const put = (file: string, content: string | Buffer) => {
-  fs.mkdirSync(path.dirname(at(file)), { recursive: true });
-  fs.writeFileSync(at(file), content);
-};
-const text = (file: string) => fs.readFileSync(at(file), 'utf8');
-const exists = (file: string) => fs.existsSync(at(file));
 const world = (mission = 'empty.sahrani') => `server/mpmissions/${mission}/storage_1`;
 
 const backups = (keep = 5) =>
   new Backups({ dir: at('backups'), serverDir: at('server'), origin: () => origin, keep: () => keep, record: (type, line) => events.push(`${type}: ${line}`) });
-
-async function entriesOf(file: string): Promise<string[]> {
-  const entries: string[] = [];
-  await scanTar(file, (entry) => void entries.push(entry.path));
-  return entries;
-}
 
 /** A hand-made .tar.gz, for archives `tar` would not write. */
 function tarGz(entries: { name: string; type?: string; content?: string; link?: string }[]): Buffer {
@@ -56,40 +41,11 @@ function tarGz(entries: { name: string; type?: string; content?: string; link?: 
 }
 
 const manifest = (changes: Partial<BackupManifest> = {}): string =>
-  JSON.stringify({ format: 1, createdAt: '2026-11-01T10:00:00.000Z', reason: 'manual', ...origin, parts: ['world'], ...changes });
+  JSON.stringify({ format: 1, createdAt: '2026-11-01T10:00:00.000Z', reason: 'manual', cleanStop: true, ...origin, parts: ['world'], ...changes });
 
 const upload = (archive: Buffer) => backups().upload(Readable.from([archive]));
 
-/** Runs the task like the controller: stops a running game, starts it again only after success. */
-class FakeServer implements Downtime {
-  readonly steps: string[] = [];
-  constructor(
-    public running: boolean,
-    readonly cleanEnd = true,
-  ) {}
-
-  async whileStopped(activity: string, task: () => Promise<void>, { startOnFailure = false }: WhileStoppedOptions = {}): Promise<void> {
-    const wasRunning = this.running;
-    if (wasRunning) this.steps.push('stop');
-    this.running = false;
-    this.steps.push(activity);
-    const start = () => {
-      if (!wasRunning) return;
-      this.steps.push('start');
-      this.running = true;
-    };
-    try {
-      await task();
-    } catch (error) {
-      if (startOnFailure) start();
-      throw error;
-    }
-    start();
-  }
-}
-
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-'));
   events = [];
   origin = { instance: 'Test', mission: 'empty.sahrani', gameBuild: '100', mods: [{ id: '1', name: 'cf', title: 'CF' }] };
   put(`${world()}/data/events.bin`, 'world v1');
@@ -165,21 +121,6 @@ describe('Backups', () => {
     await expect(backups().check('2020-01-01_00-00-00.tar.gz', ['world'])).rejects.toThrow('invalid');
   });
 
-  it('lists and restores backups of older versions, whose manifest still says `live`', async () => {
-    put(
-      'backups/2026-11-01_10-00-00_manual.tar.gz',
-      tarGz([
-        { name: 'backup.json', content: JSON.stringify({ ...JSON.parse(manifest()), live: true }) },
-        { name: 'world/storage_1/', type: '5' },
-        { name: 'world/storage_1/players.db', content: 'old players' },
-      ]),
-    );
-    const [old] = await backups().list();
-    expect(old!.manifest).toEqual({ ...JSON.parse(manifest()), cleanStop: true });
-    await backups().restore(old!.name, ['world'], new FakeServer(false));
-    expect(text(`${world()}/players.db`)).toBe('old players');
-  });
-
   it('lists only complete archives; an interrupted write leaves nothing behind after the next start', async () => {
     const archives = new ArchiveDir(at('backups'), { manifest: 'backup.json', parse: (value) => value as BackupManifest, allows: () => true, maxUnpackedBytes: 1e6 });
     let finish!: () => void;
@@ -187,7 +128,6 @@ describe('Backups', () => {
       fs.writeFileSync(file, 'half an archive');
       await new Promise<void>((resolve) => (finish = resolve));
     });
-    await new Promise((resolve) => setTimeout(resolve, 10));
     expect(await archives.list()).toEqual([]);
     const [partial] = fs.readdirSync(at('backups'));
     expect(() => archives.fileOf(partial!)).toThrow('not found');

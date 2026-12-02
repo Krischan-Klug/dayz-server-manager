@@ -37,30 +37,61 @@ export function rootElement(xml: string): string | null {
   return /<([A-Za-z_][\w.-]*)/.exec(without(withoutComments(xml), '<?', '?>'))?.[1] ?? null;
 }
 
-/** The complete `<tag name="...">...</tag>` elements of a document, in document order. */
-export function blocks(xml: string, tag: string): { name: string; text: string }[] {
-  const text = withoutComments(xml);
+/** One element of a document: its position, the attributes in its opening tag and its content. */
+interface Element {
+  start: number;
+  end: number;
+  /** The opening tag between the name and `>`, e.g. ` name="Apple"` */
+  head: string;
+  /** Empty for a self-closing element */
+  body: string;
+}
+
+/**
+ * The complete `<tag ...>...</tag>` and `<tag .../>` elements of a text, in order. Elements of
+ * this tag must not nest, as in every economy file. Comments are not skipped.
+ */
+export function elements(text: string, tag: string): Element[] {
   const opening = `<${tag}`;
   const closing = `</${tag}>`;
-  const head = new RegExp(`^<${tag}\\s+name="([^"]+)"`);
-  const found: { name: string; text: string }[] = [];
+  const found: Element[] = [];
   /** Position of the next closing tag, -1 once there is none; only ever moves forward */
   let closeAt = 0;
 
   for (let start = text.indexOf(opening); start >= 0; ) {
     const headEnd = text.indexOf('>', start);
     if (headEnd < 0) break;
-    const name = head.exec(text.slice(start, headEnd))?.[1];
+    // `<types` is not a `<type`.
+    if (!/[\s/>]/.test(text[start + opening.length]!)) {
+      start = text.indexOf(opening, start + opening.length);
+      continue;
+    }
+    const selfClosing = text[headEnd - 1] === '/';
     let end = headEnd + 1;
-    if (name !== undefined && text[headEnd - 1] !== '/') {
+    if (!selfClosing) {
       if (closeAt >= 0 && closeAt < headEnd) closeAt = text.indexOf(closing, headEnd);
       // Without a closing tag further on, only self-closing elements can still be complete.
       end = closeAt < 0 ? -1 : closeAt + closing.length;
     }
-    if (name !== undefined && end > 0) found.push({ name, text: text.slice(start, end) });
+    if (end > 0) {
+      const head = text.slice(start + opening.length, selfClosing ? headEnd - 1 : headEnd);
+      found.push({ start, end, head, body: selfClosing ? '' : text.slice(headEnd + 1, closeAt) });
+    }
     start = text.indexOf(opening, end > 0 ? end : headEnd + 1);
   }
   return found;
+}
+
+/** The value of an attribute in the opening tag of an element. */
+export const attribute = (head: string, name: string) => new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(head)?.[1];
+
+/** The complete `<tag name="...">...</tag>` elements of a document, in document order. */
+export function blocks(xml: string, tag: string): { name: string; text: string }[] {
+  const text = withoutComments(xml);
+  return elements(text, tag).flatMap(({ start, end, head }) => {
+    const name = /^\s+name="([^"]+)"/.exec(head)?.[1];
+    return name === undefined ? [] : [{ name, text: text.slice(start, end) }];
+  });
 }
 
 /** Names of all `<tag name="...">` elements, including those that are commented out. */

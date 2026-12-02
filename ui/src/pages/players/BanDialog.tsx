@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react';
 import { BE_GUID, STEAM64 } from '../../../../src/shared/players';
 import { api } from '../../api';
+import { useAction } from '../../async';
 import { Button, Chip, Field } from '../../components';
 import { Dialog } from '../../confirm';
-import { useAction } from '../../hooks';
 
 const DURATIONS = [
   { label: '1 hour', minutes: 60 },

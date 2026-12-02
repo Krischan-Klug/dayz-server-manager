@@ -2,9 +2,9 @@ import { memo, useCallback, useEffect, useRef, useState, type ComponentType, typ
 import { can, type Permission } from '../../src/shared/roles';
 import type { Session, SessionUser } from '../../src/shared/types';
 import { api, UNAUTHORIZED_EVENT } from './api';
+import { useAction } from './async';
 import { Button, ErrorBoundary, Field, NotAllowed } from './components';
 import { Dialog, useConfirmDiscard } from './confirm';
-import { ConfigProvider, StatusContext, StatusStore, useAction, UserContext, useStatusOf, useUser } from './hooks';
 import { BackupsIcon, ConfigIcon, ConsoleIcon, ModsIcon, OverviewIcon, UsersIcon, type Icon } from './icons';
 import { guardLeaving, hasUnsaved, useRoute } from './navigation';
 import { Backups } from './pages/Backups';
@@ -14,7 +14,9 @@ import { Mods } from './pages/Mods';
 import { Overview } from './pages/Overview';
 import { Players } from './pages/Players';
 import { ServerControls, StatusAnnouncer } from './ServerControls';
+import { ConfigProvider, UserContext, useUser } from './session';
 import { Setup } from './Setup';
+import { StatusContext, StatusStore, useStatusOf } from './status';
 import { UserMenu } from './UserMenu';
 
 interface Page {
@@ -178,7 +180,7 @@ function ShellLayout({ onSignOut, onSignedOut }: { onSignOut: () => void; onSign
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">
-          <strong>DayZ Server Manager</strong>
+          <strong className="ellipsis">DayZ Server Manager</strong>
           <span>{serverName ?? ' '}</span>
         </div>
         <nav aria-label="Main">

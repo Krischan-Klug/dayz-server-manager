@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { messageOf } from '../errors.js';
 import type { LogBus } from '../logs.js';
+import { messageOf } from '../shared/format.js';
 import { lookup, parseKeyValues, readBlock } from './acf.js';
 
 const SERVER_APP = '223350';
@@ -24,7 +24,7 @@ const IDLE_MS = {
 };
 
 /** What Steam allows in an account name. */
-export const STEAM_ACCOUNT_NAME = /^[A-Za-z0-9_]{3,64}$/;
+const STEAM_ACCOUNT_NAME = /^[A-Za-z0-9_]{3,64}$/;
 /** Characters a value in a SteamCMD script cannot contain: it could end its argument or its line. */
 const UNSCRIPTABLE = /["\x00-\x1f\x7f]/;
 /** Values written without quotes */
@@ -37,12 +37,12 @@ const FAILURES: [RegExp, string][] = [
   [/No subscription/i, 'The Steam account does not own the required app'],
 ];
 
-export interface SteamCredentials {
+interface SteamCredentials {
   username: string;
   password: string;
 }
 
-export interface SteamOptions {
+interface SteamOptions {
   dir: string;
   homeDir: string;
   serverDir: string;
@@ -90,7 +90,7 @@ export function parseLatestBuild(output: string): string {
   return build;
 }
 
-export interface ProcessOptions {
+interface ProcessOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   /** Killed and rejected with `idleMessage` after this long without any output */

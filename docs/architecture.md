@@ -61,8 +61,8 @@ ever exported or sent to the browser.
 | `runner-token`, `rcon-password` | Shared by the two containers by design, created on first start. `RCON_PASSWORD` replaces the second. |
 
 Keys that this version does not know are ignored when `secrets.json`, `instance.yaml` or
-`content.yaml` is read; `instance.yaml` loses them with the next save, `content.yaml` ignores them
-so that config packages of other versions stay importable.
+`content.yaml` is read, at every level; in the two YAML files missing keys take their defaults. So
+files and config packages of older or newer versions still load. The next save writes only the keys this version knows.
 
 Archives are written under a temporary name and renamed when complete. An unfinished write is
 never listed and is removed with the next start.
@@ -106,7 +106,8 @@ Defaults are in `src/config/defaults.ts`.
 
 Everything that happens to the server goes through one event source (`src/events.ts`): the
 Activity card, the manager log and the [hooks](hooks.md) all receive the same events. The history
-keeps the newest 2000 in `events.jsonl`. When it cannot be written, for instance on a full disk,
+keeps the newest 2000 in `events.jsonl`; like `metrics.jsonl` the file is appended to and rewritten
+atomically with only the kept entries once it has grown to twice that. When it cannot be written, for instance on a full disk,
 it lives on in memory, the hooks still get every event, and the failure is logged once. The event
 types are listed in the [reference](reference.md#events). Planned restarts likewise have one
 owner, the coordinator in `src/maintenance/`, see [Running the server](server.md#planned-restarts).

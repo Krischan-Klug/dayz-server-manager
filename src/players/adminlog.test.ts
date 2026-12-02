@@ -1,7 +1,7 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { tempDir } from '../testing.js';
 import { AdminLog, parseKill, type Kill } from './adminlog.js';
 
 const ID = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcde=';
@@ -40,7 +40,7 @@ describe('AdminLog', () => {
   const DEATH = (name: string) => `12:00:00 | Player "${name}" (DEAD) (id=${ID} ${POS}) died. Stats> Water: 1 Energy: 1 Bleed sources: 0\n`;
 
   function setup() {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-'));
+    const dir = tempDir();
     const kills: string[] = [];
     // The manager's clock runs behind the files' times, so every start below is older than the files.
     const state = { startedAt: null as string | null, wanted: true, now: Date.now() - 600_000 };

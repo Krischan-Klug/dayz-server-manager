@@ -2,11 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { z } from 'zod';
-import { ArchiveDir, extract, originFields, receive, tar } from './archives.js';
-import { HttpError, messageOf } from './errors.js';
+import { ArchiveFolder, extract, originFields, receive, tar } from './archives.js';
+import { HttpError } from './errors.js';
 import type { RecordEvent } from './events.js';
 import { RUNTIME_EXTENSIONS } from './logfiles.js';
 import type { Downtime } from './server/controller.js';
+import { messageOf } from './shared/format.js';
 import { mapOf } from './shared/missions.js';
 import {
   BACKUP_PARTS,
@@ -33,7 +34,7 @@ const manifestSchema = z.object({
   format: z.literal(1),
   createdAt: z.iso.datetime(),
   reason: z.enum(BACKUP_REASONS),
-  cleanStop: z.boolean().default(true),
+  cleanStop: z.boolean(),
   ...originFields,
   parts: z.array(z.enum(BACKUP_PARTS)).min(1),
 }) satisfies z.ZodType<BackupManifest>;
@@ -48,7 +49,7 @@ function allows(entry: string, type: 'file' | 'directory'): boolean {
   return false;
 }
 
-export interface BackupsOptions {
+interface BackupsOptions {
   dir: string;
   serverDir: string;
   /** The instance and what it runs now */
@@ -68,28 +69,9 @@ export interface BackupsOptions {
  * access/…             ban.txt, whitelist.txt, priority.txt, battleye/bans.txt
  * ```
  */
-export class Backups {
-  private readonly archives: ArchiveDir<BackupManifest>;
-
+export class Backups extends ArchiveFolder<BackupManifest> {
   constructor(private readonly options: BackupsOptions) {
-    this.archives = new ArchiveDir(options.dir, {
-      manifest: MANIFEST,
-      parse: (value) => manifestSchema.parse(value),
-      allows,
-      maxUnpackedBytes: MAX_UNPACKED_BYTES,
-    });
-  }
-
-  list(): Promise<Backup[]> {
-    return this.archives.list();
-  }
-
-  fileOf(name: string): string {
-    return this.archives.fileOf(name);
-  }
-
-  remove(name: string): void {
-    this.archives.remove(name);
+    super(options.dir, { manifest: MANIFEST, parse: (value) => manifestSchema.parse(value), allows, maxUnpackedBytes: MAX_UNPACKED_BYTES });
   }
 
   /**

@@ -1,11 +1,11 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import type { HTTPMethods } from 'fastify';
 import { describe, expect, it } from 'vitest';
 import { actor } from '../actor.js';
 import { ConfigFiles } from '../config/files.js';
 import { ConfigStore } from '../config/store.js';
+import { Economy } from '../economy/economy.js';
 import { CrashReports } from '../crashes.js';
 import { HttpError } from '../errors.js';
 import { LogFiles } from '../logfiles.js';
@@ -26,6 +26,7 @@ import type { ServerController } from '../server/controller.js';
 import type { Role } from '../shared/roles.js';
 import type { ServerAction, SetupRequest } from '../shared/types.js';
 import type { Fetch, Workshop } from '../steam/workshop.js';
+import { tempDir } from '../testing.js';
 import { UserStore } from '../users.js';
 import { buildApp } from './app.js';
 import { Auth } from './auth.js';
@@ -56,10 +57,11 @@ interface CallOptions {
 
 /** The app with fakes for Steam and the server, and real config files and crash reports. */
 function manager(envPassword = '', secureCookies = false) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-'));
+  const dir = tempDir();
   const secrets = new SecretStore(path.join(dir, 'secrets.json'));
   const users = new UserStore(path.join(dir, 'users.json'), envPassword);
   const store = new ConfigStore(path.join(dir, 'instance.yaml'), path.join(dir, 'content/content.yaml'));
+  const files = new ConfigFiles(path.join(dir, 'server'), () => store.load().content.mission);
   const rcon: string[] = [];
   const events: string[] = [];
   const server = {
@@ -81,7 +83,7 @@ function manager(envPassword = '', secureCookies = false) {
   known.seen({ slot: 3, name: 'Cheater', guid: OTHER_GUID });
   const steamChecks: string[] = [];
   const actions: ServerAction[] = [];
-  const logs = new LogBus();
+  const logs = new LogBus(1500, () => {});
   let steamFailure: string | null = null;
   const crashes = new CrashReports({
     dir: path.join(dir, 'crashes'),
@@ -119,9 +121,12 @@ function manager(envPassword = '', secureCookies = false) {
       },
     } as unknown as Workshop,
     controller: server as unknown as ServerController,
-    maintenance: { act: async (action: ServerAction) => void actions.push(action) } as unknown as Maintenance,
-    files: new ConfigFiles(path.join(dir, 'server'), () => store.load().content.mission),
-    economy: {} as never,
+    maintenance: {
+      act: async (action: ServerAction) => void actions.push(action),
+      applyUpdates: () => ({ checking: false }),
+    } as unknown as Maintenance,
+    files,
+    economy: new Economy(files, () => store.load().content, (id) => path.join(dir, 'workshop', id)),
     packages: {} as never,
     // Records who the event is by, as the event log does.
     events: { record: (type: string, text: string) => events.push(`${type}: ${text}${actor() ? ` (by ${actor()})` : ''}`) } as unknown as EventLog,
@@ -139,7 +144,7 @@ function manager(envPassword = '', secureCookies = false) {
     metrics: new Metrics({
       file: path.join(dir, 'metrics.jsonl'),
       dataDir: dir,
-      host: { stats: async () => ({ cpu: 12.5, memory: 1024, cores: 2, memoryTotal: 4096 }) },
+      runner: { stats: async () => ({ cpu: 12.5, memory: 1024, memoryTotal: 4096 }) },
       players: () => 1,
       record: () => {},
       log: () => {},
@@ -200,6 +205,8 @@ function registeredRoutes(tree: string): [HTTPMethods, string][] {
 async function setUp(envPassword = '', secureCookies = false) {
   const instance = manager(envPassword, secureCookies);
   const { cookie } = await instance.call('POST', '/api/setup', SETUP);
+  // The setup's own entry is checked with the setup; each test sees only what it caused.
+  instance.events.length = 0;
   /** Adds a user and signs it in */
   const signedIn = async (name: string, role: Role) => {
     await instance.users.create({ name, role, password: `${name}-pass-123` });
@@ -210,7 +217,7 @@ async function setUp(envPassword = '', secureCookies = false) {
 
 describe('first-run setup', () => {
   it('is open to the first visitor when UI_PASSWORD is not set, and closes once done', async () => {
-    const { call, actions, store, steamChecks, users } = manager();
+    const { call, actions, events, store, steamChecks, users } = manager();
     expect((await call('GET', '/api/session')).body).toEqual({ user: null, setupRequired: true, builtInOwner: false });
     expect((await call('GET', '/api/config')).status).toBe(401);
     expect((await call('GET', '/api/setup')).body).toMatchObject({ serverInstalled: false, steamcmdInstalled: true, server: { name: 'DayZ Server' } });
@@ -231,6 +238,7 @@ describe('first-run setup', () => {
     expect(done).toMatchObject({ status: 200, body: { user: { name: 'boss', role: 'owner', builtIn: false } } });
     expect(done.cookie).toMatch(/^dzm_session=/);
     expect(actions).toEqual(['start']);
+    expect(events).toEqual(['changed: Setup done: owner boss added, Steam account set, admin password set, server settings saved (by boss)']);
     expect(users.list()).toMatchObject([{ name: 'boss', role: 'owner' }]);
     expect(store.load().instance).toMatchObject({ name: 'Wizard Server', maxPlayers: 40 });
     expect((await call('GET', '/api/session', undefined, done.cookie)).body).toEqual({
@@ -572,7 +580,11 @@ describe('audit', () => {
     await call('POST', '/api/rcon', { command: '#login admin-pass-1' }, cookie);
     await call('PUT', '/api/accounts', { steamApiKey: GOOD_KEY, adminPassword: '' }, cookie);
     const hook = await call('POST', '/api/hooks', { name: 'Team', kind: 'discord', url: 'https://hooks.test/api/webhooks/1/token-part', events: [], enabled: true }, cookie);
-    await call('DELETE', `/api/hooks/${(hook.body as { id: string }).id}`, undefined, cookie);
+    const hookId = (hook.body as { id: string }).id;
+    await call('PUT', `/api/hooks/${hookId}`, { name: 'Team', enabled: true }, cookie);
+    await call('PUT', `/api/hooks/${hookId}`, { name: 'Crew' }, cookie);
+    await call('DELETE', `/api/hooks/${hookId}`, undefined, cookie);
+    await call('POST', '/api/updates/apply', undefined, cookie);
     await call('POST', '/api/users', { name: 'Mia', role: 'moderator', password: 'mia-pass-123' }, cookie);
     await call('PUT', '/api/users/mia', { role: 'moderator', password: 'mia-pass-456' }, cookie);
     await call('PUT', '/api/files/content?path=profiles/notes.txt', { content: 'x' }, cookie);
@@ -587,7 +599,9 @@ describe('audit', () => {
         'RCon command: #login (arguments hidden)',
         'Accounts changed: Steam Web API key set, admin password removed',
         'Hook added: Team',
-        'Hook removed: Team',
+        'Hook changed: Team, now Crew',
+        'Hook removed: Crew',
+        'Restart planned for the available updates',
         'User mia added as moderator',
         'User mia: password reset',
         'File saved: profiles/notes.txt',
@@ -866,9 +880,60 @@ describe('metrics', () => {
   it('answers each range in buckets, with the disk', async () => {
     const { call, cookie } = await setUp();
     const day = await call('GET', '/api/metrics?range=24h', undefined, cookie);
-    expect(day.body).toMatchObject({ disk: { free: expect.any(Number), total: expect.any(Number), low: expect.any(Boolean) }, memoryTotal: null, cores: null });
+    expect(day.body).toMatchObject({ disk: { free: expect.any(Number), total: expect.any(Number), low: expect.any(Boolean) }, memoryTotal: null });
     expect((day.body as { samples: unknown[] }).samples).toHaveLength(288);
     expect((await call('GET', '/api/metrics', undefined, cookie)).body).toMatchObject({ samples: expect.any(Array) });
     expect((await call('GET', '/api/metrics?range=2d', undefined, cookie)).status).toBe(400);
+  });
+});
+
+describe('economy', () => {
+  const CORE = '<economycore>\n\t<ce folder="extra">\n\t\t<file name="Cars.xml" type="types" />\n\t</ce>\n</economycore>\n';
+  const TYPES = '<types><type name="Rifle"><nominal>1</nominal></type></types>';
+
+  it('adds, lists and removes economy files, never in place of an existing one', async () => {
+    const { call, cookie, dir, store, server, events, signedIn } = await setUp();
+    const mission = path.join(dir, 'server/mpmissions', store.load().content.mission);
+    fs.mkdirSync(path.join(mission, 'extra'), { recursive: true });
+    fs.writeFileSync(path.join(mission, 'cfgeconomycore.xml'), CORE);
+    fs.writeFileSync(path.join(mission, 'extra/Cars.xml'), TYPES);
+    const { content, revisions } = store.load();
+    await call('PUT', '/api/config/content', { revision: revisions.content, content: { ...content, mods: [{ id: '1', name: 'guns', title: 'Guns' }] } }, cookie);
+    fs.mkdirSync(path.join(dir, 'workshop/1/Extras'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'workshop/1/Extras/types.xml'), TYPES);
+    events.length = 0;
+    server.restartNotes = 0;
+
+    const overview = await call('GET', '/api/economy', undefined, cookie);
+    expect(overview.body).toEqual({
+      mods: [{ id: '1', title: 'Guns', folder: 'mods/guns', files: [], shipped: [{ path: 'Extras/types.xml', type: 'types' }] }],
+      misc: { folder: 'misc', files: [] },
+      unsorted: [{ folder: 'extra', files: [expect.objectContaining({ name: 'Cars.xml', entries: 1 })] }],
+      vanilla: { references: [], missing: [] },
+    });
+
+    expect((await call('POST', '/api/economy/mods/1/files', { path: 'Extras/types.xml' }, cookie)).body).toEqual({ type: 'types' });
+    expect((await call('POST', '/api/economy/mods/1/files', { path: 'Extras/types.xml' }, cookie)).status).toBe(409);
+    expect((await call('POST', '/api/economy/files', { modId: '1', name: 'types.xml', content: TYPES }, cookie)).status).toBe(409);
+    expect((await call('POST', '/api/economy/files', { modId: null, name: 'Cars.xml', content: TYPES }, cookie)).body).toEqual({ type: 'types' });
+    expect((await call('POST', '/api/economy/files', { folder: 'extra', name: 'Boats.xml', content: TYPES }, cookie)).status).toBe(400);
+    expect((await call('POST', '/api/economy/folders/move', { from: 'extra', modId: null }, cookie)).status).toBe(409);
+    expect((await call('DELETE', '/api/economy/files?folder=misc&name=Cars.xml', undefined, cookie)).status).toBe(200);
+    expect((await call('POST', '/api/economy/folders/move', { from: 'extra', modId: null }, cookie)).body).toEqual({ folder: 'misc', count: 1 });
+    expect((await call('POST', '/api/economy/folders/move', { from: 'misc', modId: '1' }, cookie)).body).toEqual({ folder: 'mods/guns', count: 1 });
+    expect(fs.existsSync(path.join(mission, 'mods/guns/Cars.xml'))).toBe(true);
+    expect((await call('POST', '/api/economy/vanilla', undefined, cookie)).status).toBe(409);
+
+    expect(events).toEqual(
+      [
+        'Economy file added from Guns: types.xml',
+        'Economy file added: misc/Cars.xml',
+        'Economy file removed: misc/Cars.xml',
+        'Economy folder extra moved to misc',
+        'Economy folder misc moved to mods/guns',
+      ].map((text) => `changed: ${text} (by boss)`),
+    );
+    expect(server.restartNotes).toBe(5);
+    expect((await call('GET', '/api/economy', undefined, await signedIn('mona', 'moderator'))).status).toBe(403);
   });
 });

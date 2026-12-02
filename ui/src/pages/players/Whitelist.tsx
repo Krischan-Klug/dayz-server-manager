@@ -2,9 +2,9 @@ import { useState, type FormEvent } from 'react';
 import { PLAYER_ID, STEAM64 } from '../../../../src/shared/players';
 import type { WhitelistEntry, WhitelistInput } from '../../../../src/shared/types';
 import { api } from '../../api';
+import { useAction, useLoad } from '../../async';
 import { Button, Card, Empty, Field, Fields, IconButton, Loading, RetryBanner, Toggle } from '../../components';
 import { useConfirm } from '../../confirm';
-import { useAction, useLoad } from '../../hooks';
 import { PlusIcon, ShieldIcon, TrashIcon } from '../../icons';
 
 /** What to send back for an entry: its Steam64 ID where known, so it stays in the comment. */

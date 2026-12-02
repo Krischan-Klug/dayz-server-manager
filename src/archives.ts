@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
 import { z } from 'zod';
 import { HttpError } from './errors.js';
+import { fileStamp } from './shared/format.js';
 import type { Archive } from './shared/types.js';
 
 const NAME = /^[\w-]+\.tar\.gz$/;
@@ -49,9 +50,9 @@ export const originFields = {
 
 // --- Reading archives --------------------------------------------------------
 
-export type EntryType = 'file' | 'directory' | 'other';
+type EntryType = 'file' | 'directory' | 'other';
 
-export interface TarEntry {
+interface TarEntry {
   /** As written in the archive */
   path: string;
   /** `other`: links, devices, fifos and anything else that is not a plain file or folder */
@@ -197,14 +198,14 @@ export async function scanTar(
  * The entry path in normal form, or null when it could leave the target folder: absolute paths,
  * `..`, `.` or empty segments and backslashes. A leading `./` and a trailing `/` are dropped.
  */
-export function cleanPath(raw: string): string | null {
+function cleanPath(raw: string): string | null {
   const relative = raw.replace(/^\.\//, '').replace(/\/$/, '');
   if (!relative || relative.startsWith('/') || /[\\\0]/.test(relative)) return null;
   return relative.split('/').every((segment) => segment && segment !== '.' && segment !== '..') ? relative : null;
 }
 
 /** What one kind of archive looks like. */
-export interface Layout<M> {
+interface Layout<M> {
   /** File name of the manifest, which must be the first entry */
   manifest: string;
   /** Validates a parsed manifest; throws when it is invalid */
@@ -271,7 +272,7 @@ export class ArchiveDir<M extends { createdAt: string }> {
     return archives.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.name.localeCompare(a.name));
   }
 
-  async info(file: string): Promise<Archive<M>> {
+  private async info(file: string): Promise<Archive<M>> {
     return (await this.list()).find((archive) => archive.name === path.basename(file))!;
   }
 
@@ -301,8 +302,7 @@ export class ArchiveDir<M extends { createdAt: string }> {
   }
 
   private newFile(label: string): string {
-    // sv-SE formats as "YYYY-MM-DD HH:MM:SS".
-    const stamp = new Date().toLocaleString('sv-SE').replace(' ', '_').replaceAll(':', '-');
+    const stamp = fileStamp(new Date());
     const suffix = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     const base = `${stamp}${suffix ? `_${suffix}` : ''}`;
     let file = path.join(this.dir, `${base}.tar.gz`);
@@ -372,5 +372,29 @@ export class ArchiveDir<M extends { createdAt: string }> {
       return null;
     }
     return manifest;
+  }
+}
+
+/**
+ * Backups and config packages as the API offers them alike: listed, downloaded and deleted. Each
+ * adds how its archives are made and used.
+ */
+export abstract class ArchiveFolder<M extends { createdAt: string }> {
+  protected readonly archives: ArchiveDir<M>;
+
+  constructor(dir: string, layout: Layout<M>) {
+    this.archives = new ArchiveDir(dir, layout);
+  }
+
+  list(): Promise<Archive<M>[]> {
+    return this.archives.list();
+  }
+
+  fileOf(name: string): string {
+    return this.archives.fileOf(name);
+  }
+
+  remove(name: string): void {
+    this.archives.remove(name);
   }
 }

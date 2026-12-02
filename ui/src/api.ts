@@ -5,13 +5,13 @@ import type {
   Backup,
   Ban,
   BanRequest,
-  Checks,
   ConfigFile,
   ConfigPackage,
   ConfigState,
   ContentSave,
   EconomyOverview,
   FileComparison,
+  Finding,
   InstanceSave,
   KickRequest,
   KnownPlayer,
@@ -36,14 +36,14 @@ import type {
   UpdateState,
   User,
   UserUpdate,
-  VanillaReport,
   Whitelist,
   WhitelistInput,
   WipeScope,
   WorkshopItem,
   WorkshopSearch,
 } from '../../src/shared/types';
-import type { Delivery, EventGroup, Hook, HookInput, HookUpdate } from '../../src/shared/hooks';
+import type { EventGroup } from '../../src/shared/events';
+import type { Delivery, Hook, HookInput, HookUpdate } from '../../src/shared/hooks';
 
 export const UNAUTHORIZED_EVENT = 'dzm:unauthorized';
 
@@ -166,21 +166,22 @@ export const api = {
 
   files: () => request<ConfigFile[]>('GET', '/files'),
   readFile: (path: string) => request<{ content: string }>('GET', `/files/content${query(path)}`),
-  /** Refused with 422 and a `SyntaxRejection` for XML or JSON that is not well-formed, unless `force` */
+  /** Refused with 422 and `{ error, line }` for XML or JSON that is not well-formed, unless `force` */
   writeFile: (path: string, content: string, force = false) => request('PUT', `/files/content${query(path)}`, { content, force }),
   deleteFile: (path: string) => request('DELETE', `/files${query(path)}`),
 
   economy: () => request<EconomyOverview>('GET', '/economy'),
-  addEconomyFile: (folder: string, name: string, content: string) =>
-    request<{ type: string }>('POST', '/economy/files', { folder, name, content }),
+  /** Into a mod's folder, or into misc for a mod id of null */
+  addEconomyFile: (modId: string | null, name: string, content: string) =>
+    request<{ type: string }>('POST', '/economy/files', { modId, name, content }),
   addShippedFile: (modId: string, path: string) => request<{ type: string }>('POST', `/economy/mods/${modId}/files`, { path }),
   removeEconomyFile: (folder: string, name: string) =>
     request('DELETE', `/economy/files?folder=${encodeURIComponent(folder)}&name=${encodeURIComponent(name)}`),
-  moveEconomyFolder: (from: string, modId: string) =>
+  /** Into a mod's folder, or into misc for a mod id of null; refused with 409 when a name is taken there */
+  moveEconomyFolder: (from: string, modId: string | null) =>
     request<{ folder: string; count: number }>('POST', '/economy/folders/move', { from, modId }),
-  vanilla: () => request<VanillaReport>('GET', '/economy/vanilla'),
   addVanilla: () => request<{ file: string; count: number }>('POST', '/economy/vanilla'),
-  checks: () => request<Checks>('GET', '/checks'),
+  checks: () => request<Finding[]>('GET', '/checks'),
   /** A crash report as Markdown */
   crash: (name: string) => text(`/crashes/${name}`),
   crashUrl: (name: string) => `/api/crashes/${name}/download`,

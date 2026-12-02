@@ -9,10 +9,10 @@ import type { Ban, Status } from '../shared/types.js';
 import { battlEyeGuid } from './ids.js';
 
 /** A ban as BattlEye keeps it; the player's name is added by whoever knows it. */
-export type BanEntry = Omit<Ban, 'name'>;
+type BanEntry = Omit<Ban, 'name'>;
 
 /** What the ban list needs of the server. */
-export interface BanServer {
+interface BanServer {
   readonly busy: boolean;
   status(): Pick<Status, 'state' | 'rconConnected'>;
   command(command: string): Promise<string>;
@@ -71,19 +71,18 @@ export class Bans {
 
   /**
    * Bans a GUID for `minutes`, 0 for ever. A player online with that GUID is banned in his slot,
-   * which kicks him at once. Returns whether he was online.
+   * which kicks him at once.
    */
-  async add(guid: string, minutes: number, reason: string): Promise<boolean> {
+  async add(guid: string, minutes: number, reason: string): Promise<void> {
     const text = oneLine(reason);
     if (this.source(true) === 'file') {
       const end = minutes === 0 ? -1 : Math.floor(this.now().getTime() / 1000) + minutes * 60;
       this.writeFile([...this.readFile().map(({ line }) => line), `${guid} ${end} ${text}`.trim()]);
-      return false;
+      return;
     }
     const online = parsePlayers(await this.server.command('players')).find((player) => player.guid === guid);
     await this.server.command(`${online ? `ban ${online.slot}` : `addBan ${guid}`} ${minutes} ${text}`.trim());
     await this.server.command('writeBans');
-    return online !== undefined;
   }
 
   /** Removes entry `index`, only while that entry still bans `id`: numbers shift as bans end or go. */

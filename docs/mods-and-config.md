@@ -65,29 +65,41 @@ server is stopped; the mod may overwrite them while it runs or when it shuts dow
 ## Economy files
 
 Mods bring their own loot, event and spawnable-type tables. Instead of pasting them into
-`db/types.xml`, Config → Economy keeps each mod's files in the mission folder `mods/<folder name>/`
-and registers them in `cfgeconomycore.xml`. **That file is the only truth for which files the game
-loads**; the manager edits only its `<ce>` blocks and keeps no state of its own. A folder belongs to
+`db/types.xml`, the manager keeps them as separate files that `cfgeconomycore.xml` registers.
+**An economy file belongs either to a mod and lies in the mission folder `mods/<folder name>/`, or
+to no mod and lies in `misc/`.** `cfgeconomycore.xml` is the only truth for which files the game
+loads; the manager edits only its `<ce>` blocks and keeps no state of its own. A folder belongs to
 a mod by its name alone.
 
-- **From the Workshop download**: XML files a mod ships can be copied into its folder and
-  registered. The type is read from the file's root element.
-- **Upload**: XML files from your computer go into the selected group's folder.
-- **Not loadable separately**: files such as `cfgeventspawns.xml` are not added; the list names the
-  mission file to merge them into by hand.
-- **Move a folder**: a registered folder that is not a mod's (for instance one a mission brings)
-  can be moved into a mod's folder. Its files keep their order and types; the old folder and its
-  `<ce>` block are removed. Nothing moves when a file of the same name is already there.
-- Removing a file deletes it and its registration. A registered file that does not exist is marked
-  "missing".
+Config → Economy shows one card per mod that has economy files or ships some, in load order, then
+the **Misc** card. A filter at the top narrows every card to the files whose name matches. Mods with
+neither are named in one line at the end.
+
+- **A mod's card** lists its registered files with their kind (`types`, `spawnabletypes`,
+  `events`, …) and number of entries, then what its Workshop download ships and the mission does
+  not load yet: **Not loaded** with an **Add** button, or **Merge into `<file>` by hand** for files
+  such as `cfgeventspawns.xml` that cannot be loaded separately. A registered file that does not
+  exist is marked **File missing**. The header counts these, in the warning colour, and has **Add
+  files** to upload XML files from your computer into the mod's folder. The type is read from each
+  file's root element.
+- **The Misc card** lists the files of `misc/`, has **Add files** for it, and shows the vanilla
+  check (below). Every other folder `cfgeconomycore.xml` registers, for instance one a mission
+  brings, appears in it as **Not sorted**, with **Move to Misc** and **Move to mod …**: its files
+  move into that folder with their order and types, and the old folder and its `<ce>` block are
+  removed. Nothing moves when a file of the same name is already there.
+- A file is never added in place of one of the same name in that folder, registered or not, also
+  when only upper and lower case differ: it may hold the server's own values. Edit that file under
+  Config files, or remove it first.
+- Removing a file deletes it and its registration.
 
 ### Vanilla items
 
-The **Vanilla items** card compares the mission with the stock missions SteamCMD installs with the
-server (Chernarus, Livonia, Sakhal, Nasdara, except the instance's own), so it always matches the
-installed game version. It lists the loot types the mission lacks and adds them as a new economy
-file under `vanilla/`. The stock tables contain entries the game itself ignores; comment those out,
-and the comparison treats them as left out on purpose.
+The Misc card compares the mission with the stock missions SteamCMD installs with the server
+(Chernarus, Livonia, Sakhal, Nasdara, except the instance's own), so it always matches the installed
+game version. It shows how many loot types the mission lacks (click to list them) and adds them as
+a new file in `misc/`, named by the date (`vanilla_types_<date>.xml`, a second one that day
+`vanilla_types_<date>_2.xml`). The stock tables contain entries the game itself ignores; comment
+those out, and the comparison treats them as left out on purpose.
 
 ## Config check
 

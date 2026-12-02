@@ -1,8 +1,10 @@
 import { api } from '../../api';
-import { Badge, Banner, Button, Card, formatWhen } from '../../components';
-import { useAction, useCan, useRefreshStatus, useStatusOf } from '../../hooks';
+import { useAction } from '../../async';
+import { Badge, Banner, Button, Card, isUp, ModUpdateBadge } from '../../components';
+import { formatWhen } from '../../format';
 import { DownloadIcon, RefreshIcon } from '../../icons';
-import { isUp } from '../../ServerControls';
+import { useCan } from '../../session';
+import { useRefreshStatus, useStatusOf } from '../../status';
 
 export function UpdatesCard() {
   const view = useStatusOf(({ status }) => status && { updates: status.updates, up: isUp(status) });
@@ -41,7 +43,7 @@ export function UpdatesCard() {
     >
       {error && <Banner kind="error">{error}</Banner>}
 
-      <ul className="update-list">
+      <ul className="update-list bare-list">
         <li>
           <div className="grow">
             <div>Game</div>
@@ -65,15 +67,7 @@ export function UpdatesCard() {
               <div>{mod.title}</div>
               {mod.held && <div className="hint warn-text">{mod.held}</div>}
             </div>
-            {mod.downloaded ? (
-              <Badge tone="muted" title="Loads with the next start">
-                Downloaded
-              </Badge>
-            ) : mod.installedAt ? (
-              <Badge tone="warn">Update available</Badge>
-            ) : (
-              <Badge tone="info">Not downloaded</Badge>
-            )}
+            <ModUpdateBadge update={mod} />
           </li>
         ))}
       </ul>

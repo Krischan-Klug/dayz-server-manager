@@ -1,7 +1,7 @@
 // Valve's text KeyValues format, used by SteamCMD's .acf manifests and its app_info_print output:
 // quoted keys, each followed by a quoted value or a `{ ... }` block.
 
-export interface KeyValues {
+interface KeyValues {
   [key: string]: string | KeyValues;
 }
 

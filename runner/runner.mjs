@@ -8,10 +8,10 @@
  *   GET  /status              { running, pid, startedAt, exit: { code, signal, at } | null, stopping }
  *   POST /start { args }      starts /data/server/DayZServer; 409 when it is running
  *   POST /stop  { signal }    sends SIGTERM or SIGKILL; 409 when it is not running
- *   GET  /events?after=<id>   Server-Sent Events `line` { stream, text, at }, `exit` { code, signal, at }
+ *   GET  /events?after=<id>   Server-Sent Events `line` { text, at }, `exit` { code, signal, at }
  *                             and `stopping`, numbered. Events after `id` are replayed from a ring
  *                             of the last 2000 first.
- *   GET  /stats               { cpu, memory, cores, memoryTotal } of the game process: cpu in percent
+ *   GET  /stats               { cpu, memory, memoryTotal } of the game process: cpu in percent
  *                             of one core over the last 5 s, memory resident bytes, both null while
  *                             no game runs; memoryTotal is the container's memory limit, else the
  *                             machine's memory.
@@ -28,7 +28,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 
 const DATA_DIR = '/data';
-export const PORT = 8090;
+const PORT = 8090;
 const RING_SIZE = 2000;
 const PING_MS = 15_000;
 const BODY_LIMIT = 64 * 1024;
@@ -60,10 +60,11 @@ class RequestError extends Error {
 
 /**
  * Reads a secret shared through the data volume, creating it when missing. The file appears
- * atomically with its content, so the manager and the runner may race to create it.
+ * atomically with its content, so the manager and the runner may race to create it. Keep this in
+ * step with `readOrCreateSecret` in the manager's `src/env.ts`: both must create the token alike.
  * @param {string} file
  */
-export function readOrCreateSecret(file) {
+function readOrCreateSecret(file) {
   if (!fs.existsSync(file)) {
     const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
     fs.writeFileSync(temp, randomBytes(32).toString('hex'), { mode: 0o600 });
@@ -78,9 +79,16 @@ export function readOrCreateSecret(file) {
   return fs.readFileSync(file, 'utf8').trim();
 }
 
-/** @param {Promise<unknown>} promise @param {number} ms */
-const within = (promise, ms) =>
-  Promise.race([promise.then(() => true), new Promise((resolve) => setTimeout(() => resolve(false), ms))]);
+/** Resolves true when `promise` settles within `ms`. @param {Promise<unknown>} promise @param {number} ms */
+async function within(promise, ms) {
+  /** @type {NodeJS.Timeout | undefined} */
+  let timer;
+  try {
+    return await Promise.race([promise.then(() => true), new Promise((resolve) => (timer = setTimeout(() => resolve(false), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** CPU time a process has used, in seconds, from fields 14 and 15 of `/proc/<pid>/stat`. @param {number} pid */
 function cpuSeconds(pid) {
@@ -133,8 +141,9 @@ async function readJson(request) {
  * @param {number} [options.graceMs] How long a shutdown waits for the manager before it sends SIGTERM.
  * @param {number} [options.killAfterMs] How long after its start a shutdown sends SIGKILL.
  * @param {number} [options.sampleMs] How often the game's CPU time is sampled.
+ * @param {(text: string) => void} [options.log] Where the game's output and the runner's own messages go: the container log.
  */
-export function createRunner({ dataDir = DATA_DIR, launch, graceMs = GRACE_MS, killAfterMs = KILL_AFTER_MS, sampleMs = 5000 } = {}) {
+export function createRunner({ dataDir = DATA_DIR, launch, graceMs = GRACE_MS, killAfterMs = KILL_AFTER_MS, sampleMs = 5000, log = console.log } = {}) {
   const serverDir = path.join(dataDir, 'server');
   const homeDir = path.join(dataDir, 'home');
   const binary = launch ?? { command: path.join(serverDir, 'DayZServer'), args: [] };
@@ -193,7 +202,6 @@ export function createRunner({ dataDir = DATA_DIR, launch, graceMs = GRACE_MS, k
     return {
       cpu: pid && sample?.pid === pid ? sample.cpu : null,
       memory: pid ? residentBytes(pid) : null,
-      cores: os.availableParallelism(),
       memoryTotal: memoryTotal(),
     };
   };
@@ -220,16 +228,16 @@ export function createRunner({ dataDir = DATA_DIR, launch, graceMs = GRACE_MS, k
     }
 
     startedAt = new Date().toISOString();
-    console.log(`Server started, pid ${process_.pid}`);
-    process_.on('error', (error) => console.error(`Server process: ${error.message}`));
-    for (const [stream, input] of /** @type {const} */ ([['stdout', process_.stdout], ['stderr', process_.stderr]])) {
+    log(`Server started, pid ${process_.pid}`);
+    process_.on('error', (error) => log(`Server process: ${error.message}`));
+    for (const input of [process_.stdout, process_.stderr]) {
       readline.createInterface({ input }).on('line', (line) => {
         // BattlEye prints its config, password included, when it starts.
         const text = line.replace(/(RConPassword )\S+/, '$1***');
         // The game's output goes to this container's log, and only here.
-        console.log(text);
+        log(text);
         // A replay after a manager restart keeps the time the line was written.
-        emit('line', { stream, text, at: new Date().toISOString() });
+        emit('line', { text, at: new Date().toISOString() });
       });
     }
     exited = new Promise((resolve) =>
@@ -237,7 +245,7 @@ export function createRunner({ dataDir = DATA_DIR, launch, graceMs = GRACE_MS, k
         child = undefined;
         startedAt = null;
         lastExit = { code, signal, at: new Date().toISOString() };
-        console.log(`Server exited (${signal ?? `code ${code}`})`);
+        log(`Server exited (${signal ?? `code ${code}`})`);
         emit('exit', lastExit);
         resolve(undefined);
       }),
@@ -307,14 +315,14 @@ export function createRunner({ dataDir = DATA_DIR, launch, graceMs = GRACE_MS, k
 
   async function shutdown() {
     stopping = true;
-    console.log('Shutting down, waiting for the server to stop');
+    log('Shutting down, waiting for the server to stop');
     emit('stopping', {});
     const current = child;
     if (current) {
       // The manager reacts to `stopping` with a clean shutdown through RCon; escalate only after that.
       if (!(await within(exited, graceMs))) current.kill('SIGTERM');
       if (!(await within(exited, killAfterMs - graceMs))) {
-        console.log(`Server still running ${killAfterMs / 60_000} minutes after the stop began, killing it`);
+        log(`Server still running ${killAfterMs / 60_000} minutes after the stop began, killing it`);
         current.kill('SIGKILL');
       }
       await exited;

@@ -1,13 +1,13 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { text } from 'node:stream/consumers';
 import { describe, expect, it } from 'vitest';
 import { LogFiles, logKind, pruneLogs } from './logfiles.js';
+import { tempDir } from './testing.js';
 
 /** A server folder; `put` writes a file `age` seconds old. */
 function serverDir() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-'));
+  const root = tempDir();
   const put = (file: string, age = 0, content: string | Buffer = '') => {
     const full = path.join(root, file);
     fs.mkdirSync(path.dirname(full), { recursive: true });
@@ -145,6 +145,7 @@ describe('LogFiles', () => {
     }
   });
 
+  // Not on Windows (CI runs it on Linux): symbolic links there need administrator rights.
   it.skipIf(process.platform === 'win32')('never lists or follows a link', async () => {
     const { root, put } = serverDir();
     put('secret.txt', 0, 'secret');

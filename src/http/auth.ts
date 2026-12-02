@@ -47,7 +47,7 @@ export class RateLimit {
   }
 }
 
-export interface AuthOptions {
+interface AuthOptions {
   /** Random signing secret in the manager's secrets volume, created on first use */
   keyFile: string;
   /** UI_PASSWORD, empty when unset. Mixed into the signing key, so changing it ends all sessions. */

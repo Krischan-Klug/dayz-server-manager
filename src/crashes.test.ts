@@ -1,15 +1,14 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CrashReports } from './crashes.js';
+import { tempDir } from './testing.js';
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-'));
 const origin = () => ({ instance: 'Test', mission: 'empty.sahrani', gameBuild: null, mods: [] });
 
 describe('CrashReports', () => {
   it('returns the name of each report and keeps the newest ten', () => {
-    const root = tmp();
+    const root = tempDir();
     const crashes = new CrashReports({ dir: path.join(root, 'crashes'), profilesDir: path.join(root, 'profiles'), origin, log: () => {} });
     const names: (string | undefined)[] = [];
     for (let minute = 0; minute < 12; minute++) {
@@ -24,7 +23,7 @@ describe('CrashReports', () => {
   });
 
   it('never throws, so a failing report cannot stop the crash restart', () => {
-    const root = tmp();
+    const root = tempDir();
     const blocker = path.join(root, 'file');
     fs.writeFileSync(blocker, '');
     const logs: string[] = [];

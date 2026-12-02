@@ -1,4 +1,4 @@
-import { messageOf } from '../errors.js';
+import { messageOf } from '../shared/format.js';
 import type { Fetch } from '../steam/workshop.js';
 import type { Outgoing } from './format.js';
 
@@ -22,7 +22,7 @@ export interface Sent {
   body: unknown;
 }
 
-export interface QueueOptions {
+interface QueueOptions {
   fetch: Fetch;
   sleep: (ms: number) => Promise<void>;
   capacity?: number;

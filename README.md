@@ -2,7 +2,7 @@
 
 A self-hosted web UI to install, run, update and moderate a DayZ server in Docker.
 
-![The Overview page: server status with start and stop controls, the next planned restart, available updates, performance charts and the activity history](docs/images/overview.png)
+![The Overview page: server status with start and stop controls, the next planned restart, available updates, performance charts and the Activity history](docs/images/overview.png)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Docker Compose](https://img.shields.io/badge/runs%20on-Docker%20Compose-2496ED.svg)

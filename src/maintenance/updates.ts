@@ -1,18 +1,18 @@
 import type { ModRef } from '../config/schema.js';
-import { messageOf } from '../errors.js';
+import { messageOf } from '../shared/format.js';
 import type { GameUpdate, ModUpdate, UpdateState } from '../shared/types.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 
 /** The first check runs this long after the manager starts. */
 const FIRST_CHECK_DELAY_MS = 30_000;
 
-/** Update state without the hold reasons and the download, which the maintenance runner adds. */
-export type WatchedUpdates = Omit<UpdateState, 'game' | 'mods' | 'downloading'> & {
+/** Update state without the hold reasons and the download, which `Maintenance` adds. */
+type WatchedUpdates = Omit<UpdateState, 'game' | 'mods' | 'downloading'> & {
   game: Omit<GameUpdate, 'held'>;
   mods: Omit<ModUpdate, 'held'>[];
 };
 
-export interface WatcherOptions {
+interface WatcherOptions {
   steam: Pick<SteamCmd, 'latestBuild' | 'installedBuild' | 'installedMods' | 'modChangedSince'>;
   workshop: { details(ids: string[]): Promise<Map<string, { title: string; timeUpdated: number }>> };
   /** The mods of the content, in load order */

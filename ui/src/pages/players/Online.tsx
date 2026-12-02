@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import type { Player } from '../../../../src/shared/types';
 import { api } from '../../api';
-import { Button, Card, Empty, formatWhen, Loading } from '../../components';
+import { useAction } from '../../async';
+import { Button, Card, Empty, Loading } from '../../components';
 import { usePrompt } from '../../confirm';
-import { useAction, useRefreshStatus, useStatusOf } from '../../hooks';
+import { formatWhen } from '../../format';
 import { OnlineIcon } from '../../icons';
+import { useRefreshStatus, useStatusOf } from '../../status';
 import { BanDialog } from './BanDialog';
 
 export function Online() {
@@ -22,9 +24,7 @@ export function Online() {
 
   const kick = async ({ slot, guid, name }: Player) => {
     const reason = await prompt({ title: `Kick ${name}?`, label: 'Reason', placeholder: 'Shown to the player', action: 'Kick', danger: true });
-    if (reason === null) return;
-    await run(() => api.kick(slot, { guid, reason }), `${name} kicked`);
-    await refresh();
+    if (reason !== null && (await run(() => api.kick(slot, { guid, reason }), `${name} kicked`))) await refresh();
   };
 
   const players = server?.players ?? [];

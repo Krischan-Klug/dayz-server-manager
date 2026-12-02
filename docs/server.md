@@ -85,8 +85,10 @@ The manager asks Steam for the latest server build and mod versions every **Chec
   are only reported. **Update and restart** on the Overview works either way.
 - **Mod updates are downloaded ahead**, while the game runs: SteamCMD puts changed files next to
   the ones the game has loaded. The restart is planned only once the download is done or has
-  failed, and the delay counts from then, so the downtime stays short. A failed download is tried
-  again during the restart, which reports the failure.
+  failed, and the delay counts from then, so the downtime stays short. Updates found while a
+  download runs are downloaded as well before the restart is planned, and any other restart that
+  falls due meanwhile waits for the download. A failed download is tried again during the
+  restart, which reports the failure.
 - **Game updates are not downloaded ahead**, since SteamCMD updates the server folder in place. A
   check that finds both plans one restart once the mods are downloaded.
 - A mod update counts as available until the running game has loaded it. A downloaded mod is told
@@ -153,7 +155,7 @@ disk use of the data volume.
 - CPU is percent of one core, so it exceeds 100 % with several cores busy.
 - The memory scale is the `server` container's memory limit, else the machine's memory.
 - Gaps mean the server was stopped or the manager was down.
-- One sample a minute, seven days kept, the file compacted once a day. Longer ranges are averaged
+- One sample a minute, seven days kept. Longer ranges are averaged
   into fewer than 300 points, players at their highest.
 - At 90 % disk use the disk shows **Almost full** and a `disk-low` event is recorded, once, and
   again only after the space has recovered.

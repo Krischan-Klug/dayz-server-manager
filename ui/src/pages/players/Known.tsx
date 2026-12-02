@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { KnownPlayer } from '../../../../src/shared/types';
 import { api } from '../../api';
-import { Badge, Button, Card, Empty, formatWhen, Loading, RetryBanner } from '../../components';
-import { useLoad, useStatusOf } from '../../hooks';
+import { useLoad } from '../../async';
+import { Badge, Button, Card, Empty, Loading, RetryBanner } from '../../components';
+import { formatWhen } from '../../format';
 import { ContactsIcon } from '../../icons';
+import { useStatusOf } from '../../status';
 import { BanDialog } from './BanDialog';
 
 /** Typing pauses this long before the search runs. */

@@ -1,7 +1,7 @@
+import { EditorState, type Text } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
-import { EditorState, getDefaultExtensions, type Text } from '@uiw/react-codemirror';
 import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
-import { appTheme, languageOf } from './codemirror';
+import { editorSetup } from './codemirror';
 
 /** What the owner of an editor reads and resets; the text itself is never held in React state. */
 export interface EditorHandle {
@@ -28,6 +28,7 @@ interface Props {
 /**
  * Code editor with syntax highlighting, search (Ctrl+F), folding and Ctrl+S to save. Fills the
  * height CSS gives `.editor`. Typing does not re-render anything outside it, so large files stay fast.
+ * Load it through `CodeEditor` of `components.tsx`, which loads this module on first use.
  */
 export default function CodeEditor({ label, path, initial, handle, onDirty, onSave }: Props) {
   const parent = useRef<HTMLDivElement>(null);
@@ -50,13 +51,11 @@ export default function CodeEditor({ label, path, initial, handle, onDirty, onSa
     const state = EditorState.create({
       doc: initialText.current,
       extensions: [
-        ...getDefaultExtensions({ theme: 'dark' }),
-        appTheme,
+        ...editorSetup(path),
         EditorView.theme({ '&': { height: '100%' } }),
         keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => (callbacks.current.onSave(), true) }]),
         EditorView.contentAttributes.of({ 'aria-label': label }),
         EditorView.updateListener.of((change) => change.docChanged && update(change.state.doc)),
-        ...languageOf(path),
       ],
     });
     saved.current = state.doc;
@@ -89,5 +88,11 @@ export default function CodeEditor({ label, path, initial, handle, onDirty, onSa
     discard,
   }));
 
-  return <div ref={parent} className="editor" />;
+  // The host fills `.editor` absolutely, so the editor's `height: 100%` has a definite height to
+  // follow, also where `.editor` itself is only stretched by a flex layout.
+  return (
+    <div className="editor">
+      <div ref={parent} className="editor-host" />
+    </div>
+  );
 }

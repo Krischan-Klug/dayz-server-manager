@@ -1,11 +1,10 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { LogBus } from './logs.js';
 import { hashPassword, SecretStore, verifyPassword, writeSecretFile } from './secrets.js';
+import { tempDir } from './testing.js';
 
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-'));
 
 const ACCOUNT = { steamUsername: 'steam-user', steamPassword: 'steam-pass-1', steamApiKey: '', adminPassword: 'admin-pass-1' };
 
@@ -23,7 +22,7 @@ describe('passwords', () => {
 
 describe('writeSecretFile', () => {
   it('replaces the file in one step, readable by its owner only', () => {
-    const dir = tmp();
+    const dir = tempDir();
     const file = path.join(dir, 'nested', 'secret');
     writeSecretFile(file, 'one');
     writeSecretFile(file, 'two');
@@ -36,7 +35,7 @@ describe('writeSecretFile', () => {
 
 describe('SecretStore', () => {
   it('is set up once the file exists', () => {
-    const file = path.join(tmp(), 'secrets.json');
+    const file = path.join(tempDir(), 'secrets.json');
     const store = new SecretStore(file);
     expect(store.isSetUp).toBe(false);
     expect(store.values.steamUsername).toBe('');
@@ -51,17 +50,8 @@ describe('SecretStore', () => {
     expect(() => reloaded.setUp(ACCOUNT)).toThrow(expect.objectContaining({ status: 409 }));
   });
 
-  it('drops keys it does not know, such as the UI password hash of older versions', () => {
-    const file = path.join(tmp(), 'secrets.json');
-    fs.writeFileSync(file, JSON.stringify({ ...ACCOUNT, uiPasswordHash: 'scrypt$00$00' }));
-    const store = new SecretStore(file);
-    expect(store.values).toEqual(ACCOUNT);
-    store.update({ adminPassword: 'admin-pass-2' });
-    expect(fs.readFileSync(file, 'utf8')).not.toContain('uiPasswordHash');
-  });
-
   it('changes only what it is given and shows secrets as set or not set', () => {
-    const store = new SecretStore(path.join(tmp(), 'secrets.json'));
+    const store = new SecretStore(path.join(tempDir(), 'secrets.json'));
     expect(() => store.update({ adminPassword: 'x' })).toThrow(expect.objectContaining({ status: 409 }));
     store.setUp(ACCOUNT);
 
@@ -71,9 +61,9 @@ describe('SecretStore', () => {
   });
 
   it('feeds the log redaction with the current values', () => {
-    const store = new SecretStore(path.join(tmp(), 'secrets.json'));
+    const store = new SecretStore(path.join(tempDir(), 'secrets.json'));
     store.setUp(ACCOUNT);
-    const log = new LogBus();
+    const log = new LogBus(1500, () => {});
     log.redact(() => store.redactable());
 
     log.push('steam', 'login steam-user steam-pass-1');

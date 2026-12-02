@@ -2,20 +2,25 @@ import {
   cloneElement,
   Component,
   isValidElement,
+  lazy,
   Suspense,
   useId,
   useLayoutEffect,
   useRef,
   useState,
+  type AnchorHTMLAttributes,
   type ButtonHTMLAttributes,
+  type ComponentProps,
   type KeyboardEvent,
   type ReactElement,
   type ReactNode,
 } from 'react';
 import { ROLE_LABELS, type Role } from '../../src/shared/roles';
-import type { Status } from '../../src/shared/types';
+import type { ModUpdate, Status } from '../../src/shared/types';
+import { formatWhen } from './format';
 import { HelpIcon, RefreshIcon, SaveIcon, type Icon } from './icons';
 import { useUnsaved } from './navigation';
+import { useConfig } from './session';
 
 /** Status colours, defined once in the stylesheet as `.tone-*`. */
 export type Tone = 'ok' | 'warn' | 'error' | 'info' | 'muted';
@@ -31,16 +36,16 @@ interface CardProps {
   children?: ReactNode;
 }
 
-export function Card({ title, icon: Icon, actions, muted = false, className = '', children }: CardProps) {
+export function Card({ title, icon: Icon, actions, muted = false, className, children }: CardProps) {
   return (
-    <section className={`card ${muted ? 'muted' : ''} ${className}`}>
+    <section className={classes('card', muted && 'muted', className)}>
       {(title || actions) && <CardHeader title={title} icon={Icon} actions={actions} />}
       {children}
     </section>
   );
 }
 
-export function CardHeader({ title, icon: Icon, actions }: Pick<CardProps, 'title' | 'icon' | 'actions'>) {
+function CardHeader({ title, icon: Icon, actions }: Pick<CardProps, 'title' | 'icon' | 'actions'>) {
   return (
     <header className="card-header">
       <h2>
@@ -50,6 +55,17 @@ export function CardHeader({ title, icon: Icon, actions }: Pick<CardProps, 'titl
       {actions && <div className="row">{actions}</div>}
     </header>
   );
+}
+
+/** A card in place of content that is still loading, or failed to load and can be tried again. */
+export function LoadingCard({ error, onRetry }: { error?: string; onRetry: () => void }) {
+  return <Card>{error ? <RetryBanner error={error} onRetry={onRetry} /> : <Loading />}</Card>;
+}
+
+/** In place of a section that waits for the shared config. */
+export function ConfigLoading() {
+  const { error, reload } = useConfig();
+  return <LoadingCard error={error} onRetry={() => void reload()} />;
 }
 
 interface SettingsFormProps {
@@ -63,6 +79,10 @@ interface SettingsFormProps {
   onSave: () => void;
   /** Goes back to what is saved */
   onDiscard: () => void;
+  /** Why the last save failed, shown below the fields */
+  error?: string;
+  /** A row at the foot of the card, e.g. for a destructive action */
+  footer?: ReactNode;
   className?: string;
   children: ReactNode;
 }
@@ -71,13 +91,13 @@ interface SettingsFormProps {
  * A card of settings with Save and Discard in its header; Enter in a field saves too. The fields
  * are locked while saving, and leaving with unsaved changes asks first.
  */
-export function SettingsForm({ title, icon, dirty, invalid = false, pending, onSave, onDiscard, className = '', children }: SettingsFormProps) {
+export function SettingsForm({ title, icon, dirty, invalid = false, pending, onSave, onDiscard, error, footer, className, children }: SettingsFormProps) {
   useUnsaved(dirty);
   const canSave = dirty && !invalid && !pending;
 
   return (
     <form
-      className={`card ${className}`}
+      className={classes('card', className)}
       onSubmit={(event) => {
         event.preventDefault();
         if (canSave) onSave();
@@ -103,35 +123,56 @@ export function SettingsForm({ title, icon, dirty, invalid = false, pending, onS
       <fieldset className="plain form-body" disabled={pending}>
         {children}
       </fieldset>
+      {error && <Banner kind="error">{error}</Banner>}
+      {footer && <div className="row card-foot">{footer}</div>}
     </form>
   );
 }
 
-/** A group of related fields under a small heading. */
-export function FormSection({ title, help, children }: { title: string; help?: ReactNode; children: ReactNode }) {
+/** A group of related fields or facts under a small heading. */
+export function FormSection({ title, count, help, children }: { title: string; count?: number; help?: ReactNode; children: ReactNode }) {
   return (
     <section className="form-section">
-      <h3>
+      <h3 className="group-label">
         {title}
-        {help && <Help>{help}</Help>}
+        {count !== undefined && <span className="count">{count}</span>}
+        {help && <Help topic={title}>{help}</Help>}
       </h3>
       {children}
     </section>
   );
 }
 
+type Variant = 'primary' | 'danger' | 'ghost' | 'ghost-danger';
+
+/** The class list of a button or a link that looks like one. */
+const buttonClass = (variant: Variant | undefined, className: string | undefined) =>
+  classes('button', variant?.replace('-', ' '), className);
+
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   /** `ghost` for quiet row actions, `ghost-danger` for quiet destructive ones */
-  variant?: 'primary' | 'danger' | 'ghost' | 'ghost-danger';
+  variant?: Variant;
   icon?: Icon;
 };
 
-export function Button({ variant, icon: Icon, className = '', children, ...props }: ButtonProps) {
+export function Button({ variant, icon: Icon, className, children, ...props }: ButtonProps) {
   return (
-    <button type="button" className={`button ${variant?.replace('-', ' ') ?? ''} ${className}`} {...props}>
+    <button type="button" className={buttonClass(variant, className)} {...props}>
       {Icon && <Icon />}
       {children}
     </button>
+  );
+}
+
+type ButtonLinkProps = AnchorHTMLAttributes<HTMLAnchorElement> & { href: string; variant?: Variant; icon?: Icon };
+
+/** A link that looks like a button: to another page, or with `download` to a file the manager serves. */
+export function ButtonLink({ variant, icon: Icon, className, children, ...props }: ButtonLinkProps) {
+  return (
+    <a className={buttonClass(variant, className)} {...props}>
+      {Icon && <Icon />}
+      {children}
+    </a>
   );
 }
 
@@ -142,8 +183,8 @@ export function IconButton({ label, ...props }: IconButtonProps) {
   return <Button variant="ghost" className="icon-only" aria-label={label} title={label} {...props} />;
 }
 
-/** A small "?" next to a label that shows a short explanation on hover, focus or click. */
-export function Help({ children }: { children: ReactNode }) {
+/** A small "?" that shows a short explanation on hover, focus or click; `topic` names it for screen readers. */
+export function Help({ topic, children }: { topic: string; children: ReactNode }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const popover = useRef<HTMLSpanElement>(null);
@@ -168,7 +209,7 @@ export function Help({ children }: { children: ReactNode }) {
       <button
         type="button"
         className="help-button"
-        aria-label="Help"
+        aria-label={`Help: ${topic}`}
         aria-expanded={open}
         aria-describedby={id}
         onFocus={() => setOpen(true)}
@@ -201,10 +242,10 @@ export function Field({ label, help, error, width, children }: FieldProps) {
   const id = control?.props.id ?? generated;
 
   return (
-    <div className={`field ${width ? `w-${width}` : ''}`}>
+    <div className={classes('field', width && `w-${width}`)}>
       <span className="field-label">
         <label htmlFor={id}>{label}</label>
-        {help && <Help>{help}</Help>}
+        {help && <Help topic={label}>{help}</Help>}
       </span>
       {control ? cloneElement(control, { id, 'aria-invalid': error ? true : undefined }) : children}
       {error && <span className="field-error">{error}</span>}
@@ -273,10 +314,19 @@ export function Toggle({ label, checked, onChange }: { label: ReactNode; checked
   );
 }
 
+interface ChipProps {
+  on: boolean;
+  onClick: () => void;
+  /** A class that sets `--tone`, e.g. `source-steam`: a dot in that colour goes in front of the label */
+  swatch?: string;
+  children: ReactNode;
+}
+
 /** A pill that is on or off, for filters and for picking values of a short list. */
-export function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
+export function Chip({ on, onClick, swatch, children }: ChipProps) {
   return (
-    <button type="button" className={`chip tone-muted ${on ? 'on' : ''}`} aria-pressed={on} onClick={onClick}>
+    <button type="button" className={classes('chip', swatch ?? 'tone-muted', on && 'on')} aria-pressed={on} onClick={onClick}>
+      {swatch && <span className="dot" />}
       {children}
     </button>
   );
@@ -313,7 +363,7 @@ export function Check({
   );
 }
 
-export function Banner({ kind, children }: { kind: 'error' | 'warn' | 'info'; children: ReactNode }) {
+export function Banner({ kind, children }: { kind: 'error' | 'warn'; children: ReactNode }) {
   return (
     <div className={`banner ${kind}`} role={kind === 'error' ? 'alert' : undefined}>
       {children}
@@ -371,6 +421,19 @@ export function RoleBadge({ role }: { role: Role }) {
   return <Badge tone="muted">{ROLE_LABELS[role]}</Badge>;
 }
 
+/** Where a mod's download stands against the latest version, or nothing when it is current. */
+export function ModUpdateBadge({ update }: { update: ModUpdate }) {
+  if (update.downloaded) {
+    return (
+      <Badge tone="muted" title="Loads with the next start">
+        Downloaded
+      </Badge>
+    );
+  }
+  if (!update.installedAt) return <Badge tone="info">Not downloaded</Badge>;
+  return update.available ? <Badge tone="warn">Update available</Badge> : null;
+}
+
 // --- Failures ----------------------------------------------------------------
 
 /** A script of the UI that is gone, as after a manager update while the page was open. */
@@ -404,8 +467,14 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
   }
 }
 
-/** Content that loads on demand, such as the code editor, with its own loading and failure state. */
-export function Lazy({ children }: { children: ReactNode }) {
+// --- Code views, loaded on demand ---------------------------------------------
+
+// CodeMirror is by far the largest part of the UI, so it loads only where a code view is shown.
+const LazyCodeEditor = lazy(() => import('./CodeEditor'));
+const LazyCompareView = lazy(() => import('./CompareView'));
+
+/** Content that loads on demand, with its own loading and failure state. */
+function Lazy({ children }: { children: ReactNode }) {
   return (
     <ErrorBoundary>
       <Suspense fallback={<Loading />}>{children}</Suspense>
@@ -413,7 +482,28 @@ export function Lazy({ children }: { children: ReactNode }) {
   );
 }
 
+/** The code editor (see `CodeEditor.tsx`), loaded on first use. */
+export function CodeEditor(props: ComponentProps<typeof LazyCodeEditor>) {
+  return (
+    <Lazy>
+      <LazyCodeEditor {...props} />
+    </Lazy>
+  );
+}
+
+/** Two versions of a file side by side (see `CompareView.tsx`), loaded on first use. */
+export function CompareView(props: ComponentProps<typeof LazyCompareView>) {
+  return (
+    <Lazy>
+      <LazyCompareView {...props} />
+    </Lazy>
+  );
+}
+
 // --- Server status ---------------------------------------------------------
+
+/** The game runs or is on its way up. */
+export const isUp = (status: Status) => status.state === 'running' || status.state === 'starting';
 
 interface StatusView {
   tone: Tone;
@@ -435,10 +525,10 @@ export function viewOf(status: Status | undefined, reachable: boolean): StatusVi
     case 'starting':
     case 'stopping':
     case 'updating':
-      return { tone: 'warn', label: BUSY_LABELS[status.state], detail: status.activity, busy: true };
+      return { tone: 'warn', label: BUSY_LABELS[status.state], detail: status.operation, busy: true };
     case 'stopped':
       if (status.lastError) return { tone: 'error', label: 'Failed', detail: status.lastError, busy: false };
-      if (status.busy) return { tone: 'warn', label: 'Busy', detail: status.activity, busy: true };
+      if (status.busy) return { tone: 'warn', label: 'Busy', detail: status.operation, busy: true };
       return { tone: 'muted', label: status.installed ? 'Stopped' : 'Not installed', detail: null, busy: false };
   }
 }
@@ -447,12 +537,12 @@ export function viewOf(status: Status | undefined, reachable: boolean): StatusVi
 export function ServerStatus({ status, reachable }: { status: Status | undefined; reachable: boolean }) {
   const { tone, label, detail, busy } = viewOf(status, reachable);
   return (
-    <div className={`server-status tone-${tone} ${busy ? 'busy' : ''}`}>
+    <div className={classes('server-status', `tone-${tone}`, busy && 'busy')}>
       <span className="dot" />
       <span className="server-status-text">
         <strong>{label}</strong>
         {detail && (
-          <span className="server-status-detail" title={detail}>
+          <span className="server-status-detail ellipsis" title={detail}>
             {detail}
           </span>
         )}
@@ -461,49 +551,7 @@ export function ServerStatus({ status, reachable }: { status: Status | undefined
   );
 }
 
-// --- Formatting ------------------------------------------------------------
-
-export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
-
-export function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+/** A class attribute from the names that are set. */
+function classes(...names: (string | false | null | undefined)[]): string {
+  return names.filter(Boolean).join(' ');
 }
-
-export function formatDuration(from: string, now = Date.now()): string {
-  const minutes = Math.max(0, Math.floor((now - new Date(from).getTime()) / 60_000));
-  const hours = Math.floor(minutes / 60);
-  return hours > 0 ? `${hours} h ${minutes % 60} min` : `${minutes} min`;
-}
-
-/** Time left until `to`, to the second below an hour. */
-export function formatCountdown(to: string, now: number): string {
-  const seconds = Math.max(0, Math.round((new Date(to).getTime() - now) / 1000));
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  if (hours > 0) return `${hours} h ${String(minutes).padStart(2, '0')} min`;
-  return `${minutes}:${String(seconds % 60).padStart(2, '0')} min`;
-}
-
-export const formatTime = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-
-export const formatDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium' });
-
-/** "Today", "Yesterday" or the date: the heading of a day in a list by day. */
-export function formatDay(iso: string): string {
-  const day = new Date(iso).toDateString();
-  const yesterday = new Date();
-  yesterday.setDate(yesterday.getDate() - 1);
-  if (day === new Date().toDateString()) return 'Today';
-  return day === yesterday.toDateString() ? 'Yesterday' : formatDate(iso);
-}
-
-export const formatDateTime = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-
-/** The time alone today, else date and time. */
-export const formatWhen = (iso: string) =>
-  new Date(iso).toDateString() === new Date().toDateString() ? formatTime(iso) : formatDateTime(iso);
-
-export const formatCount = (value: number) => value.toLocaleString();

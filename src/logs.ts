@@ -16,7 +16,11 @@ export class LogBus {
   private secrets: () => string[] = () => [];
   private nextId = 1;
 
-  constructor(private readonly capacityPerSource = 1500) {}
+  /** `print` mirrors a line to the container log; tests pass a silent one. */
+  constructor(
+    private readonly capacityPerSource = 1500,
+    private readonly print: (line: string) => void = console.log,
+  ) {}
 
   /**
    * Where the values come from that must never appear in the log. Asked for every message, so a
@@ -38,7 +42,7 @@ export class LogBus {
       const entry: LogEntry = { id: this.nextId++, time, source, text: line };
       ring.push(entry);
       if (ring.length > this.capacityPerSource) ring.shift();
-      if (source !== 'server') console.log(`[${source}] ${line}`);
+      if (source !== 'server') this.print(`[${source}] ${line}`);
       for (const listener of this.listeners) listener(entry);
     }
   }

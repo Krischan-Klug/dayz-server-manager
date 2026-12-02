@@ -8,7 +8,6 @@ const COMMAND = 0x01;
 const MESSAGE = 0x02;
 
 const TIMEOUT_MS = 5000;
-const KEEPALIVE_MS = 30_000;
 const MAX_FAILURES = 2;
 
 export function encodePacket(type: number, payload: Buffer): Buffer {
@@ -32,11 +31,13 @@ interface Pending {
   timer: NodeJS.Timeout;
 }
 
-/** Minimal BattlEye RCon client: login, commands with multi-part responses, keep-alive. */
+/**
+ * Minimal BattlEye RCon client: login and commands with multi-part responses. BattlEye drops a
+ * client that sends nothing for 45 s; the user keeps the session alive with its own commands.
+ */
 export class RconClient {
   private socket?: dgram.Socket;
   private readonly pending = new Map<number, Pending>();
-  private keepAlive?: NodeJS.Timeout;
   private sequence = 0;
   private failures = 0;
   /** Number of the last server message, to drop one sent again */
@@ -77,7 +78,6 @@ export class RconClient {
         // BattlEye counts per session: it ignores commands unless the numbering starts at 0 again.
         this.sequence = 0;
         this.lastMessage = null;
-        this.keepAlive = setInterval(() => void this.command('').catch(() => {}), KEEPALIVE_MS);
         resolve();
       });
       socket.connect(port, host, () => socket.send(encodePacket(LOGIN, Buffer.from(password, 'ascii'))));
@@ -103,7 +103,6 @@ export class RconClient {
   }
 
   close(): void {
-    clearInterval(this.keepAlive);
     for (const { timer, reject } of this.pending.values()) {
       clearTimeout(timer);
       reject(new Error('RCon connection closed'));

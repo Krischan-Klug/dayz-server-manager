@@ -1,9 +1,10 @@
 import { useId, useState, type FormEvent } from 'react';
-import { EVENT_GROUPS, EVENT_INFO, eventsOf, HOOK_EVENTS, HOOK_KINDS, type EventGroup, type Hook, type HookEventType, type HookKind } from '../../../../src/shared/hooks';
+import { EVENT_GROUPS, EVENT_INFO, type EventGroup } from '../../../../src/shared/events';
+import { eventsOf, HOOK_EVENTS, HOOK_KINDS, type Hook, type HookEventType, type HookKind } from '../../../../src/shared/hooks';
 import { api } from '../../api';
+import { useAction } from '../../async';
 import { Button, Check, Chip, Field, Help, IconButton, Toggle } from '../../components';
 import { Dialog } from '../../confirm';
-import { useAction } from '../../hooks';
 import { TrashIcon } from '../../icons';
 
 export const KIND_LABELS: Record<HookKind, string> = { discord: 'Discord', webhook: 'Webhook' };
@@ -77,7 +78,7 @@ export function HookDialog({ hook, onClose, onSaved }: HookDialogProps) {
               </Chip>
             ))}
           </div>
-          <Help>
+          <Help topic="Webhook format">
             A webhook receives each event as JSON:
             <pre>{'{ "event": "crashed",\n  "text": "…",\n  "at": "<ISO time>",\n  "instance": "<server name>",\n  "data": { … } }'}</pre>
             With a secret, the header <code>X-Signature-256: sha256=&lt;hex&gt;</code> carries the HMAC-SHA256 of the body.

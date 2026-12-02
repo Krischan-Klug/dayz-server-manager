@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { messageOf } from '../errors.js';
 import { CLOCK_SLACK_MS, READ_FLAGS } from '../logfiles.js';
+import { messageOf } from '../shared/format.js';
 
 const POLL_MS = 5000;
 /** At most this much is read per poll; a burst is read over several polls. */
@@ -49,7 +49,7 @@ export function parseKill(line: string): Kill | null {
   return null;
 }
 
-export interface AdminLogOptions {
+interface AdminLogOptions {
   /** The game's profiles folder, where it writes `*.ADM` */
   profilesDir: string;
   /** When the running server started, null while it is stopped */

@@ -1,5 +1,5 @@
 import { HttpError } from '../errors.js';
-import { rootElement, withoutComments } from './xml.js';
+import { attribute, elements, rootElement, withoutComments } from './xml.js';
 
 // cfgeconomycore.xml can load extra economy files next to the mission's own db/ files:
 //   <ce folder="some/folder"> <file name="types.xml" type="types" /> </ce>
@@ -53,21 +53,33 @@ export function fileKind(xml: string): FileKind {
   return null;
 }
 
-const attribute = (tag: string, name: string) => new RegExp(`\\b${name}="([^"]*)"`).exec(tag)?.[1];
-
+/** The `<ce>` blocks of a cfgeconomycore.xml, without those that are commented out. */
 export function parseCeFolders(core: string): CeFolder[] {
-  return [...withoutComments(core).matchAll(/<ce\s+([^>]*)>([\s\S]*?)<\/ce>/g)].map(([, attributes, body]) => ({
-    folder: attribute(attributes!, 'folder') ?? '',
-    files: [...body!.matchAll(/<file\s+([^>]*?)\/?>/g)].map(([, tag]) => ({
+  return elements(withoutComments(core), 'ce').map(({ head, body }) => ({
+    folder: attribute(head, 'folder') ?? '',
+    files: [...body.matchAll(/<file\s([^>]*)>/g)].map(([, tag]) => ({
       name: attribute(tag!, 'name') ?? '',
       type: attribute(tag!, 'type') ?? '',
     })),
   }));
 }
 
+const isBlank = (char: string | undefined) => char === ' ' || char === '\t';
+
 /** Replaces all `<ce>` blocks of a cfgeconomycore.xml and leaves the rest of the file as it is. */
 export function writeCeFolders(core: string, folders: CeFolder[]): string {
-  const stripped = core.replace(/[ \t]*<ce\s[\s\S]*?<\/ce>[ \t]*\r?\n?/g, '');
+  // Every block goes with the indentation before it and the line end after it.
+  let stripped = '';
+  let position = 0;
+  for (let { start, end } of elements(core, 'ce')) {
+    while (start > position && isBlank(core[start - 1])) start--;
+    while (isBlank(core[end])) end++;
+    if (core[end] === '\r' && core[end + 1] === '\n') end += 2;
+    else if (core[end] === '\n') end++;
+    stripped += core.slice(position, start);
+    position = end;
+  }
+  stripped += core.slice(position);
   const closing = stripped.lastIndexOf('</economycore>');
   if (closing < 0) throw new HttpError(409, 'cfgeconomycore.xml has no <economycore> root');
 

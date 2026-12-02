@@ -9,7 +9,7 @@ Node 24 or newer.
 
 ```sh
 npm install
-npm test            # Vitest: backend, runner and shared code
+npm test            # Vitest: backend, runner, shared code and the UI's pure logic
 npm run typecheck   # backend, UI and runner
 npm run dev         # UI with hot reload against the running manager container
 npm run build       # backend to dist/, UI to dist/ui
@@ -17,7 +17,15 @@ npm run build       # backend to dist/, UI to dist/ui
 
 `npm run dev` serves the UI with Vite and forwards `/api` to `http://127.0.0.1:8080`, so start the
 instance first with `docker compose up -d --build`. Run the tests from a shell with GNU tar (Git
-Bash on Windows); the archive tests need it.
+Bash on Windows); the archive tests need it. CI (`.github/workflows/ci.yml`) runs `npm ci`, the
+type check and the tests on Ubuntu for every push and pull request, including the tests that are
+skipped on Windows.
+
+Tests sit next to the code they test; `src/http/app.test.ts` drives the whole API. Shared helpers
+are in `src/testing.ts` (not part of the build): temp folders that are removed after the test file,
+file helpers and a fake server for operations. Tests wait for what they expect, never for a fixed
+time: they inject clocks and timings, use Vitest's fake timers, or count what the code under test
+did. Output a test does not check is silenced.
 
 ## Layout
 
@@ -25,13 +33,13 @@ Bash on Windows); the archive tests need it.
 | --- | --- |
 | `src/main.ts` | Entry point of the manager: TypeScript on Node with Fastify. |
 | `src/http/` | Routes, access control, sessions, security headers, `changed` sentences. |
-| `src/shared/` | Shared by backend and UI: the API types (`types.ts`), roles (`roles.ts`), hooks (`hooks.ts`), message and `serverDZ.cfg` helpers. |
+| `src/shared/` | Shared by backend and UI: the API types (`types.ts`), events (`events.ts`), hooks (`hooks.ts`), roles (`roles.ts`), text formatting (`format.ts`), message and `serverDZ.cfg` helpers. |
 | `src/config/` | Config schema (`schema.ts`), defaults, the store for `instance.yaml` and `content.yaml`, the config files. |
 | `src/maintenance/` | The restart coordinator: schedule, update checks and the plan. |
 | `src/server/` | Server controller, runner client, RCon, mod installation, `serverDZ.cfg`. |
 | `src/players/`, `src/hooks/`, `src/economy/`, `src/checks/`, `src/steam/` | Players and bans, outgoing hooks, economy files, config check, SteamCMD and Workshop API. |
 | `src/events.ts` | The one event source for history, log and hooks. |
-| `ui/` | React with Vite; pages in `ui/src/pages/`. |
+| `ui/` | React with Vite; pages in `ui/src/pages/`. `async.tsx` loads data and runs actions with toasts, `status.tsx` holds the polled server status, `session.tsx` the signed-in user and the shared config. |
 | `runner/` | `runner.mjs`, one dependency-free JavaScript file with JSDoc types, and its own Dockerfile. Covered by `npm test` and `npm run typecheck`. |
 | `Dockerfile`, `compose.yaml` | The manager image and the instance. |
 
@@ -46,7 +54,17 @@ Bash on Windows); the archive tests need it.
 - The images contain no server content.
 - Everything is English: UI, messages, code, comments, docs. New dependencies only with a good
   reason.
+- Request bodies are parsed with a zod schema declared next to the routes; where the API has a
+  type for the body in `src/shared/`, the schema states it with `satisfies z.ZodType<Type>`.
 - Docs live in `docs/`, each fact in one place; keep them true when the behaviour changes.
+
+## Glossary
+
+- **Instance**: one installation with its two volumes; `instance.yaml` holds what differs between instances.
+- **Content**: what the server is (mission, mods, `serverDZ.cfg` entries); a **config package** carries it to another instance.
+- **Runner**: `runner/runner.mjs`, which owns the game process, and its client `src/server/runner.ts`.
+- **`server` container**: the compose service the runner runs in; **`manager` container**: the UI and API.
+- **Event**: something that happened; the **history** keeps them, the **Activity** card shows it. The step a running operation is at is its `operation`.
 
 ## Environment of the manager process
 

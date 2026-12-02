@@ -1,10 +1,10 @@
 import { createHmac } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { HookInput } from '../shared/hooks.js';
 import type { Fetch } from '../steam/workshop.js';
+import { settle, tempDir } from '../testing.js';
 import type { ServerSnapshot } from './format.js';
 import { Hooks } from './hooks.js';
 import { HookQueue } from './queue.js';
@@ -22,12 +22,10 @@ interface Request {
   redirect: RequestRedirect | undefined;
 }
 
-/** Lets queued deliveries run to the end. */
-const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
 
 /** Hooks with a fake fetch that answers from `answers` in turn (204 when they run out) and a sleep that only records. */
 function setup(answers: (() => Promise<Response> | Response)[] = []) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-'));
+  const dir = tempDir();
   const file = path.join(dir, 'hooks.json');
   const requests: Request[] = [];
   const sleeps: number[] = [];
@@ -69,7 +67,8 @@ describe('Hooks', () => {
     hooks.emit('crashed', 'Crashed, restarting in 10 s');
     hooks.emit('player-killed', 'Ann was killed by Bob', { victim: 'Ann', killer: 'Bob' });
     hooks.emit('stopped', 'Server stopped');
-    await flush();
+    await vi.waitFor(() => expect(requests).toHaveLength(4));
+    await settle();
 
     // Each hook has its own queue: they send side by side.
     expect(requests.map((request) => [request.url, request.method])).toEqual([
@@ -106,7 +105,7 @@ describe('Hooks', () => {
     add({ events: ['kicked'] });
     add({ kind: 'webhook', url: WEBHOOK, events: ['kicked'] });
     hooks.emit('kicked', 'Kicked Ann', { name: 'Ann', by: 'mia' });
-    await flush();
+    await vi.waitFor(() => expect(requests).toHaveLength(2));
     expect(requests[0]!.body).toMatchObject({ embeds: [{ fields: [{ name: 'By', value: 'mia', inline: true }] }] });
     expect(requests[1]!.body).toMatchObject({ data: { name: 'Ann', by: 'mia' } });
   });
@@ -126,7 +125,8 @@ describe('Hooks', () => {
       status: false,
       last: null,
     });
-    hooks.update(hook.id, { name: 'Renamed', secret: undefined });
+    expect(hooks.update(hook.id, { name: 'Renamed', secret: undefined }).changed).toBe(true);
+    expect(hooks.update(hook.id, { name: 'Renamed', url: WEBHOOK }).changed).toBe(false);
     expect(hooks.list()[0]).toMatchObject({ name: 'Renamed', secretSet: true });
     expect(JSON.stringify(hooks.list())).not.toMatch(/token-b|shared-secret/);
     expect(new HookStore(file).get(hook.id)).toMatchObject({ url: WEBHOOK, secret: 'shared-secret' });
@@ -167,7 +167,8 @@ describe('Hooks', () => {
 
     hooks.emit('crashed', 'x');
     hooks.emit('crashed', 'y');
-    await flush();
+    await vi.waitFor(() => expect(requests).toHaveLength(9));
+    await settle();
     // The same failure again is not logged again.
     expect(logs).toEqual(['Hook "Hook" failed: HTTP 404: Unknown Webhook', 'Hook "Hook" failed: Not reachable: getaddrinfo ENOTFOUND discord.test']);
   });
@@ -225,6 +226,23 @@ describe('Hooks', () => {
     hooks.update(id, { url: `${DISCORD}-new` });
     expect(store.get(id).statusMessage).toBeNull();
   });
+
+  it('logs a failed status update instead of rejecting, and an event it cannot send', async () => {
+    const { hooks, store, add, logs } = setup([() => Response.json({ id: '111' })]);
+    add({ events: ['crashed'], status: true });
+    store.setStatusMessage = () => {
+      throw new Error('ENOSPC: no space left on device');
+    };
+    await expect(hooks.updateStatus()).resolves.toBeUndefined();
+    expect(logs).toEqual(['Live status not updated: ENOSPC: no space left on device']);
+
+    const fail = (message: string) => () => {
+      throw new Error(message);
+    };
+    const broken = new Hooks({ store, instance: fail('instance.yaml is broken'), server: fail('not asked'), log: (text) => logs.push(text) });
+    broken.emit('crashed', 'Crashed');
+    expect(logs.at(-1)).toBe('Hooks not sent for "Crashed": instance.yaml is broken');
+  });
 });
 
 describe('HookQueue', () => {
@@ -243,7 +261,8 @@ describe('HookQueue', () => {
     const request = (n: number) => ({ method: 'POST' as const, url: `https://q.test/${n}`, headers: {}, body: '{}' });
 
     const results = [1, 2, 3, 4].map((n) => queue.send(request(n)));
-    await flush();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await settle();
     expect(sent).toEqual(['https://q.test/1']);
     release();
     const outcomes = await Promise.all(results);

@@ -1,7 +1,8 @@
 import type { InstanceConfig } from '../config/schema.js';
+import { clock } from '../shared/format.js';
 import { fill, oneLine, type Placeholder } from '../shared/messages.js';
 
-export interface AnnouncerOptions {
+interface AnnouncerOptions {
   /** Runs an RCon command; rejects while RCon is not connected */
   command: (command: string) => Promise<string>;
   settings: () => InstanceConfig;
@@ -10,8 +11,6 @@ export interface AnnouncerOptions {
   /** When the planned restart is, null without one */
   nextRestart: () => Date | null;
 }
-
-const clock = (date: Date) => date.toTimeString().slice(0, 5);
 
 /**
  * The only sender of in-game text. Every message gets the common placeholders filled in and is

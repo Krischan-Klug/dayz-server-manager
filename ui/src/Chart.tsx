@@ -1,6 +1,6 @@
 import { useState, type PointerEvent } from 'react';
 
-export interface ChartPoint {
+interface ChartPoint {
   at: string;
   /** Null where nothing was measured: the line has a gap there */
   value: number | null;

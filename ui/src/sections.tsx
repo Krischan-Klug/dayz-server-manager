@@ -1,11 +1,11 @@
 import type { ComponentType } from 'react';
 import { can, type Permission } from '../../src/shared/roles';
 import { NotAllowed } from './components';
-import { useUser } from './hooks';
 import type { Icon } from './icons';
 import { useRoute } from './navigation';
+import { useUser } from './session';
 
-export interface Section {
+interface Section {
   id: string;
   label: string;
   /** The same icon heads the section's cards */
@@ -48,7 +48,7 @@ export function Sections({ page, name, groups: allGroups }: SectionsProps) {
       <nav className="subnav" aria-label={`${name} sections`}>
         {groups.map((group, index) => (
           <div key={group.label ?? index} className="subnav-group">
-            {group.label && <span className="subnav-label">{group.label}</span>}
+            {group.label && <span className="subnav-label group-label">{group.label}</span>}
             {group.sections.map((candidate) => (
               <a
                 key={candidate.id}

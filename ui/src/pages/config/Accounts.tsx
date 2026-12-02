@@ -1,11 +1,10 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Accounts as AccountsSummary, AccountsUpdate } from '../../../../src/shared/types';
 import { api } from '../../api';
-import { Badge, Banner, Button, Card, CardHeader, Field, Help, Loading, RetryBanner } from '../../components';
+import { useAction, useLoad } from '../../async';
+import { Badge, Button, Field, Fields, Help, LoadingCard, SettingsForm } from '../../components';
 import { useConfirm } from '../../confirm';
-import { messageOf, useLoad, useNotify } from '../../hooks';
-import { ExternalIcon, KeyIcon, SaveIcon } from '../../icons';
-import { useUnsaved } from '../../navigation';
+import { ExternalIcon, KeyIcon } from '../../icons';
 
 /** What the Steam account needs; shown wherever it is entered. */
 export function SteamAccountHelp() {
@@ -36,36 +35,10 @@ export function ApiKeyHelp() {
   );
 }
 
-/** Saves a change to the accounts; Steam's answer to a failed check stays visible in the form. */
-function useSave(onSaved: (accounts: AccountsSummary) => void) {
-  const notify = useNotify();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string>();
-
-  const save = async (update: AccountsUpdate, success: string) => {
-    setPending(true);
-    setError(undefined);
-    try {
-      onSaved(await api.updateAccounts(update));
-      notify(success);
-      return true;
-    } catch (cause) {
-      setError(messageOf(cause));
-      return false;
-    } finally {
-      setPending(false);
-    }
-  };
-
-  return { save, pending, error };
-}
-
 /** The accounts the manager uses. Secrets are write-only, shown as set or not set. */
 export function Accounts() {
   const { data, error, reload, setData } = useLoad(api.accounts);
-  if (!data) {
-    return <Card>{error ? <RetryBanner error={error} onRetry={() => void reload()} /> : <Loading />}</Card>;
-  }
+  if (!data) return <LoadingCard error={error} onRetry={() => void reload()} />;
 
   return (
     <div className="account-grid">
@@ -81,103 +54,81 @@ interface AccountProps {
   onSaved: (accounts: AccountsSummary) => void;
 }
 
-interface AccountFormProps {
-  title: string;
-  help: ReactNode;
-  set: boolean;
-  error?: string;
-  /** Something is typed that is not saved yet */
-  dirty: boolean;
-  pending: boolean;
-  /** The Save button is enabled only when there is something to save */
-  canSave: boolean;
-  /** The Save button's label while saving */
-  saveLabel: string;
-  /** A destructive action, kept apart at the foot */
-  remove?: { label: string; onClick: () => void };
-  onSubmit: () => void;
-  children: ReactNode;
+/** Saves a change to the accounts; Steam's answer to a failed check stays visible in the form. */
+function useSave(onSaved: (accounts: AccountsSummary) => void) {
+  const { run, pending, error, clearError } = useAction({ inline: true });
+  const save = (update: AccountsUpdate, success: string) => run(async () => onSaved(await api.updateAccounts(update)), success);
+  return { save, pending, error, clearError };
 }
 
-function AccountForm({ title, help, set, error, dirty, pending, canSave, saveLabel, remove, onSubmit, children }: AccountFormProps) {
-  useUnsaved(dirty);
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (canSave) onSubmit();
-  };
-
+/** The title of an account card: its name, what it is for, and whether it is set. */
+function AccountTitle({ title, help, set }: { title: string; help: ReactNode; set: boolean }) {
   return (
-    <form className="card" onSubmit={submit}>
-      <CardHeader
-        icon={KeyIcon}
-        title={
-          <>
-            {title}
-            <Help>{help}</Help>
-            <Badge tone={set ? 'ok' : 'muted'}>{set ? 'Set' : 'Not set'}</Badge>
-          </>
-        }
-        actions={
-          <Button type="submit" variant="primary" icon={SaveIcon} disabled={!canSave || pending}>
-            {pending ? saveLabel : 'Save'}
-          </Button>
-        }
-      />
-      <fieldset className="plain" disabled={pending}>
-        {children}
-      </fieldset>
-      {error && <Banner kind="error">{error}</Banner>}
-      {remove && (
-        <div className="row card-foot">
-          <Button variant="ghost-danger" disabled={pending} onClick={remove.onClick}>
-            {remove.label}
-          </Button>
-        </div>
-      )}
-    </form>
+    <>
+      {title}
+      <Help topic={title}>{help}</Help>
+      <Badge tone={set ? 'ok' : 'muted'}>{set ? 'Set' : 'Not set'}</Badge>
+    </>
+  );
+}
+
+/** A destructive action at the foot of an account card. */
+function RemoveButton({ label, pending, onClick }: { label: string; pending: boolean; onClick: () => void }) {
+  return (
+    <Button variant="ghost-danger" disabled={pending} onClick={onClick}>
+      {label}
+    </Button>
   );
 }
 
 function SteamAccount({ accounts, onSaved }: AccountProps) {
   const [username, setUsername] = useState(accounts.steamUsername);
   const [password, setPassword] = useState('');
-  const { save, pending, error } = useSave(onSaved);
+  const { save, pending, error, clearError } = useSave(onSaved);
+  const name = username.trim();
+  const dirty = name !== accounts.steamUsername || password !== '';
 
   const submit = async () => {
-    if (await save({ steam: { username: username.trim(), password } }, 'Steam account saved')) setPassword('');
+    if (await save({ steam: { username: name, password } }, 'Steam account saved')) setPassword('');
+  };
+  const discard = () => {
+    setUsername(accounts.steamUsername);
+    setPassword('');
+    clearError();
   };
 
   return (
-    <AccountForm
-      title="Steam account"
-      help={<SteamAccountHelp />}
-      set={accounts.steamPassword}
-      error={error}
-      dirty={username.trim() !== accounts.steamUsername || password !== ''}
+    <SettingsForm
+      title={<AccountTitle title="Steam account" help={<SteamAccountHelp />} set={accounts.steamPassword} />}
+      icon={KeyIcon}
+      dirty={dirty}
+      invalid={name === '' || password === ''}
       pending={pending}
-      canSave={username.trim() !== '' && password !== ''}
-      saveLabel="Signing in …"
-      onSubmit={() => void submit()}
+      error={error}
+      onSave={() => void submit()}
+      onDiscard={discard}
     >
-      <Field label="Account name" width="m">
-        <input autoComplete="off" value={username} onChange={(event) => setUsername(event.target.value)} />
-      </Field>
-      <Field label="Password" width="m">
-        <input
-          type="password"
-          autoComplete="off"
-          placeholder={accounts.steamPassword ? 'Saved' : undefined}
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-        />
-      </Field>
-    </AccountForm>
+      <Fields>
+        <Field label="Account name" error={dirty && name === '' && 'Required'} width="m">
+          <input autoComplete="off" value={username} onChange={(event) => setUsername(event.target.value)} />
+        </Field>
+        <Field label="Password" error={dirty && password === '' && 'Needed to sign in'} width="m">
+          <input
+            type="password"
+            autoComplete="off"
+            placeholder={accounts.steamPassword ? 'Saved' : undefined}
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+        </Field>
+      </Fields>
+    </SettingsForm>
   );
 }
 
 function ApiKey({ accounts, onSaved }: AccountProps) {
   const [key, setKey] = useState('');
-  const { save, pending, error } = useSave(onSaved);
+  const { save, pending, error, clearError } = useSave(onSaved);
   const confirm = useConfirm();
 
   const submit = async () => {
@@ -190,28 +141,30 @@ function ApiKey({ accounts, onSaved }: AccountProps) {
   };
 
   return (
-    <AccountForm
-      title="Steam Web API key"
-      help={<ApiKeyHelp />}
-      set={accounts.steamApiKey}
-      error={error}
+    <SettingsForm
+      title={<AccountTitle title="Steam Web API key" help={<ApiKeyHelp />} set={accounts.steamApiKey} />}
+      icon={KeyIcon}
       dirty={key !== ''}
+      invalid={key.trim() === ''}
       pending={pending}
-      canSave={key.trim() !== ''}
-      saveLabel="Checking …"
-      remove={accounts.steamApiKey ? { label: 'Remove key', onClick: () => void remove() } : undefined}
-      onSubmit={() => void submit()}
+      error={error}
+      onSave={() => void submit()}
+      onDiscard={() => {
+        setKey('');
+        clearError();
+      }}
+      footer={accounts.steamApiKey && <RemoveButton label="Remove key" pending={pending} onClick={() => void remove()} />}
     >
       <Field label={accounts.steamApiKey ? 'New key' : 'Key'} width="l">
         <input className="mono" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)} />
       </Field>
-    </AccountForm>
+    </SettingsForm>
   );
 }
 
 function AdminPassword({ accounts, onSaved }: AccountProps) {
   const [password, setPassword] = useState('');
-  const { save, pending, error } = useSave(onSaved);
+  const { save, pending, error, clearError } = useSave(onSaved);
   const confirm = useConfirm();
 
   const submit = async () => {
@@ -224,26 +177,32 @@ function AdminPassword({ accounts, onSaved }: AccountProps) {
   };
 
   return (
-    <AccountForm
-      title="In-game admin password"
-      help={
-        <>
-          Type <code>#login</code> and this password in the game chat to get admin rights.
-        </>
+    <SettingsForm
+      title={
+        <AccountTitle
+          title="In-game admin password"
+          help={
+            <>
+              Type <code>#login</code> and this password in the game chat to get admin rights.
+            </>
+          }
+          set={accounts.adminPassword}
+        />
       }
-      set={accounts.adminPassword}
-      error={error}
+      icon={KeyIcon}
       dirty={password !== ''}
       pending={pending}
-      canSave={password !== ''}
-      saveLabel="Saving …"
-      remove={accounts.adminPassword ? { label: 'Remove password', onClick: () => void remove() } : undefined}
-      onSubmit={() => void submit()}
+      error={error}
+      onSave={() => void submit()}
+      onDiscard={() => {
+        setPassword('');
+        clearError();
+      }}
+      footer={accounts.adminPassword && <RemoveButton label="Remove password" pending={pending} onClick={() => void remove()} />}
     >
       <Field label={accounts.adminPassword ? 'New password' : 'Password'} width="m">
         <input type="password" autoComplete="off" value={password} onChange={(event) => setPassword(event.target.value)} />
       </Field>
-    </AccountForm>
+    </SettingsForm>
   );
 }
-

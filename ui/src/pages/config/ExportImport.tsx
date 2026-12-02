@@ -1,13 +1,22 @@
-import { lazy, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { ApplyRequest, FileComparison, ModListChange, PackagePreview, SettingChange } from '../../../../src/shared/types';
+import { useRef, useState } from 'react';
+import { formatBytes } from '../../../../src/shared/format';
+import type { ApplyRequest, ModListChange, PackagePreview, SettingChange } from '../../../../src/shared/types';
 import { api } from '../../api';
-import { Badge, Button, Card, Check, Empty, formatBytes, formatDateTime, Help, Lazy, Loading, RetryBanner } from '../../components';
+import { useAction, useLoad } from '../../async';
+import { Badge, Button, ButtonLink, Card, Check, CompareView, Empty, FormSection, Help, Loading, RetryBanner } from '../../components';
 import { Dialog, useConfirm } from '../../confirm';
-import { useAction, useConfig, useLoad, useServerOperation, useStatusOf } from '../../hooks';
+import { formatDateTime } from '../../format';
 import { DownloadIcon, HistoryIcon, PlusIcon, TransferIcon, UploadIcon } from '../../icons';
+import { useConfig } from '../../session';
+import { useServerOperation, useStatusOf } from '../../status';
 
-// The comparison view loads only when it is opened, like the editor.
-const CompareView = lazy(() => import('../../CompareView'));
+/** Starts the download of a file the manager serves, like a click on a download link. */
+function download(url: string): void {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = '';
+  link.click();
+}
 
 export function ExportImport() {
   const server = useStatusOf(({ status }) => ({ busy: status?.busy ?? false, running: status?.state !== 'stopped' }));
@@ -29,7 +38,7 @@ export function ExportImport() {
     run(async () => {
       const created = await api.createPackage('export');
       await reloadPackages();
-      window.location.href = api.packageUrl(created.name);
+      download(api.packageUrl(created.name));
     });
 
   const stage = (load: () => Promise<{ preview: PackagePreview | null }>) => run(async () => setStaged(await load()));
@@ -40,14 +49,11 @@ export function ExportImport() {
 
   const remove = async (name: string) => {
     const confirmed = await confirm({ title: 'Delete this package?', message: <code>{name}</code>, action: 'Delete', danger: true });
-    if (!confirmed) return;
-    await run(() => api.deletePackage(name), 'Package deleted');
-    await reloadPackages();
+    if (confirmed && (await run(() => api.deletePackage(name), 'Package deleted'))) await reloadPackages();
   };
 
-  const snapshot = async () => {
-    await run(() => api.createPackage(), 'Snapshot created');
-    await reloadPackages();
+  const create = async () => {
+    if (await run(() => api.createPackage(), 'Package created')) await reloadPackages();
   };
 
   return (
@@ -96,8 +102,8 @@ export function ExportImport() {
         title="History"
         icon={HistoryIcon}
         actions={
-          <Button icon={PlusIcon} disabled={busy} onClick={() => void snapshot()}>
-            Create snapshot
+          <Button icon={PlusIcon} disabled={busy} onClick={() => void create()}>
+            Create package
           </Button>
         }
       >
@@ -142,10 +148,9 @@ export function ExportImport() {
                       <Button variant="ghost" disabled={busy} onClick={() => void stage(() => api.stagePackage(name))}>
                         Preview
                       </Button>
-                      <a className="button ghost" href={api.packageUrl(name)}>
-                        <DownloadIcon />
+                      <ButtonLink variant="ghost" icon={DownloadIcon} href={api.packageUrl(name)} download>
                         Download
-                      </a>
+                      </ButtonLink>
                       <Button variant="ghost-danger" disabled={busy} onClick={() => void remove(name)}>
                         Delete
                       </Button>
@@ -208,7 +213,7 @@ function Preview({ preview, busy, running, onDiscard, onApply }: PreviewProps) {
       ) : (
         <div className="diff-groups">
           {mission && (
-            <Group title="Mission">
+            <FormSection title="Mission">
               <p className="mono">
                 {mission.from} → {mission.to}
               </p>
@@ -217,7 +222,7 @@ function Preview({ preview, busy, running, onDiscard, onApply }: PreviewProps) {
                   label={
                     <>
                       Keep the current world
-                      <Help>Moves the storage_* folders to the new mission folder, if it has none yet.</Help>
+                      <Help topic="Keep the current world">Moves the storage_* folders to the new mission folder, if it has none yet.</Help>
                     </>
                   }
                   checked={keepWorld}
@@ -226,24 +231,24 @@ function Preview({ preview, busy, running, onDiscard, onApply }: PreviewProps) {
               ) : (
                 <p className="hint">Another map: the current world stays in {mission.from}.</p>
               )}
-            </Group>
+            </FormSection>
           )}
           <ModChanges title="Mods" change={preview.mods} />
           <ModChanges title="Server mods" change={preview.serverMods} />
           {settings.length > 0 && (
-            <Group title="serverDZ.cfg" count={settings.length}>
+            <FormSection title="serverDZ.cfg" count={settings.length}>
               <SettingsTable changes={settings} />
-            </Group>
+            </FormSection>
           )}
           <FileChanges files={files} onCompare={setComparing} />
           {profiles.added.length + profiles.changed.length > 0 && (
-            <Group
+            <FormSection
               title="profiles/"
               count={profiles.added.length + profiles.changed.length}
               help="Mods keep configuration and their own data here. Only the checked files are taken over; files of this server stay."
             >
               <ProfileChoice profiles={profiles} selected={selected} onChange={setSelected} onCompare={setComparing} />
-            </Group>
+            </FormSection>
           )}
         </div>
       )}
@@ -261,22 +266,10 @@ function Preview({ preview, busy, running, onDiscard, onApply }: PreviewProps) {
   );
 }
 
-function Group({ title, count, help, children }: { title: string; count?: number; help?: string; children: ReactNode }) {
-  return (
-    <section className="diff-group">
-      <h3>
-        {title} {count !== undefined && <span className="count">{count}</span>}
-        {help && <Help>{help}</Help>}
-      </h3>
-      {children}
-    </section>
-  );
-}
-
 function ModChanges({ title, change }: { title: string; change: ModListChange }) {
   if (change.added.length + change.removed.length === 0 && !change.reordered) return null;
   return (
-    <Group title={title}>
+    <FormSection title={title}>
       <ul className="diff">
         {change.added.map((mod) => (
           <li key={mod.id} className="added">
@@ -290,7 +283,7 @@ function ModChanges({ title, change }: { title: string; change: ModListChange })
         ))}
       </ul>
       {change.reordered && <p className="hint">Load order changes</p>}
-    </Group>
+    </FormSection>
   );
 }
 
@@ -331,7 +324,7 @@ function FileChanges({ files, onCompare }: { files: PackagePreview['files']; onC
   const total = files.added.length + files.changed.length + files.removed.length;
   if (total === 0) return null;
   return (
-    <Group title="Mission files" count={total}>
+    <FormSection title="Mission files" count={total}>
       <ul className="diff">
         {kinds.flatMap(({ kind, label, list }) =>
           list.map((file) => (
@@ -342,7 +335,7 @@ function FileChanges({ files, onCompare }: { files: PackagePreview['files']; onC
           )),
         )}
       </ul>
-    </Group>
+    </FormSection>
   );
 }
 
@@ -387,7 +380,7 @@ function ProfileChoice({ profiles, selected, onChange, onCompare }: ProfileChoic
               indeterminate={count > 0 && count < files.length}
               onChange={(on) => set(files, on)}
             />
-            <ul>
+            <ul className="bare-list">
               {files.map((file) => (
                 <li key={file}>
                   <Check
@@ -416,12 +409,7 @@ function CompareButton({ path, onCompare }: { path: string; onCompare: (path: st
 }
 
 function CompareDialog({ path, onClose }: { path: string; onClose: () => void }) {
-  const [texts, setTexts] = useState<FileComparison>();
-  const { run } = useAction();
-
-  useEffect(() => {
-    void run(async () => setTexts(await api.compareStaged(path)));
-  }, [path, run]);
+  const { data: texts, error, reload } = useLoad(() => api.compareStaged(path), undefined, path);
 
   return (
     <Dialog title={<span className="mono">{path}</span>} wide onClose={onClose}>
@@ -430,9 +418,9 @@ function CompareDialog({ path, onClose }: { path: string; onClose: () => void })
         <span>Package</span>
       </div>
       {texts ? (
-        <Lazy>
-          <CompareView path={path} current={texts.current} next={texts.package} />
-        </Lazy>
+        <CompareView path={path} current={texts.current} next={texts.package} />
+      ) : error ? (
+        <RetryBanner error={error} onRetry={() => void reload()} />
       ) : (
         <Loading />
       )}

@@ -1,8 +1,8 @@
 import fs from 'node:fs';
-import { writeAtomic } from './atomic.js';
-import { messageOf } from './errors.js';
 import type { RecordEvent } from './events.js';
-import type { HostStats, ProcessHost } from './server/host.js';
+import { JsonLinesFile } from './jsonlines.js';
+import type { Runner } from './server/runner.js';
+import { formatBytes, messageOf } from './shared/format.js';
 import type { DiskSpace, MetricRange, Metrics as MetricsView, MetricSample } from './shared/types.js';
 
 const MINUTE = 60_000;
@@ -24,8 +24,6 @@ function statfs(dir: string): Space {
   return { free: bavail * bsize, total: blocks * bsize };
 }
 
-const gigabytes = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-
 const present = (values: (number | null)[]) => values.filter((value): value is number => value !== null);
 
 function average(values: (number | null)[], digits: number): number | null {
@@ -45,7 +43,7 @@ export interface MetricsOptions {
   file: string;
   /** The data volume, whose free space is watched */
   dataDir: string;
-  host: Pick<ProcessHost, 'stats'>;
+  runner: Pick<Runner, 'stats'>;
   /** Players online, null while the server is stopped */
   players: () => number | null;
   record: RecordEvent;
@@ -58,37 +56,23 @@ export interface MetricsOptions {
 
 /**
  * The server's load over time: one sample a minute of the players, the game's CPU load and its
- * memory, kept for seven days in a JSON lines file that is compacted once a day. Also watches the
- * free space of the data volume and records one `disk-low` event each time it runs low.
+ * memory, kept for seven days in a JSON lines file. Also watches the free space of the data volume
+ * and records one `disk-low` event each time it runs low.
  */
 export class Metrics {
   private samples: MetricSample[];
-  /** What the host reported last */
-  private host: Pick<HostStats, 'cores' | 'memoryTotal'> | null = null;
+  private readonly store: JsonLinesFile<MetricSample>;
+  /** The memory limit the runner reported last */
+  private memoryTotal: number | null = null;
   private diskLow = false;
-  /** The file is rewritten without old samples once a day, the first time right away. */
-  private compactedAt = -Infinity;
-  /** Whether the last write failed, so a lasting failure is logged only once */
-  private failing = false;
   private timer?: NodeJS.Timeout;
   private readonly now: () => number;
 
   constructor(private readonly options: MetricsOptions) {
     this.now = options.now ?? Date.now;
+    this.store = new JsonLinesFile(options.file, (message) => options.log(`Metrics could not be written: ${message}`));
     const since = this.now() - KEEP_MS;
-    this.samples = fs.existsSync(options.file)
-      ? fs
-          .readFileSync(options.file, 'utf8')
-          .split('\n')
-          .flatMap((line) => {
-            try {
-              const sample = line.trim() ? (JSON.parse(line) as MetricSample) : null;
-              return sample && Date.parse(sample.at) >= since ? [sample] : [];
-            } catch {
-              return [];
-            }
-          })
-      : [];
+    this.samples = this.store.read((value) => (Date.parse((value as MetricSample).at) >= since ? (value as MetricSample) : null));
   }
 
   /** Samples now and then at the start of every minute, so each minute holds one sample. */
@@ -106,8 +90,8 @@ export class Metrics {
 
   /** Takes one sample and checks the disk. Never throws. */
   async sample(): Promise<void> {
-    const stats = await this.options.host.stats().catch(() => null);
-    if (stats) this.host = { cores: stats.cores, memoryTotal: stats.memoryTotal };
+    const stats = await this.options.runner.stats().catch(() => null);
+    if (stats) this.memoryTotal = stats.memoryTotal;
     const now = this.now();
     const sample: MetricSample = {
       at: new Date(now).toISOString(),
@@ -117,7 +101,7 @@ export class Metrics {
     };
     const since = now - KEEP_MS;
     this.samples = [...this.samples.filter((kept) => Date.parse(kept.at) >= since), sample];
-    this.write(sample, now);
+    this.store.append(sample, this.samples);
     try {
       this.disk();
     } catch (error) {
@@ -144,8 +128,7 @@ export class Metrics {
         memory: average(group.map((sample) => sample.memory), 0),
       })),
       disk: this.disk(),
-      memoryTotal: this.host?.memoryTotal ?? null,
-      cores: this.host?.cores ?? null,
+      memoryTotal: this.memoryTotal,
     };
   }
 
@@ -153,24 +136,8 @@ export class Metrics {
   disk(): DiskSpace {
     const { free, total } = (this.options.space ?? statfs)(this.options.dataDir);
     const low = total > 0 && total - free >= total * LOW_USED_SHARE;
-    if (low && !this.diskLow) this.options.record('disk-low', `Low disk space: ${gigabytes(free)} free of ${gigabytes(total)}`);
+    if (low && !this.diskLow) this.options.record('disk-low', `Low disk space: ${formatBytes(free)} free of ${formatBytes(total)}`);
     this.diskLow = low;
     return { free, total, low };
-  }
-
-  /** Appends the sample, or writes the file whole once a day and after a failed write. */
-  private write(sample: MetricSample, now: number): void {
-    try {
-      if (this.failing || now - this.compactedAt >= DAY) {
-        writeAtomic(this.options.file, this.samples.map((kept) => `${JSON.stringify(kept)}\n`).join(''));
-        this.compactedAt = now;
-      } else {
-        fs.appendFileSync(this.options.file, `${JSON.stringify(sample)}\n`);
-      }
-      this.failing = false;
-    } catch (error) {
-      if (!this.failing) this.options.log(`Metrics could not be written: ${messageOf(error)}`);
-      this.failing = true;
-    }
   }
 }

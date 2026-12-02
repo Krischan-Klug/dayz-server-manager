@@ -1,5 +1,6 @@
-import { Banner, Card, Loading } from '../components';
-import { useCan, useStatusOf } from '../hooks';
+import { Banner, LoadingCard } from '../components';
+import { useCan } from '../session';
+import { useReachable, useRefreshStatus, useStatusOf } from '../status';
 import { ActivityCard } from './overview/Activity';
 import { PerformanceCard } from './overview/Performance';
 import { RestartCard } from './overview/Restart';
@@ -11,15 +12,11 @@ export function Overview() {
   const summary = useStatusOf(({ status }) =>
     status && { steamConfigured: status.steamConfigured, lastError: status.lastError, state: status.state, startedAt: status.startedAt },
   );
+  const reachable = useReachable();
+  const refresh = useRefreshStatus();
   const control = useCan('server');
   const accounts = useCan('accounts');
-  if (!summary) {
-    return (
-      <Card>
-        <Loading />
-      </Card>
-    );
-  }
+  if (!summary) return <LoadingCard error={reachable ? undefined : 'The manager does not answer.'} onRetry={() => void refresh()} />;
 
   return (
     <div className="stack">

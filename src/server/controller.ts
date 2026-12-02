@@ -6,19 +6,21 @@ import type { ModRef } from '../config/schema.js';
 import type { ConfigStore } from '../config/store.js';
 import type { CrashReports } from '../crashes.js';
 import type { Ports } from '../env.js';
-import { HttpError, messageOf } from '../errors.js';
+import { HttpError } from '../errors.js';
 import type { RecordEvent } from '../events.js';
 import { pruneLogs } from '../logfiles.js';
 import type { LogBus } from '../logs.js';
 import type { PlayerTracker } from '../players/tracker.js';
+import { messageOf, plural } from '../shared/format.js';
 import type { Finding, ServerState, Status } from '../shared/types.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 import { launchArgs, writeBattlEyeCfg, writeServerCfg } from './cfg.js';
-import type { HostExit, HostStatus, ProcessHost, StopSignal } from './host.js';
+import type { GameExit, Runner, RunnerStatus, StopSignal } from './runner.js';
 import { installMods } from './mods.js';
 import { parsePlayers, RconClient } from './rcon.js';
 
 const TIMING = {
+  /** Also keeps the RCon session alive: BattlEye drops a client that sends nothing for 45 s. */
   rconPollMs: 15_000,
   /** A server that has not answered RCon by then counts as running anyway. */
   readyTimeoutMs: 3 * 60_000,
@@ -60,6 +62,9 @@ export interface RestartOptions {
   update?: UpdatePolicy;
 }
 
+/** The state of the game process, without what costs a look at the disk. */
+export type RunStatus = Pick<Status, 'state' | 'startedAt' | 'rconConnected' | 'players'>;
+
 export type ServerSteam = Pick<SteamCmd, 'configured' | 'modDir' | 'update' | 'installedBuild' | 'installedMods' | 'modChangedSince'>;
 
 export interface WhileStoppedOptions {
@@ -74,7 +79,7 @@ export interface Downtime {
    * game again when it ran and `task` succeeded (or failed, with `startOnFailure`). A failure of
    * `task` is the outcome either way.
    */
-  whileStopped(activity: string, task: () => Promise<void>, options?: WhileStoppedOptions): Promise<void>;
+  whileStopped(operation: string, task: () => Promise<void>, options?: WhileStoppedOptions): Promise<void>;
   /**
    * Whether the game last ended on its own, with an exit code; false when a signal ended it (a
    * kill or a crash), so the world on disk may be half-written. True when no end is known.
@@ -82,16 +87,16 @@ export interface Downtime {
   readonly cleanEnd: boolean;
 }
 
-export interface ControllerOptions {
+interface ControllerOptions {
   serverDir: string;
   ports: Ports;
-  /** Where RCon reaches the game: the host name of the server container */
+  /** Where RCon reaches the game: the host name of the `server` container */
   rconHost: string;
   rconPassword: string;
   /** In-game admin password, asked for at every start; empty turns #login off */
   adminPassword: () => string;
   /** Runs the game process */
-  host: ProcessHost;
+  runner: Runner;
   store: ConfigStore;
   steam: ServerSteam;
   backups: Pick<Backups, 'create'>;
@@ -107,63 +112,80 @@ export interface ControllerOptions {
   timing?: Partial<typeof TIMING>;
 }
 
-/** A game process the host runs for this manager. */
-interface Run {
-  /** From the host's clock, like the times of its exits */
-  startedAt: string;
-  exited: Promise<void>;
-  end: () => void;
-}
+/** A game process the runner runs for this manager, with what supervising it needs. */
+class Run {
+  readonly exited: Promise<void>;
+  private resolveExited!: () => void;
+  /** Counts the run as ready when RCon does not answer in time */
+  readyTimer?: NodeJS.Timeout;
+  rconPoll?: NodeJS.Timeout;
+  /** Why RCon did not connect, as last logged */
+  rconError: string | null = null;
+  /** RCon has answered: from then on a lost connection means the game does not respond */
+  rconSeen = false;
+  /** When the poll first found RCon lost after it had answered */
+  rconLostAt: number | null = null;
+  unresponsiveSince: string | null = null;
 
-function newRun(startedAt: string): Run {
-  let end = () => {};
-  const exited = new Promise<void>((resolve) => (end = resolve));
-  return { startedAt, exited, end };
+  /** `startedAt` is from the runner's clock, like the times of its exits. */
+  constructor(readonly startedAt: string) {
+    this.exited = new Promise<void>((resolve) => (this.resolveExited = resolve));
+  }
+
+  /** Stops supervising; the game itself is not touched. */
+  stopTimers(): void {
+    clearTimeout(this.readyTimer);
+    clearInterval(this.rconPoll);
+  }
+
+  /** The game has exited. */
+  end(): void {
+    this.stopTimers();
+    this.resolveExited();
+  }
 }
 
 /** Resolves true when `promise` settles within `ms`. */
-const within = (promise: Promise<unknown>, ms: number) =>
-  Promise.race([promise.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms))]);
+async function within(promise: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([promise.then(() => true), new Promise<boolean>((resolve) => (timer = setTimeout(() => resolve(false), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+const minutes = (ms: number) => plural(Math.round(ms / 60_000), 'minute');
 
 /**
  * Controls the DayZ server: install/update, start, stop, crash recovery and RCon. The process
- * itself runs in the process host, so it outlives the manager; a new manager takes it over.
+ * itself runs in the runner, so it outlives the manager; a new manager takes it over.
  * Operations never overlap; a second one is rejected while one is running.
  *
  * While the server is wanted (it was started and not stopped on purpose), a crash or a failed
  * start nobody waits for is retried, until too many failures pile up within ten minutes.
  */
 export class ServerController implements Downtime {
-  state: ServerState = 'stopped';
-  busy = false;
-  activity: string | null = null;
+  private currentState: ServerState = 'stopped';
+  private isBusy = false;
+  private currentOperation: string | null = null;
 
   private readonly rcon = new RconClient();
   private run?: Run;
   /** When the last run this manager knows of started, kept after its exit for the next start's install */
   private lastStartedAt: string | null = null;
-  private lastExit?: HostExit;
+  private lastExit?: GameExit;
   private wanted = false;
-  /** Whether the boot decision (take over or auto-start) was made with the current host */
+  /** Whether the boot decision (take over or auto-start) was made with the current runner */
   private booted = false;
-  /** The host announced its shutdown and has not come back since */
-  private hostStopping = false;
-  /** The host announced its shutdown while an operation ran: stop the game once it is done */
+  /** The runner announced its shutdown and has not come back since */
+  private runnerStopping = false;
+  /** The runner announced its shutdown while an operation ran: stop the game once it is done */
   private shutdownPending = false;
   private lastError: string | null = null;
   private restartNeeded = false;
-  private rconPoll?: NodeJS.Timeout;
+  /** A poll is under way on the one RCon client */
   private polling = false;
-  /** Why RCon did not connect during this run, as last logged */
-  private rconError: string | null = null;
-  /** RCon has answered during this run: from then on a lost connection means the game does not respond */
-  private rconSeen = false;
-  /** When the poll first found RCon lost after it had answered */
-  private rconLostAt: number | null = null;
-  private unresponsiveSince: string | null = null;
-  private readyTimer?: NodeJS.Timeout;
   private retryTimer?: NodeJS.Timeout;
   /** Failed starts in a row, for the backoff */
   private failedStarts = 0;
@@ -177,6 +199,15 @@ export class ServerController implements Downtime {
     this.rcon.onMessage = (text) => options.tracker.message(text);
   }
 
+  get state(): ServerState {
+    return this.currentState;
+  }
+
+  /** An operation runs; another one is refused until it is done. */
+  get busy(): boolean {
+    return this.isBusy;
+  }
+
   get installed(): boolean {
     return fs.existsSync(path.join(this.options.serverDir, 'DayZServer'));
   }
@@ -186,20 +217,28 @@ export class ServerController implements Downtime {
     return !this.lastExit?.signal;
   }
 
+  /** The state of the game process, from memory: what the polling parts of the manager follow. */
+  runStatus(): RunStatus {
+    return {
+      state: this.currentState,
+      startedAt: this.run?.startedAt ?? null,
+      rconConnected: this.rcon.connected,
+      players: this.rcon.connected ? this.options.tracker.list() : [],
+    };
+  }
+
+  /** Everything the Overview shows of the server. */
   status(): Omit<Status, 'name' | 'maxPlayers' | 'mission' | 'restart' | 'updates'> {
     return {
-      state: this.state,
-      activity: this.activity,
-      busy: this.busy,
+      ...this.runStatus(),
+      operation: this.currentOperation,
+      busy: this.isBusy,
       installed: this.installed,
       steamConfigured: this.options.steam.configured,
-      runnerConnected: this.options.host.reachable,
-      rconConnected: this.rcon.connected,
-      unresponsiveSince: this.unresponsiveSince,
-      startedAt: this.run?.startedAt ?? null,
+      runnerConnected: this.options.runner.reachable,
+      unresponsiveSince: this.run?.unresponsiveSince ?? null,
       lastError: this.lastError,
       restartNeeded: this.restartNeeded,
-      players: this.rcon.connected ? this.options.tracker.list() : [],
     };
   }
 
@@ -208,15 +247,15 @@ export class ServerController implements Downtime {
    * settings written into serverDZ.cfg. A server that is down picks it up anyway.
    */
   markRestartNeeded(): void {
-    if (this.run || this.busy) this.restartNeeded = true;
+    if (this.run || this.isBusy) this.restartNeeded = true;
   }
 
   /**
-   * Follows the process host. Once it is reachable, a running server is taken over; otherwise
+   * Follows the runner. Once it is reachable, a running server is taken over; otherwise
    * the server is started when the settings ask for it.
    */
   attach(): void {
-    this.options.host.watch({
+    this.options.runner.watch({
       connected: (status) => this.onConnected(status),
       disconnected: (reason) => this.log(`Server container not reachable: ${reason}`),
       line: (text, at) => this.options.log.push('server', text, at),
@@ -230,9 +269,8 @@ export class ServerController implements Downtime {
 
   /** Lets go of the server for a manager shutdown. The server keeps running. */
   detach(): void {
-    this.options.host.close();
-    clearInterval(this.rconPoll);
-    clearTimeout(this.readyTimer);
+    this.options.runner.close();
+    this.run?.stopTimers();
     clearTimeout(this.retryTimer);
     this.rcon.close();
   }
@@ -257,7 +295,7 @@ export class ServerController implements Downtime {
     return this.exclusive(async () => {
       await this.doStop();
       if (options.backup) {
-        this.activity = 'Creating backup';
+        this.currentOperation = 'Creating backup';
         // A failed backup must not keep the server down.
         await this.options.backups
           .create('restart', this.cleanEnd)
@@ -267,11 +305,11 @@ export class ServerController implements Downtime {
     });
   }
 
-  whileStopped(activity: string, task: () => Promise<void>, { startOnFailure = false }: WhileStoppedOptions = {}): Promise<void> {
+  whileStopped(operation: string, task: () => Promise<void>, { startOnFailure = false }: WhileStoppedOptions = {}): Promise<void> {
     return this.exclusive(async () => {
       const wasRunning = Boolean(this.run);
       await this.doStop();
-      this.activity = activity;
+      this.currentOperation = operation;
       try {
         await task();
       } catch (error) {
@@ -293,8 +331,8 @@ export class ServerController implements Downtime {
   }
 
   private async exclusive(operation: () => Promise<void>): Promise<void> {
-    if (this.busy) throw new HttpError(409, 'Another operation is in progress');
-    this.busy = true;
+    if (this.isBusy) throw new HttpError(409, 'Another operation is in progress');
+    this.isBusy = true;
     this.lastError = null;
     try {
       await operation();
@@ -303,9 +341,9 @@ export class ServerController implements Downtime {
       this.log(`Error: ${this.lastError}`);
       throw error;
     } finally {
-      if (!this.run) this.state = 'stopped';
-      if (this.state !== 'starting') this.activity = null;
-      this.busy = false;
+      if (!this.run) this.currentState = 'stopped';
+      if (this.currentState !== 'starting') this.currentOperation = null;
+      this.isBusy = false;
       if (this.shutdownPending) {
         this.shutdownPending = false;
         this.shutDown();
@@ -313,12 +351,12 @@ export class ServerController implements Downtime {
     }
   }
 
-  private onConnected(status: HostStatus): void {
+  private onConnected(status: RunnerStatus): void {
     this.log('Connected to the server container');
-    this.hostStopping = status.stopping;
-    // The host keeps the last exit, so how the game ended survives a manager restart.
+    this.runnerStopping = status.stopping;
+    // The runner keeps the last exit, so how the game ended survives a manager restart.
     if (status.exit) this.lastExit = status.exit;
-    if (status.running && !this.run && !this.busy) {
+    if (status.running && !this.run && !this.isBusy) {
       this.wanted = true;
       this.log(`Server is already running (pid ${status.pid}), taking it over`);
       this.begin(status.startedAt ?? new Date().toISOString());
@@ -353,7 +391,7 @@ export class ServerController implements Downtime {
     unattended(() => {
       if (!this.wanted || this.run) return;
       // Another operation decides for itself; look again later.
-      if (this.busy) {
+      if (this.isBusy) {
         this.retryTimer = setTimeout(() => this.startUnattended(), this.timing.crashRestartMs);
         return;
       }
@@ -376,12 +414,13 @@ export class ServerController implements Downtime {
    * limit. Not while the server container shuts down: once it is back, the boot decision applies.
    */
   private startFailed(error: unknown): void {
-    if (!this.wanted || this.run || this.hostStopping) return;
+    if (!this.wanted || this.run || this.runnerStopping) return;
     const reason = messageOf(error);
     if (!this.countFailure()) {
       this.wanted = false;
-      this.lastError = `Start failed: ${reason}. Automatic start stopped after ${CRASH_LIMIT} failures within 10 minutes.`;
-      this.options.record('start-failed', `Automatic start stopped after ${CRASH_LIMIT} failures within 10 minutes: ${reason}`);
+      const stopped = `Automatic start stopped after ${CRASH_LIMIT} failures within ${minutes(CRASH_WINDOW_MS)}`;
+      this.lastError = `Start failed: ${reason}. ${stopped}.`;
+      this.options.record('start-failed', `${stopped}: ${reason}`);
       return;
     }
     const delay = Math.min(this.timing.crashRestartMs * 2 ** this.failedStarts++, MAX_RETRY_MS);
@@ -404,11 +443,11 @@ export class ServerController implements Downtime {
   private onStopping(): void {
     // Once it is back, decide again as on boot.
     this.booted = false;
-    this.hostStopping = true;
+    this.runnerStopping = true;
     clearTimeout(this.retryTimer);
-    if (!this.run && !this.busy) return;
+    if (!this.run && !this.isBusy) return;
     this.log('The server container is shutting down');
-    if (this.busy) this.shutdownPending = true;
+    if (this.isBusy) this.shutdownPending = true;
     else this.shutDown();
   }
 
@@ -422,9 +461,9 @@ export class ServerController implements Downtime {
 
   private async doStart(override?: UpdatePolicy): Promise<void> {
     if (this.run) return;
-    if (this.hostStopping) throw new HttpError(503, 'The server container is shutting down');
+    if (this.runnerStopping) throw new HttpError(503, 'The server container is shutting down');
     this.wanted = true;
-    if (!this.options.host.reachable) throw new HttpError(503, 'The server container is not reachable');
+    if (!this.options.runner.reachable) throw new HttpError(503, 'The server container is not reachable');
     // This start reads everything changed so far; a change from here on is noted again.
     this.restartNeeded = false;
     const { serverDir, ports, steam, store } = this.options;
@@ -442,8 +481,8 @@ export class ServerController implements Downtime {
 
     await this.install(override ?? instance.updates, allMods);
 
-    this.state = 'starting';
-    this.activity = 'Applying config';
+    this.currentState = 'starting';
+    this.currentOperation = 'Applying config';
     const folders = installMods(allMods, (id) => steam.modDir(id), serverDir);
     const problems = this.options.checkContent();
     const errors = problems.filter((finding) => finding.severity === 'error').length;
@@ -462,42 +501,40 @@ export class ServerController implements Downtime {
   }
 
   /**
-   * Asks the host to start the game. When the answer got lost on the way, or the host already runs
-   * a game this manager does not know about, the host's game is taken over instead.
+   * Asks the runner to start the game. When the answer got lost on the way, or the runner already runs
+   * a game this manager does not know about, the runner's game is taken over instead.
    */
-  private async launch(args: string[]): Promise<HostStatus> {
+  private async launch(args: string[]): Promise<RunnerStatus> {
     try {
-      return await this.options.host.start(args);
+      return await this.options.runner.start(args);
     } catch (error) {
-      const status = await this.options.host.status().catch(() => null);
+      const status = await this.options.runner.status().catch(() => null);
       if (!status?.running || status.stopping) throw error;
       this.log(`The server container runs the server (pid ${status.pid}) although the start request failed, taking it over`);
       return status;
     }
   }
 
-  /** Supervises a server the host has just started or already runs. */
+  /** Supervises a server the runner has just started or already runs. */
   private begin(startedAt: string): void {
-    this.run = newRun(startedAt);
+    const run = new Run(startedAt);
+    this.run = run;
     this.lastStartedAt = startedAt;
-    this.rconError = null;
-    this.rconSeen = false;
-    this.rconLostAt = null;
-    this.unresponsiveSince = null;
     // Joinable once RCon answers: the game opens it when it is ready for players.
-    const remaining = this.timing.readyTimeoutMs - (Date.now() - Date.parse(startedAt));
+    const { readyTimeoutMs, rconPollMs } = this.timing;
+    const remaining = readyTimeoutMs - (Date.now() - Date.parse(startedAt));
     if (remaining > 0) {
-      this.state = 'starting';
-      this.activity = 'Waiting for the server to accept players';
-      this.readyTimer = setTimeout(() => {
-        this.log('No RCon connection after 3 minutes, counting the server as running');
+      this.currentState = 'starting';
+      this.currentOperation = 'Waiting for the server to accept players';
+      run.readyTimer = setTimeout(() => {
+        this.log(`No RCon connection after ${minutes(readyTimeoutMs)}, counting the server as running`);
         this.markReady();
       }, remaining);
     } else {
-      this.state = 'running';
-      this.activity = null;
+      this.currentState = 'running';
+      this.currentOperation = null;
     }
-    this.rconPoll = setInterval(() => void this.pollRcon(), this.timing.rconPollMs);
+    run.rconPoll = setInterval(() => void this.pollRcon(), rconPollMs);
     void this.pollRcon();
   }
 
@@ -515,10 +552,10 @@ export class ServerController implements Downtime {
 
     if (game || updated.length > 0) {
       const what = [game && 'game', updated.length > 0 && plural(updated.length, 'mod')].filter(Boolean).join(' and ');
-      this.state = 'updating';
-      this.activity = `${installed ? 'Updating' : 'Installing'} ${what}`;
+      this.currentState = 'updating';
+      this.currentOperation = `${installed ? 'Updating' : 'Installing'} ${what}`;
       try {
-        await steam.update({ game, modIds: updated.map((mod) => mod.id) }, (step) => (this.activity = step));
+        await steam.update({ game, modIds: updated.map((mod) => mod.id) }, (step) => (this.currentOperation = step));
       } catch (error) {
         this.options.record('update-failed', `Update failed: ${messageOf(error)}`);
         // Without an installation there is nothing to start; otherwise run what is there.
@@ -548,13 +585,13 @@ export class ServerController implements Downtime {
     const run = this.run;
     if (!run) return;
 
-    const { state, activity } = this;
-    this.state = 'stopping';
-    this.activity = 'Stopping';
+    const { currentState: state, currentOperation: operation } = this;
+    this.currentState = 'stopping';
+    this.currentOperation = 'Stopping';
     this.log('Stopping server');
     // Resolves whether the signal was sent. A 409 means the server has just ended; its exit event is on the way.
     const signal = (name: StopSignal) =>
-      this.options.host.stop(name).then(
+      this.options.runner.stop(name).then(
         () => true,
         (error) => {
           if (error instanceof HttpError && error.status === 409) return false;
@@ -570,48 +607,45 @@ export class ServerController implements Downtime {
       if (!asked && this.run === run) await signal('SIGTERM');
       if (!(await within(run.exited, stopRepeatMs))) await signal('SIGTERM');
       if (!(await within(run.exited, killAfterMs - stopRepeatMs)) && (await signal('SIGKILL'))) {
-        this.options.record('killed', `Server did not shut down within ${plural(Math.round(killAfterMs / 60_000), 'minute')} and was killed`);
+        this.options.record('killed', `Server did not shut down within ${minutes(killAfterMs)} and was killed`);
       }
       if (!(await within(run.exited, killWaitMs))) throw new Error('The server did not stop');
     } catch (error) {
       if (this.run === run) {
-        this.state = state;
-        this.activity = activity;
+        this.currentState = state;
+        this.currentOperation = operation;
         this.wanted = wanted;
       }
       throw error;
     }
-    this.state = 'stopped';
+    this.currentState = 'stopped';
   }
 
   private markReady(): void {
-    clearTimeout(this.readyTimer);
-    if (this.state !== 'starting') return;
-    this.state = 'running';
-    this.activity = null;
+    clearTimeout(this.run?.readyTimer);
+    if (this.currentState !== 'starting') return;
+    this.currentState = 'running';
+    this.currentOperation = null;
   }
 
-  private onExit(exit: HostExit): void {
+  private onExit(exit: GameExit): void {
     const run = this.run;
-    clearInterval(this.rconPoll);
-    clearTimeout(this.readyTimer);
     this.rcon.close();
+    // The exit is the news now: a crash or a stop is recorded, not that it answers again.
     run?.end();
     this.run = undefined;
-    // The exit is the news now: a crash or a stop is recorded, not that it answers again.
-    this.unresponsiveSince = null;
     this.options.tracker.clear();
     this.restartNeeded = false;
     this.log(`Server exited (${exit.signal ?? `code ${exit.code}`})`);
-    this.state = 'stopped';
-    if (!this.busy) this.activity = null;
+    this.currentState = 'stopped';
+    if (!this.isBusy) this.currentOperation = null;
     if (!this.wanted) return;
 
     const report = run && this.options.crashes.record(run.startedAt, exit);
     const data = report ? { report } : undefined;
     if (!this.countFailure()) {
       this.wanted = false;
-      this.lastError = `Server crashed ${CRASH_LIMIT} times within 10 minutes, automatic restart stopped`;
+      this.lastError = `Server crashed ${CRASH_LIMIT} times within ${minutes(CRASH_WINDOW_MS)}, automatic restart stopped`;
       this.options.record('crashed', `Automatic restart stopped after ${CRASH_LIMIT} crashes`, data);
       return;
     }
@@ -627,17 +661,18 @@ export class ServerController implements Downtime {
     try {
       if (!this.rcon.connected) {
         await this.rcon.connect(rconHost, ports.rcon, rconPassword);
-        this.rconError = null;
+        if (this.run) this.run.rconError = null;
         this.log('RCon connected');
         this.markReady();
       }
       this.options.tracker.sync(parsePlayers(await this.rcon.command('players')));
     } catch (error) {
-      if (!this.rcon.connected) {
+      const { run } = this;
+      if (run && !this.rcon.connected) {
         // Once per run, and again when the reason changes: a wrong password shows up in the log.
         const reason = messageOf(error);
-        if (this.run && reason !== this.rconError) this.log(`RCon not connected: ${reason}`);
-        this.rconError = reason;
+        if (reason !== run.rconError) this.log(`RCon not connected: ${reason}`);
+        run.rconError = reason;
       }
     } finally {
       this.polling = false;
@@ -651,21 +686,22 @@ export class ServerController implements Downtime {
    * it ends. Detection only: a frozen game is left to its own `-freezecheck` and the crash recovery.
    */
   private checkResponding(): void {
-    if (!this.run) return;
+    const { run } = this;
+    if (!run) return;
     if (this.rcon.connected) {
-      this.rconSeen = true;
-      this.rconLostAt = null;
-      if (this.unresponsiveSince) {
-        this.unresponsiveSince = null;
+      run.rconSeen = true;
+      run.rconLostAt = null;
+      if (run.unresponsiveSince) {
+        run.unresponsiveSince = null;
         this.options.record('responsive', 'Server responds again');
       }
       return;
     }
     // Before the first answer it is still starting; while it stops, RCon goes away on purpose.
-    if (!this.rconSeen || this.state !== 'running' || this.unresponsiveSince) return;
-    this.rconLostAt ??= Date.now();
-    if (Date.now() - this.rconLostAt < this.timing.unresponsiveMs) return;
-    this.unresponsiveSince = new Date(this.rconLostAt).toISOString();
+    if (!run.rconSeen || this.currentState !== 'running' || run.unresponsiveSince) return;
+    run.rconLostAt ??= Date.now();
+    if (Date.now() - run.rconLostAt < this.timing.unresponsiveMs) return;
+    run.unresponsiveSince = new Date(run.rconLostAt).toISOString();
     this.options.record('unresponsive', 'Server stopped responding');
   }
 }

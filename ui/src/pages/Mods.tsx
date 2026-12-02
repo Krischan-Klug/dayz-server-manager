@@ -1,10 +1,14 @@
 import { useState, type FormEvent } from 'react';
-import type { ContentConfig, ModRef, ModUpdate, WorkshopItem } from '../../../src/shared/types';
+import type { ModRef, ModUpdate } from '../../../src/shared/types';
 import { api } from '../api';
-import { Badge, Button, Card, Empty, formatDate, Help, IconButton, Loading, RetryBanner } from '../components';
+import { useAction, useNotify } from '../async';
+import { Badge, Button, Card, ConfigLoading, Empty, Help, IconButton, ModUpdateBadge } from '../components';
 import { useConfirm } from '../confirm';
-import { messageOf, useAction, useConfig, useNotify, useStatusOf } from '../hooks';
+import { formatDate } from '../format';
 import { ArrowDownIcon, ArrowUpIcon, ExternalIcon, ModsIcon, PlusIcon, ServerIcon, type Icon } from '../icons';
+import { useConfig } from '../session';
+import { useStatusOf } from '../status';
+import { withRequirements } from './mods/requirements';
 import { Workshop, workshopUrl } from './mods/Workshop';
 
 type ModKind = 'mods' | 'serverMods';
@@ -15,48 +19,15 @@ const LISTS: { kind: ModKind; title: string; icon: Icon }[] = [
 
 const label = (mod: ModRef) => mod.title ?? mod.name;
 
-/**
- * The mods behind a Workshop link or id, each preceded by the mods it requires that are not in
- * the list yet, resolved the same way.
- */
-async function withRequirements(input: string, content: ContentConfig) {
-  const all = [...content.mods, ...content.serverMods];
-  const present = new Set(all.map((mod) => mod.id));
-  const names = new Set(all.map((mod) => mod.name));
-  const added: { mod: ModRef; required: boolean }[] = [];
-  const failed: string[] = [];
-  const { items } = await api.resolveMod(input);
-
-  const visit = async (item: WorkshopItem, required: boolean) => {
-    if (present.has(item.id)) return;
-    present.add(item.id);
-    for (const dependency of item.requires) {
-      if (present.has(dependency.id)) continue;
-      try {
-        for (const resolved of (await api.resolveMod(dependency.id)).items) await visit(resolved, true);
-      } catch (error) {
-        failed.push(`${dependency.title}: ${messageOf(error)}`);
-      }
-    }
-    // Two mods must never share a folder.
-    const name = names.has(item.name) ? `${item.name}-${item.id}` : item.name;
-    names.add(name);
-    const requires = item.requires.map((dependency) => dependency.id);
-    added.push({ mod: { id: item.id, name, title: item.title, ...(requires.length > 0 && { requires }) }, required });
-  };
-  for (const item of items) await visit(item, false);
-
-  if (added.length === 0) throw new Error(`Already in the list: ${items.map((item) => item.title).join(', ')}`);
-  return { added, failed };
-}
+const resolveMod = async (input: string) => (await api.resolveMod(input)).items;
 
 export function Mods() {
-  const { config, error, reload, saveContent } = useConfig();
+  const { config, saveContent } = useConfig();
   const modUpdates = useStatusOf(({ status }) => status?.updates.mods);
   const { run, pending } = useAction();
   const notify = useNotify();
   const confirm = useConfirm();
-  if (!config) return <Card>{error ? <RetryBanner error={error} onRetry={() => void reload()} /> : <Loading />}</Card>;
+  if (!config) return <ConfigLoading />;
 
   const { content } = config;
   const all = [...content.mods, ...content.serverMods];
@@ -75,7 +46,7 @@ export function Mods() {
 
   const add = (kind: ModKind, input: string) =>
     run(async () => {
-      const { added, failed } = await withRequirements(input, content);
+      const { added, failed } = await withRequirements(input, content, resolveMod);
       await saveContent({ ...content, [kind]: [...content[kind], ...added.map(({ mod }) => mod)] });
       const names = added.map(({ mod, required }) => `${label(mod)}${required ? ' (required)' : ''}`).join(', ');
       const problems = failed.length > 0 ? ` Not added: ${failed.join('; ')}` : '';
@@ -144,7 +115,7 @@ function ModList({ title, icon, mods, pending, updates, problems, onMove, onRemo
       {mods.length === 0 ? (
         <Empty>No mods</Empty>
       ) : (
-        <ol className="mod-list">
+        <ol className="mod-list bare-list">
           {mods.map((mod, index) => {
             const update = updates.get(mod.id);
             const issues = problems(mod, index);
@@ -152,21 +123,14 @@ function ModList({ title, icon, mods, pending, updates, problems, onMove, onRemo
               <li key={mod.id}>
                 <span className="position">{index + 1}</span>
                 <span className="mod-info">
-                  <span className="mod-title" title={label(mod)}>
+                  <span className="mod-title ellipsis" title={label(mod)}>
                     {label(mod)}
                   </span>
-                  <span className="mod-folder mono">@{mod.name}</span>
-                  {update?.downloaded ? (
-                    <Badge tone="muted" title="Loads with the next start">
-                      Downloaded
-                    </Badge>
-                  ) : (
-                    update?.available && update.installedAt && <Badge tone="warn">Update available</Badge>
-                  )}
-                  {update && !update.installedAt && <Badge tone="info">Not downloaded</Badge>}
+                  <span className="mod-folder mono ellipsis">@{mod.name}</span>
+                  {update && <ModUpdateBadge update={update} />}
                   {issues.length > 0 && <Badge tone="warn">Load order</Badge>}
                   {(update?.installedAt || issues.length > 0) && (
-                    <Help>
+                    <Help topic={label(mod)}>
                       {update?.installedAt && <span className="help-line">Version of {formatDate(update.installedAt)}</span>}
                       {issues.map((issue) => (
                         <span key={issue} className="help-line">

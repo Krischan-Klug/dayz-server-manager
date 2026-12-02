@@ -48,17 +48,53 @@ function show(hash: string): void {
   listeners.forEach((listener) => listener());
 }
 
+/*
+ * Every history entry the app shows carries its index in `history.state`. A route change that is
+ * cancelled is undone by stepping back by the same distance the browser moved, instead of
+ * rewriting entries: so Back never needs a second press, and no entry ends up with another page's
+ * address.
+ */
+const indexOf = (state: unknown) => (state as { index?: number } | null)?.index;
+if (indexOf(history.state) === undefined) history.replaceState({ ...(history.state as object | null), index: 0 }, '');
+/** The entry the UI shows, and the one the browser is at; they differ only while a question is open */
+let shown = indexOf(history.state)!;
+let at = shown;
+let asking = false;
+
 window.addEventListener('hashchange', () => {
+  const from = at;
+  let index = indexOf(history.state);
+  // A new entry, from a link or a typed address, follows the one the browser was at.
+  if (index === undefined) {
+    index = from + 1;
+    history.replaceState({ index }, '');
+  }
+  at = index;
   const next = window.location.hash;
+  // While the question is open the browser stays on the entry it was asked about; the step back
+  // there arrives here too and needs nothing.
+  if (asking) {
+    if (index !== from) history.go(from - index);
+    at = from;
+    return;
+  }
   if (next === current) return;
   const confirm = confirmLeave;
-  if (!confirm || !hasUnsaved() || pathOf(next) === pathOf(current)) return show(next);
-  // Stay on the page until the user decides.
-  history.replaceState(history.state, '', current || window.location.pathname);
+  if (!confirm || !hasUnsaved() || pathOf(next) === pathOf(current)) {
+    shown = index;
+    return show(next);
+  }
+  // The address is ahead of the page until the user decides.
+  asking = true;
   void confirm().then((leave) => {
-    if (!leave) return;
-    history.pushState(null, '', next);
-    show(next);
+    asking = false;
+    if (leave) {
+      shown = at;
+      show(next);
+    } else if (at !== shown) {
+      // go(0) would reload the page and drop the changes the user just chose to keep.
+      history.go(shown - at);
+    }
   });
 });
 

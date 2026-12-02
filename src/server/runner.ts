@@ -1,12 +1,65 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { HttpError, messageOf } from '../errors.js';
-import type { HostExit, HostListener, HostStats, HostStatus, ProcessHost, StopSignal } from './host.js';
+import { HttpError } from '../errors.js';
+import { messageOf } from '../shared/format.js';
+
+/** How a game process ended. Times are ISO strings from the runner's clock. */
+export interface GameExit {
+  code: number | null;
+  signal: string | null;
+  at: string;
+}
+
+export interface RunnerStatus {
+  running: boolean;
+  pid: number | null;
+  startedAt: string | null;
+  /** The last exit, null when nothing has run yet */
+  exit: GameExit | null;
+  /** The runner is shutting down */
+  stopping: boolean;
+}
+
+/** Load of the game process and the memory it may use. */
+export interface RunnerStats {
+  /** Percent of one core over the last seconds, may exceed 100; null while no game runs */
+  cpu: number | null;
+  /** Resident bytes; null while no game runs */
+  memory: number | null;
+  /** The `server` container's memory limit, else the machine's memory */
+  memoryTotal: number;
+}
+
+export type StopSignal = 'SIGTERM' | 'SIGKILL';
+
+export interface RunnerListener {
+  /** The runner is reachable (again). `status` is its state at that moment; events it missed follow. */
+  connected(status: RunnerStatus): void;
+  /** The runner is not reachable. Reported once per outage, also when it never was reachable. */
+  disconnected(reason: string): void;
+  /** A line of the game's output and when it was written */
+  line(text: string, at: string): void;
+  exit(exit: GameExit): void;
+  /** The runner is shutting down and stops the process on its own unless it ends first. */
+  stopping(): void;
+}
+
+/** Runs the DayZ server process on the manager's behalf, so the game outlives manager restarts. */
+export interface Runner {
+  readonly reachable: boolean;
+  status(): Promise<RunnerStatus>;
+  start(args: string[]): Promise<RunnerStatus>;
+  stop(signal: StopSignal): Promise<void>;
+  stats(): Promise<RunnerStats>;
+  /** Follows the runner until `close`, reconnecting quietly. */
+  watch(listener: RunnerListener): void;
+  close(): void;
+}
 
 const REQUEST_MS = 10_000;
 /** The runner pings every 15 s; a stream that stays silent longer is dead. */
 const IDLE_MS = 45_000;
 
-export interface RunnerOptions {
+interface RunnerOptions {
   /** Base URL of the runner, e.g. http://server:8090 */
   url: string;
   token: string;
@@ -14,11 +67,11 @@ export interface RunnerOptions {
   retryMs?: number;
 }
 
-/** The runner container (`runner/runner.mjs`) as process host: HTTP for commands, Server-Sent Events for output. */
-export class RunnerClient implements ProcessHost {
+/** The client of the runner (`runner/runner.mjs` in the `server` container): HTTP for commands, Server-Sent Events for output. */
+export class RunnerClient implements Runner {
   reachable = false;
 
-  private listener?: HostListener;
+  private listener?: RunnerListener;
   private abort?: AbortController;
   private closed = false;
   /** Id of the last event received, to resume without gaps or duplicates */
@@ -26,11 +79,11 @@ export class RunnerClient implements ProcessHost {
 
   constructor(private readonly options: RunnerOptions) {}
 
-  status(): Promise<HostStatus> {
+  status(): Promise<RunnerStatus> {
     return this.request('GET', '/status');
   }
 
-  start(args: string[]): Promise<HostStatus> {
+  start(args: string[]): Promise<RunnerStatus> {
     return this.request('POST', '/start', { args });
   }
 
@@ -38,11 +91,11 @@ export class RunnerClient implements ProcessHost {
     await this.request('POST', '/stop', { signal });
   }
 
-  stats(): Promise<HostStats> {
+  stats(): Promise<RunnerStats> {
     return this.request('GET', '/stats');
   }
 
-  watch(listener: HostListener): void {
+  watch(listener: RunnerListener): void {
     this.listener = listener;
     void this.follow();
   }
@@ -91,7 +144,7 @@ export class RunnerClient implements ProcessHost {
   }
 
   /** Reads the event stream until it ends. */
-  private async stream(status: HostStatus): Promise<void> {
+  private async stream(status: RunnerStatus): Promise<void> {
     const abort = new AbortController();
     this.abort = abort;
     const idle = setTimeout(() => abort.abort(new Error('The server container stopped responding')), IDLE_MS);
@@ -125,7 +178,7 @@ export class RunnerClient implements ProcessHost {
     const id = Number(fields.get('id'));
     if (!id) return;
     this.lastId = id;
-    const data = JSON.parse(fields.get('data') ?? '{}') as { text?: string } & HostExit;
+    const data = JSON.parse(fields.get('data') ?? '{}') as { text?: string } & GameExit;
     switch (fields.get('event')) {
       case 'line':
         return this.listener?.line(data.text ?? '', data.at);

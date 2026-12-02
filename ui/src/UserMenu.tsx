@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { MIN_PASSWORD_LENGTH } from '../../src/shared/roles';
 import { api } from './api';
+import { useAction } from './async';
 import { Button, Field, RoleBadge } from './components';
 import { Dialog, useConfirm, useConfirmDiscard } from './confirm';
-import { useAction, useUser } from './hooks';
 import { PersonIcon } from './icons';
+import { useUser } from './session';
 
 interface UserMenuProps {
   /** Signs this browser out, asking first about unsaved changes */
@@ -19,6 +20,7 @@ export function UserMenu({ onSignOut, onSignedOut }: UserMenuProps) {
   const [open, setOpen] = useState(false);
   const [changing, setChanging] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
+  const menuId = useId();
   const confirm = useConfirm();
   const confirmDiscard = useConfirmDiscard();
   const { run } = useAction();
@@ -53,26 +55,25 @@ export function UserMenu({ onSignOut, onSignedOut }: UserMenuProps) {
 
   return (
     <div className="user-menu" ref={menu}>
-      <button type="button" className="user-button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {/* A disclosure of plain buttons: Tab moves through them, as no arrow keys are handled. */}
+      <button type="button" className="user-button" aria-expanded={open} aria-controls={menuId} onClick={() => setOpen(!open)}>
         <PersonIcon />
-        <span className="user-name">{user.name}</span>
+        <span className="user-name ellipsis">{user.name}</span>
         <RoleBadge role={user.role} />
       </button>
-      {open && (
-        <div className="menu" role="menu">
-          {!user.builtIn && (
-            <button type="button" role="menuitem" onClick={choose(() => setChanging(true))}>
-              Change password
-            </button>
-          )}
-          <button type="button" role="menuitem" onClick={choose(() => void signOutEverywhere())}>
-            Sign out everywhere
+      <div id={menuId} className="menu" hidden={!open}>
+        {!user.builtIn && (
+          <button type="button" onClick={choose(() => setChanging(true))}>
+            Change password
           </button>
-          <button type="button" role="menuitem" onClick={choose(onSignOut)}>
-            Sign out
-          </button>
-        </div>
-      )}
+        )}
+        <button type="button" onClick={choose(() => void signOutEverywhere())}>
+          Sign out everywhere
+        </button>
+        <button type="button" onClick={choose(onSignOut)}>
+          Sign out
+        </button>
+      </div>
       {changing && <ChangePassword onClose={() => setChanging(false)} />}
     </div>
   );

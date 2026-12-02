@@ -1,6 +1,6 @@
 import { xmlError } from '../economy/xml.js';
 
-export interface SyntaxProblem {
+interface SyntaxProblem {
   line?: number;
   message: string;
 }

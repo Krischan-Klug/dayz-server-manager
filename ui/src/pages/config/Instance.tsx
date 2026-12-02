@@ -2,16 +2,11 @@ import { useState } from 'react';
 import { DEFAULT_INSTANCE } from '../../../../src/config/defaults';
 import { hasFlag, withFlag } from '../../../../src/shared/launch';
 import { restartMessage } from '../../../../src/shared/restart';
-import { Button, Card, Chip, Field, Fields, FormSection, IconButton, Loading, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
+import { Button, Chip, ConfigLoading, Field, Fields, FormSection, IconButton, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
 import { BackupsIcon, DownloadIcon, LiveIcon, PlusIcon, RestartIcon, TrashIcon } from '../../icons';
 import { useInstanceForm, type FormSpec } from './form';
 import { Logging } from './Logging';
-
-const LOADING = (
-  <Card>
-    <Loading />
-  </Card>
-);
+import { nextTime, timesProblem } from './restarts';
 
 // --- Restarts ------------------------------------------------------------------
 
@@ -28,12 +23,6 @@ const MAX_WARNING = 24 * 60;
 
 const descending = (values: number[]) => [...new Set(values)].sort((a, b) => b - a);
 
-function timesProblem(times: string[]): string | undefined {
-  if (times.some((time) => !time)) return 'Every row needs a time';
-  const twice = times.find((time, index) => times.indexOf(time) !== index);
-  return twice ? `${twice} is listed twice` : undefined;
-}
-
 const RESTART: FormSpec<RestartForm> = {
   read: ({ restart }) => ({ times: restart.times, warnMinutes: restart.warnMinutes, message: restart.message }),
   write: (form, instance) => ({
@@ -42,17 +31,6 @@ const RESTART: FormSpec<RestartForm> = {
   }),
   problems: (form) => ({ times: timesProblem(form.times), message: form.message.trim() ? undefined : 'Required' }),
 };
-
-/** The next full hour six hours after the last time that is not taken yet. */
-function nextTime(times: string[]): string {
-  const last = times.findLast(Boolean);
-  let hour = last ? Number(last.split(':')[0]) + 6 : 12;
-  for (let tries = 0; tries < 24; tries++, hour++) {
-    const time = `${String(hour % 24).padStart(2, '0')}:00`;
-    if (!times.includes(time)) return time;
-  }
-  return '';
-}
 
 export function Restarts() {
   return (
@@ -67,7 +45,7 @@ function RestartTimes() {
   const form = useInstanceForm(RESTART);
   const [other, setOther] = useState('');
   const { draft, problems, patch } = form;
-  if (!draft) return LOADING;
+  if (!draft) return <ConfigLoading />;
 
   const { times, warnMinutes, message } = draft;
   const setTimes = (next: string[]) => patch({ times: next });
@@ -95,7 +73,7 @@ function RestartTimes() {
     >
       <FormSection title="Times" help="Local time of the server. A time is skipped when the server started less than 30 minutes before it.">
         {times.length === 0 && <p className="hint">No scheduled restarts</p>}
-        <ul className="time-list">
+        <ul className="time-list bare-list">
           {times.map((time, index) => (
             <li key={index}>
               <input
@@ -177,7 +155,7 @@ const RECOVERY: FormSpec<{ freezeCheck: boolean }> = {
 
 function Recovery() {
   const form = useInstanceForm(RECOVERY);
-  if (!form.draft) return LOADING;
+  if (!form.draft) return <ConfigLoading />;
 
   return (
     <SettingsForm
@@ -226,7 +204,7 @@ const UPDATES: FormSpec<UpdateForm> = {
 export function Updates() {
   const form = useInstanceForm(UPDATES);
   const { draft, problems, patch } = form;
-  if (!draft) return LOADING;
+  if (!draft) return <ConfigLoading />;
   const defaults = DEFAULT_INSTANCE.updates;
 
   return (
@@ -297,7 +275,7 @@ export function BackupsAndLogs() {
 function BackupsAndLogFiles() {
   const form = useInstanceForm(BACKUPS);
   const { draft, problems, patch } = form;
-  if (!draft) return LOADING;
+  if (!draft) return <ConfigLoading />;
 
   return (
     <SettingsForm

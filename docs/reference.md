@@ -1,7 +1,7 @@
 # Reference
 
 The HTTP API, the events with their webhook payload, and the archive layouts. The types are in
-`src/shared/types.ts` and, for hooks, `src/shared/hooks.ts`. The `instance.yaml` keys and the files
+`src/shared/types.ts`, for events `src/shared/events.ts` and for hooks `src/shared/hooks.ts`. The `instance.yaml` keys and the files
 of an instance are in [Architecture](architecture.md#volumes-and-files).
 
 ## API
@@ -42,7 +42,7 @@ Each `/api/users` route answers with the whole list.
 
 | Route | Access | Purpose |
 | --- | --- | --- |
-| `GET /api/status` | view | State, players, plan and updates. |
+| `GET /api/status` | view | State, the running operation (`operation`, the current step while busy or starting), players, plan and updates. |
 | `POST /api/server/<action>` | server | `start`, `stop` or `restart`. `202`; `409` while another operation runs. |
 | `POST /api/restart/plan` | server | `{ minutes }` (1 to 1440): a manual restart with warnings. |
 | `DELETE /api/restart/plan` | server | Cancel the plan. |
@@ -50,7 +50,7 @@ Each `/api/users` route answers with the whole list.
 | `POST /api/updates/apply` | server | Restart to install what was found. |
 | `POST /api/rcon` | server | `{ command }`, answers `{ response }`. |
 | `GET /api/events?limit=&group=` | view | The history, newest first, 50 by default, at most 2000, optionally of one [group](#events); a crash with `report` while the report is kept. |
-| `GET /api/checks` | view | The config check's findings. |
+| `GET /api/checks` | view | The config check's findings of the config files as they are now. |
 | `GET /api/metrics?range=1h\|24h\|7d` | view | Performance samples. |
 | `GET /api/logs/live` | view | Manager log and game output as Server-Sent Events: the retained lines first, then live. |
 | `GET /api/logs` | view | The log files. |
@@ -77,13 +77,12 @@ are never followed.
 | `GET /api/files/content?path=` | config | `{ content }` of a file. |
 | `PUT /api/files/content?path=` | config | `{ content, force? }`; malformed XML or JSON gives `422` with `line` unless `force`. |
 | `DELETE /api/files?path=` | config | Delete a file. |
-| `GET /api/economy` | config | `{ groups, files }`: the mods and other registered folders, and the registered files. |
-| `POST /api/economy/files` | config | `{ folder, name, content }`: add and register a file; answers its `type`. |
-| `POST /api/economy/mods/<id>/files` | config | `{ path }`: add a file from a mod's Workshop download. |
+| `GET /api/economy` | config | `{ mods, misc, unsorted, vanilla }`: every mod in load order with `{ id, title, folder, files, shipped }`, `misc` and every other registered folder as `{ folder, files }`, and the vanilla check `{ references, missing }`. A file is `{ name, type, path, exists, entries }`; a shipped file `{ path }` with its `type` or the `mergeInto` file. |
+| `POST /api/economy/files` | config | `{ modId, name, content }`: add and register a file in the mod's folder, or in `misc/` for `modId: null`; answers its `type`. `409` when the folder has a file of that name. |
+| `POST /api/economy/mods/<id>/files` | config | `{ path }`: add a file from a mod's Workshop download; `409` as above. |
 | `DELETE /api/economy/files?folder=&name=` | config | Delete a file and its registration. |
-| `POST /api/economy/folders/move` | config | `{ from, modId }`: move a folder into a mod's folder. |
-| `GET /api/economy/vanilla` | config | Loot types of the stock missions the mission lacks. |
-| `POST /api/economy/vanilla` | config | Add them as a new file under `vanilla/`. |
+| `POST /api/economy/folders/move` | config | `{ from, modId }`: move a folder's files into the mod's folder, or into `misc/` for `modId: null`. `409`, and nothing moved, when a name is taken there. |
+| `POST /api/economy/vanilla` | config | Add the missing vanilla types as a new file in `misc/`. |
 
 ### Hooks
 
@@ -139,7 +138,7 @@ A hook is returned with the host of its URL and `secretSet`, never with the URL 
 ## Events
 
 Events in the history are also sent to hooks; the three signals at the end reach only hooks. The
-table is `EVENT_INFO` in `src/shared/hooks.ts`. The group is the tag and filter in the Activity
+table is `EVENT_INFO` in `src/shared/events.ts`. The group is the tag and filter in the Activity
 card and a section of a hook's events; the colour is the severity, in the history and in Discord;
 the label is the title of a Discord embed.
 
@@ -192,8 +191,7 @@ A world backup is one `.tar.gz`, independent of the mission folder's name:
 
 ```text
 backup.json          manifest, first entry: format, createdAt, reason, cleanStop, instance,
-                     mission, gameBuild, mods, parts. Without cleanStop (older backups) it
-                     counts as clean.
+                     mission, gameBuild, mods, parts
 world/storage_<n>/…  every storage_* folder of the current mission
 profiles/…           mod data and config, without logs and dumps
 access/…             ban.txt, whitelist.txt, priority.txt, battleye/bans.txt, those that exist
@@ -206,8 +204,7 @@ A config package:
 
 ```text
 manifest.json   first entry: format, createdAt, label, automatic, instance, managerVersion,
-                gameBuild, mission, mods. Missing in packages of older versions, whose origin
-                is unknown. Without automatic a package counts as made by a person.
+                gameBuild, mission, mods
 content.yaml    mission, mods, server mods, serverDZ.cfg entries
 files/…         laid out like the server folder: the mission folder and the profiles/ config
                 files, without runtime data

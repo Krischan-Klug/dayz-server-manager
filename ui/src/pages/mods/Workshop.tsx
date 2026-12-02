@@ -1,8 +1,11 @@
 import { useState, type FormEvent } from 'react';
+import { formatBytes } from '../../../../src/shared/format';
 import { api } from '../../api';
-import { Badge, Button, Card, Empty, formatBytes, formatCount, formatDate, Loading, RetryBanner } from '../../components';
-import { useCan, useLoad } from '../../hooks';
+import { useLoad } from '../../async';
+import { Badge, Button, ButtonLink, Card, Empty, Loading, RetryBanner } from '../../components';
+import { formatCount, formatDate } from '../../format';
 import { PlusIcon, SearchIcon } from '../../icons';
+import { useCan } from '../../session';
 
 /** Results per page, as the server asks Steam for them. */
 const PAGE_SIZE = 20;
@@ -40,9 +43,7 @@ export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
         <div className="setup-step">
           <p className="warn-text">Searching needs a Steam Web API key.</p>
           {accounts ? (
-            <a className="button" href="#/config/accounts">
-              Add key
-            </a>
+            <ButtonLink href="#/config/accounts">Add key</ButtonLink>
           ) : (
             <p className="hint">An owner can add one under Config → Accounts.</p>
           )}
@@ -80,7 +81,7 @@ export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
       {items.length === 0 ? (
         <Empty>No results</Empty>
       ) : (
-        <ul className={`workshop-grid ${loading ? 'loading' : ''}`} aria-busy={loading}>
+        <ul className={`workshop-grid bare-list ${loading ? 'loading' : ''}`} aria-busy={loading}>
           {items.map((item) => (
             <li key={item.id} className="workshop-item">
               {item.previewUrl ? (

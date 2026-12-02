@@ -1,6 +1,8 @@
 // API contract shared between the manager backend and the UI.
 import type { ContentConfig, InstanceConfig, ModRef, ServerConfig } from '../config/schema.js';
+import type { EventType } from './events.js';
 import type { Role } from './roles.js';
+import type { CfgValue } from './settings.js';
 
 export type { ContentConfig, InstanceConfig, ModRef, ServerConfig };
 
@@ -43,7 +45,6 @@ export interface KnownPlayer {
   name: string;
   /** Every name used, oldest first */
   names: string[];
-  firstSeen: string;
   /** The last join or leave */
   lastSeen: string;
 }
@@ -266,7 +267,6 @@ export interface Metrics {
   disk: DiskSpace;
   /** What the game may use: the server container's memory limit, else the machine's memory */
   memoryTotal: number | null;
-  cores: number | null;
 }
 
 /** A Workshop item by id and title. */
@@ -325,7 +325,7 @@ export interface Status {
   mission: string;
   state: ServerState;
   /** The current step while busy or starting, null when idle */
-  activity: string | null;
+  operation: string | null;
   busy: boolean;
   installed: boolean;
   steamConfigured: boolean;
@@ -354,7 +354,7 @@ export interface WorkshopItem extends WorkshopRef {
   requires: WorkshopRef[];
 }
 
-export interface WorkshopSearchItem extends WorkshopRef {
+interface WorkshopSearchItem extends WorkshopRef {
   previewUrl: string | null;
   /** Bytes */
   fileSize: number;
@@ -368,38 +368,6 @@ export interface WorkshopSearch {
   total: number;
   items: WorkshopSearchItem[];
 }
-
-export const EVENT_TYPES = [
-  'started',
-  'stopped',
-  'restarted',
-  'crashed',
-  /** A start nobody waited for failed: auto-start, a crash restart, the start after a restart */
-  'start-failed',
-  /** The game did not shut down cleanly in time and got SIGKILL */
-  'killed',
-  /** A running server stopped answering RCon; recorded again only after it answered */
-  'unresponsive',
-  /** It answers RCon again */
-  'responsive',
-  'updated',
-  'update-failed',
-  'backup',
-  'restored',
-  'imported',
-  'kicked',
-  'banned',
-  'unbanned',
-  'wiped',
-  /** A user changed the configuration, the users, the hooks or the restart plan, or sent an RCon command */
-  'changed',
-  /** The data volume ran low on space; recorded again only after it recovered */
-  'disk-low',
-] as const;
-export type EventType = (typeof EVENT_TYPES)[number];
-
-/** The history keeps the newest this many events: a busy week of config work and more. */
-export const EVENT_HISTORY = 2000;
 
 /** Something that happened to the server. */
 export interface ServerEvent {
@@ -455,19 +423,19 @@ export interface BackupManifest extends Origin {
   reason: BackupReason;
   /**
    * The game had last ended on its own before the backup; false after a kill or a crash signal,
-   * when the world in it may be incomplete. Missing (true) in older backups.
+   * when the world in it may be incomplete.
    */
   cleanStop: boolean;
   /** What the archive contains */
   parts: BackupPart[];
 }
 
-/** `manifest.json`, the first entry of a config package. Older packages have none. */
+/** `manifest.json`, the first entry of a config package. */
 export interface PackageManifest extends Origin {
   format: 1;
   createdAt: string;
   label: string;
-  /** Made by the manager before an import and pruned with the oldest; packages a person made stay. Missing (false) in older packages. */
+  /** Made by the manager before an import and pruned with the oldest; packages a person made stay. */
   automatic: boolean;
   managerVersion: string;
 }
@@ -499,13 +467,13 @@ export interface ModListChange {
 /** A serverDZ.cfg entry that changes; null where it is missing. */
 export interface SettingChange {
   key: string;
-  from: string | number | string[] | null;
-  to: string | number | string[] | null;
+  from: CfgValue | null;
+  to: CfgValue | null;
 }
 
 /** What applying the staged config package would change. */
 export interface PackagePreview {
-  manifest: PackageManifest | null;
+  manifest: PackageManifest;
   /** The installed server build, to compare with the package's */
   installedBuild: string | null;
   /** Set when the mission changes; `sameMap` when both are on the same map */
@@ -542,17 +510,6 @@ export interface Finding {
   items?: string[];
 }
 
-export interface Checks {
-  /** Config files as they are now */
-  content: Finding[];
-}
-
-/** The body of a 422 for a config file that is not well-formed. */
-export interface SyntaxRejection {
-  error: string;
-  line: number | null;
-}
-
 /**
  * An economy file in a mod's Workshop download that is not added yet: either the type it can be
  * loaded as, or the mission file its entries must be merged into by hand.
@@ -562,21 +519,8 @@ export type ShippedFile = {
   path: string;
 } & ({ type: string } | { mergeInto: string });
 
-/** A folder of economy files: a mod's folder `mods/<name>`, or any other folder cfgeconomycore.xml registers. */
-export interface EconomyGroup {
-  /** Relative to the mission */
-  folder: string;
-  /** The mod's title (else its name) for a mod's folder, else the folder itself */
-  title: string;
-  /** The mod the folder belongs to */
-  modId: string | null;
-  /** Files of the mod's Workshop download that are not added yet; empty for other folders */
-  shipped: ShippedFile[];
-}
-
 /** An extra economy file registered in cfgeconomycore.xml. */
 export interface EconomyFile {
-  folder: string;
   name: string;
   type: string;
   /** Path relative to the server folder */
@@ -586,11 +530,32 @@ export interface EconomyFile {
   entries: number | null;
 }
 
-export interface EconomyOverview {
-  /** Every mod of the mod list in load order, then every other registered folder */
-  groups: EconomyGroup[];
-  /** In the order of their groups, then as registered */
+/** A folder of economy files, relative to the mission, with the files registered in it in their order. */
+export interface EconomyFolder {
+  folder: string;
   files: EconomyFile[];
+}
+
+/** A mod of the mod list with its folder `mods/<name>` and what its Workshop download ships. */
+export interface EconomyMod extends EconomyFolder {
+  id: string;
+  /** The mod's title, else its name */
+  title: string;
+  /** Files of the Workshop download that are not added; empty while it is not downloaded */
+  shipped: ShippedFile[];
+}
+
+/**
+ * The economy files by owner: a file belongs to a mod and lies in its folder, or to no mod and lies
+ * in `misc`. Other folders cfgeconomycore.xml registers, as a mission may bring them, are `unsorted`.
+ */
+export interface EconomyOverview {
+  /** Every mod of the mod list, in load order */
+  mods: EconomyMod[];
+  misc: EconomyFolder;
+  /** In the order cfgeconomycore.xml registers them */
+  unsorted: EconomyFolder[];
+  vanilla: VanillaReport;
 }
 
 export interface VanillaReport {

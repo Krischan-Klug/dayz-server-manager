@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef,
 import { Button, Field } from './components';
 import { hasUnsaved } from './navigation';
 
-export interface ConfirmRequest {
+interface ConfirmRequest {
   title: string;
   message?: ReactNode;
   /** Label of the confirming button */
@@ -10,7 +10,7 @@ export interface ConfirmRequest {
   danger?: boolean;
 }
 
-export interface PromptRequest extends ConfirmRequest {
+interface PromptRequest extends ConfirmRequest {
   /** Label of the text field */
   label: string;
   help?: ReactNode;

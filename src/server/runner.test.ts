@@ -1,15 +1,15 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { HostExit, HostListener, HostStatus } from './host.js';
+import { tempDir } from '../testing.js';
+import type { GameExit, RunnerListener, RunnerStatus } from './runner.js';
 import { RunnerClient } from './runner.js';
 
 interface Runner {
   listen(port?: number): Promise<number>;
   shutdown(): Promise<void>;
 }
-type CreateRunner = (options: { dataDir: string; launch: { command: string; args: string[] }; graceMs?: number }) => Runner;
+type CreateRunner = (options: { dataDir: string; launch: { command: string; args: string[] }; graceMs?: number; log?: (text: string) => void }) => Runner;
 
 // The runner is plain JavaScript in its own folder; the client is tested against the real one.
 const { createRunner } = (await import(new URL('../../runner/runner.mjs', import.meta.url).href)) as { createRunner: CreateRunner };
@@ -19,8 +19,8 @@ const GAME = ['-e', "console.log('args ' + process.argv.slice(1).join(' ')); set
 
 /** Records what the client reports. */
 function recorder() {
-  const seen = { connected: [] as HostStatus[], disconnected: [] as string[], lines: [] as string[], times: [] as string[], exits: [] as HostExit[], stopping: 0 };
-  const listener: HostListener = {
+  const seen = { connected: [] as RunnerStatus[], disconnected: [] as string[], lines: [] as string[], times: [] as string[], exits: [] as GameExit[], stopping: 0 };
+  const listener: RunnerListener = {
     connected: (status) => seen.connected.push(status),
     disconnected: (reason) => seen.disconnected.push(reason),
     line: (text, at) => {
@@ -39,9 +39,9 @@ afterEach(async () => {
 });
 
 async function setup() {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dzc-'));
+  const dataDir = tempDir();
   fs.mkdirSync(path.join(dataDir, 'server'));
-  const runner = createRunner({ dataDir, launch: { command: process.execPath, args: GAME }, graceMs: 50 });
+  const runner = createRunner({ dataDir, launch: { command: process.execPath, args: GAME }, graceMs: 50, log: () => {} });
   cleanup.push(() => runner.shutdown());
   const port = await runner.listen(0);
   const token = fs.readFileSync(path.join(dataDir, 'runner-token'), 'utf8');
@@ -49,7 +49,7 @@ async function setup() {
   const client = new RunnerClient({ url, token, retryMs: 20 });
   cleanup.push(() => client.close());
   const { seen, listener } = recorder();
-  return { url, runner, client, seen, listener };
+  return { url, token, runner, client, seen, listener };
 }
 
 describe('RunnerClient', () => {
@@ -59,7 +59,7 @@ describe('RunnerClient', () => {
     await vi.waitFor(() => expect(client.reachable).toBe(true));
     expect(seen.connected).toEqual([{ running: false, pid: null, startedAt: null, exit: null, stopping: false }]);
 
-    expect(await client.stats()).toMatchObject({ cpu: null, memory: null, cores: expect.any(Number), memoryTotal: expect.any(Number) });
+    expect(await client.stats()).toMatchObject({ cpu: null, memory: null, memoryTotal: expect.any(Number) });
     const status = await client.start(['-port=2302']);
     expect(status).toMatchObject({ running: true, startedAt: expect.any(String) });
     await expect(client.start([])).rejects.toMatchObject({ status: 409, message: 'Server container: The server is already running' });
@@ -72,10 +72,15 @@ describe('RunnerClient', () => {
   });
 
   it('replays what happened before it connected, with the original times, and reports the runner shutting down', async () => {
-    const { runner, client, seen, listener } = await setup();
+    const { url, token, runner, client, seen, listener } = await setup();
     const { startedAt } = await client.start([]);
     expect(await client.status()).toMatchObject({ running: true, startedAt });
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    // Another client sees the line arrive, so it is in the runner's ring before this one connects.
+    const probe = new RunnerClient({ url, token });
+    const probed = recorder();
+    probe.watch(probed.listener);
+    await vi.waitFor(() => expect(probed.seen.lines).toEqual(['args ']));
+    probe.close();
     const watched = new Date().toISOString();
     client.watch(listener);
     await vi.waitFor(() => expect(seen.lines).toEqual(['args ']));
@@ -93,8 +98,11 @@ describe('RunnerClient', () => {
     const client = new RunnerClient({ url: 'http://127.0.0.1:9', token: 'x', retryMs: 10 });
     cleanup.push(() => client.close());
     const { seen, listener } = recorder();
+    const attempts = vi.spyOn(globalThis, 'fetch');
+    cleanup.push(() => attempts.mockRestore());
     client.watch(listener);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    // Reported once, however often it tries again.
+    await vi.waitFor(() => expect(attempts.mock.calls.length).toBeGreaterThanOrEqual(5));
     expect(seen.disconnected).toEqual(['The server container is not reachable at http://127.0.0.1:9']);
     expect(client.reachable).toBe(false);
     await expect(client.start([])).rejects.toMatchObject({ status: 503 });

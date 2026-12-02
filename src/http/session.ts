@@ -3,18 +3,19 @@ import { z } from 'zod';
 import { actingAs } from '../actor.js';
 import { instanceSchema } from '../config/schema.js';
 import type { ConfigStore } from '../config/store.js';
-import { HttpError, messageOf } from '../errors.js';
+import { HttpError } from '../errors.js';
 import type { RecordEvent } from '../events.js';
 import type { SecretStore } from '../secrets.js';
 import type { ServerController } from '../server/controller.js';
-import type { Accounts, PasswordChange, Session, SetupInfo } from '../shared/types.js';
+import { messageOf } from '../shared/format.js';
+import type { Accounts, AccountsUpdate, LoginRequest, PasswordChange, Session, SetupInfo, SetupRequest } from '../shared/types.js';
 import { steamAccountProblem, type SteamCmd } from '../steam/steamcmd.js';
 import type { Workshop } from '../steam/workshop.js';
 import type { UserStore } from '../users.js';
 import { allow, sessionUser, signedIn } from './access.js';
 import type { Auth } from './auth.js';
 
-export interface SessionOptions {
+interface SessionOptions {
   auth: Auth;
   users: UserStore;
   /** Always mark the session cookie Secure, not only when the proxy reports HTTPS */
@@ -31,7 +32,7 @@ export interface SessionOptions {
 }
 
 /** Body limit of the routes that anyone may reach */
-export const OPEN_BODY_LIMIT = 16 * 1024;
+const OPEN_BODY_LIMIT = 16 * 1024;
 const open = { bodyLimit: OPEN_BODY_LIMIT };
 
 const steamAccount = z
@@ -41,22 +42,28 @@ const steamAccount = z
     if (problem) context.addIssue({ code: 'custom', message: problem });
   });
 
-const setupBody = z.object({
+const loginRequest = z.object({ name: z.string(), password: z.string() }) satisfies z.ZodType<LoginRequest>;
+const passwordChange = z.object({ current: z.string(), next: z.string() }) satisfies z.ZodType<PasswordChange>;
+
+const setupRequest = z.object({
   owner: z.object({ name: z.string(), password: z.string() }).optional(),
   steamUsername: z.string().trim(),
   steamPassword: z.string(),
   steamApiKey: z.string().trim(),
   adminPassword: z.string(),
   server: z.object({ name: z.string().trim().min(1), maxPlayers: instanceSchema.shape.maxPlayers, password: z.string() }),
-});
+}) satisfies z.ZodType<SetupRequest>;
 
-const accountsBody = z.object({
+/** The accounts as the history names them, never with a value. */
+const ACCOUNT_NAMES = { steamUsername: 'Steam account', steamApiKey: 'Steam Web API key', adminPassword: 'admin password' } as const;
+
+const accountsUpdate = z.object({
   steam: steamAccount.optional(),
   /** Empty removes it */
   steamApiKey: z.string().trim().optional(),
   /** Empty removes it */
   adminPassword: z.string().optional(),
-});
+}) satisfies z.ZodType<AccountsUpdate>;
 
 /** Runs a check of an account; its failure becomes a 422 with the reason Steam gave. */
 async function verified(check: () => Promise<void>): Promise<void> {
@@ -79,7 +86,7 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
   }));
 
   app.post('/api/login', allow('public', open), async (request, reply) => {
-    const { name, password } = z.object({ name: z.string(), password: z.string() }).parse(request.body);
+    const { name, password } = loginRequest.parse(request.body);
     const user = await auth.authenticate(name, password, request.ip);
     if (!user) throw new HttpError(401, 'Wrong name or password');
     return reply.header('set-cookie', auth.issue(user, isSecure(request))).send({ user: sessionUser(user) });
@@ -96,7 +103,7 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
   /** A new password for the signed-in user: every other browser is signed out, this one gets a new session. */
   app.put('/api/account/password', allow('session'), async (request, reply) => {
     const user = signedIn(request);
-    const { current, next }: PasswordChange = z.object({ current: z.string(), next: z.string() }).parse(request.body);
+    const { current, next } = passwordChange.parse(request.body);
     if (user.builtIn) throw new HttpError(409, 'Your password is UI_PASSWORD in the environment; change it there');
     if (!(await auth.authenticate(user.name, current, request.ip))) throw new HttpError(403, 'The current password is wrong');
     await users.update(user.name, { password: next }, user.name);
@@ -131,7 +138,7 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
    */
   app.post('/api/setup', allow('setup', open), async (request, reply) => {
     if (secrets.isSetUp) throw new HttpError(409, 'The manager is already set up');
-    const { owner, server: settings, ...values } = setupBody.parse(request.body);
+    const { owner, server: settings, ...values } = setupRequest.parse(request.body);
     if (!users.hasBuiltIn && !owner) throw new HttpError(400, 'Choose a name and a password for the owner');
     if (Boolean(values.steamUsername) !== Boolean(values.steamPassword)) {
       throw new HttpError(400, 'Enter both the Steam account name and its password');
@@ -148,6 +155,12 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
     secrets.setUp(values);
     store.saveInstance(instance);
     const user = first ? users.find(first.name)! : signedIn(request);
+    const done = [
+      ...(first ? [`owner ${user.name} added`] : []),
+      ...(Object.keys(ACCOUNT_NAMES) as (keyof typeof ACCOUNT_NAMES)[]).flatMap((key) => (values[key] ? [`${ACCOUNT_NAMES[key]} set`] : [])),
+      'server settings saved',
+    ];
+    actingAs(user.name, () => options.record('changed', `Setup done: ${done.join(', ')}`));
     // Long-running: the Overview shows the progress.
     if (!server.busy && server.state === 'stopped') actingAs(user.name, options.start).catch(() => {});
     return reply.header('set-cookie', auth.issue(user, isSecure(request))).send({ user: sessionUser(user) });
@@ -159,7 +172,7 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
 
   /** Checks what it is given the same way the wizard does, then saves it. */
   app.put('/api/accounts', allow('accounts'), async (request) => {
-    const { steam: account, steamApiKey, adminPassword } = accountsBody.parse(request.body);
+    const { steam: account, steamApiKey, adminPassword } = accountsUpdate.parse(request.body);
     if (account) await verified(() => steam.checkLogin(account));
     if (steamApiKey) await verified(() => workshop.checkKey(steamApiKey));
 
@@ -168,7 +181,7 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
     secrets.update({ steamUsername: account?.username, steamPassword: account?.password, steamApiKey, adminPassword });
     if (adminChanged) server.markRestartNeeded();
     const what = (entry: string, value: string | undefined) => (value === undefined ? [] : [`${entry} ${value ? 'set' : 'removed'}`]);
-    const parts = [...what('Steam account', account?.username), ...what('Steam Web API key', steamApiKey), ...what('admin password', adminPassword)];
+    const parts = [...what(ACCOUNT_NAMES.steamUsername, account?.username), ...what(ACCOUNT_NAMES.steamApiKey, steamApiKey), ...what(ACCOUNT_NAMES.adminPassword, adminPassword)];
     if (parts.length > 0) options.record('changed', `Accounts changed: ${parts.join(', ')}`);
     return secrets.summary();
   });

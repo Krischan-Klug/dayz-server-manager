@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { formatBytes } from '../../../../src/shared/format';
 import type { DiskSpace, MetricRange, MetricSample } from '../../../../src/shared/types';
 import { api } from '../../api';
+import { useLoad } from '../../async';
 import { Chart } from '../../Chart';
 import { Badge, Card, Chip, Loading, RetryBanner } from '../../components';
-import { useLoad, useStatusOf } from '../../hooks';
+import { formatTime, formatWeekdayTime } from '../../format';
 import { ChartIcon } from '../../icons';
+import { useStatusOf } from '../../status';
 
 const RANGES: { id: MetricRange; label: string }[] = [
   { id: '1h', label: '1 h' },
@@ -14,7 +17,6 @@ const RANGES: { id: MetricRange; label: string }[] = [
 const REFRESH_MS = 60_000;
 const GB = 1024 ** 3;
 
-const gigabytes = (bytes: number) => `${(bytes / GB).toFixed(1)} GB`;
 const wholeGigabytes = (bytes: number) => `${Math.round(bytes / GB)} GB`;
 const percent = (value: number) => `${Math.round(value)} %`;
 
@@ -24,33 +26,18 @@ function niceCeiling(value: number): number {
   return [1, 2, 5, 10].map((step) => step * power).find((candidate) => candidate >= value)!;
 }
 
-const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
-const dayAndClock = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
-
 /**
  * Players, CPU load and memory of the game over the chosen range, and the used space of the data
  * volume. Loads its own data, every minute while the page is visible.
  */
 export function PerformanceCard() {
   const [range, setRange] = useState<MetricRange>('1h');
-  const { data, error, reload } = useLoad(() => api.metrics(range), undefined, range);
+  const { data, error, reload } = useLoad(() => api.metrics(range), REFRESH_MS, range);
   const maxPlayers = useStatusOf(({ status }) => status?.maxPlayers);
-
-  useEffect(() => {
-    const refresh = () => {
-      if (!document.hidden) void reload();
-    };
-    const timer = setInterval(refresh, REFRESH_MS);
-    document.addEventListener('visibilitychange', refresh);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', refresh);
-    };
-  }, [reload]);
 
   const series = (pick: (sample: MetricSample) => number | null) => data?.samples.map((sample) => ({ at: sample.at, value: pick(sample) })) ?? [];
   const highest = (pick: (sample: MetricSample) => number | null) => Math.max(0, ...(data?.samples.map((sample) => pick(sample) ?? 0) ?? []));
-  const formatTime = (iso: string) => (range === '7d' ? dayAndClock : clock).format(new Date(iso));
+  const formatPoint = range === '7d' ? formatWeekdayTime : formatTime;
 
   return (
     <Card
@@ -77,7 +64,7 @@ export function PerformanceCard() {
               points={series((sample) => sample.players)}
               max={maxPlayers ?? Math.max(1, highest((sample) => sample.players))}
               formatValue={String}
-              formatTime={formatTime}
+              formatTime={formatPoint}
             />
             <Chart
               label="CPU"
@@ -85,14 +72,14 @@ export function PerformanceCard() {
               // Percent of one core; at least one whole core, so idle noise stays small.
               max={niceCeiling(Math.max(100, highest((sample) => sample.cpu)))}
               formatValue={percent}
-              formatTime={formatTime}
+              formatTime={formatPoint}
             />
             <Chart
               label="Memory"
               points={series((sample) => sample.memory)}
               max={data.memoryTotal ?? Math.max(GB, highest((sample) => sample.memory))}
-              formatValue={gigabytes}
-              formatTime={formatTime}
+              formatValue={formatBytes}
+              formatTime={formatPoint}
             />
           </div>
           <DiskMeter disk={data.disk} />

@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { EVENT_GROUPS, EVENT_INFO, eventsOf, HOOK_EVENTS, type Delivery, type Hook, type HookEventType } from '../../../../src/shared/hooks';
+import { EVENT_GROUPS, EVENT_INFO } from '../../../../src/shared/events';
+import { eventsOf, HOOK_EVENTS, type Delivery, type Hook, type HookEventType } from '../../../../src/shared/hooks';
 import { api } from '../../api';
-import { Badge, Button, Card, Empty, formatWhen, Help, Loading, RetryBanner, Toggle } from '../../components';
+import { useAction, useLoad } from '../../async';
+import { Badge, Button, Card, Empty, Help, Loading, RetryBanner, Toggle } from '../../components';
 import { useConfirm } from '../../confirm';
-import { useAction, useLoad } from '../../hooks';
+import { formatWhen } from '../../format';
 import { HookIcon, PlusIcon } from '../../icons';
 import { HookDialog, KIND_LABELS } from './HookDialog';
 
@@ -53,7 +55,7 @@ export function Hooks() {
       title={
         <>
           Hooks
-          <Help>A hook sends the events you pick to a Discord channel or any other web address as they happen.</Help>
+          <Help topic="Hooks">A hook sends the events you pick to a Discord channel or any other web address as they happen.</Help>
         </>
       }
       icon={HookIcon}

@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeAtomic } from '../atomic.js';
 import type { ServerConfig } from '../config/schema.js';
 import { cfgLine, quote, type CfgValue, type ManagedKey } from '../shared/settings.js';
 
@@ -20,7 +21,7 @@ export function renderServerCfg({ instance, content }: ServerConfig, queryPort: 
 }
 
 export function writeServerCfg(serverDir: string, config: ServerConfig, queryPort: number, adminPassword: string): void {
-  fs.writeFileSync(path.join(serverDir, 'serverDZ.cfg'), renderServerCfg(config, queryPort, adminPassword));
+  writeAtomic(path.join(serverDir, 'serverDZ.cfg'), renderServerCfg(config, queryPort, adminPassword));
 }
 
 /**
@@ -35,10 +36,7 @@ export function writeBattlEyeCfg(serverDir: string, rconPort: number, rconPasswo
     if (/^beserver.*\.cfg$/i.test(entry)) fs.rmSync(path.join(dir, entry));
   }
   // The file name must be lowercase on Linux.
-  fs.writeFileSync(
-    path.join(dir, 'beserver_x64.cfg'),
-    [`RConPassword ${rconPassword}`, 'RestrictRCon 0', `RConPort ${rconPort}`, 'RConIP 0.0.0.0', ''].join('\n'),
-  );
+  writeAtomic(path.join(dir, 'beserver_x64.cfg'), [`RConPassword ${rconPassword}`, 'RestrictRCon 0', `RConPort ${rconPort}`, 'RConIP 0.0.0.0', ''].join('\n'));
 }
 
 export function launchArgs(gamePort: number, mods: string[], serverMods: string[], extra: string[]): string[] {

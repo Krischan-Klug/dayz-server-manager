@@ -1,6 +1,7 @@
 // What hooks send: Discord embeds, the JSON of plain webhooks and its signature. No I/O.
 import { createHmac } from 'node:crypto';
-import { EVENT_INFO, type HookEventType, type Severity } from '../shared/hooks.js';
+import { EVENT_INFO, type Severity } from '../shared/events.js';
+import { type HookEventType } from '../shared/hooks.js';
 import { reasonText } from '../shared/restart.js';
 import type { EventData, RestartPlan, ServerState } from '../shared/types.js';
 import type { StoredHook } from './store.js';
@@ -50,10 +51,10 @@ const cut = (text: string, limit: number) => (text.length > limit ? `${text.slic
 const infoOf = (type: HookSignal['type']) => (type === 'test' ? { label: 'Test', severity: 'neutral' as const } : EVENT_INFO[type]);
 
 /** `sha256=<hex>`: HMAC-SHA256 of the raw body with the hook's secret. */
-export const signature = (body: string, secret: string) => `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
+const signature = (body: string, secret: string) => `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
 
 /** A Discord message with one embed, naming the user who caused the event; it never pings anyone. */
-export function discordMessage(signal: HookSignal, instance: string): object {
+function discordMessage(signal: HookSignal, instance: string): object {
   const { label, severity } = infoOf(signal.type);
   const { by } = signal.data;
   return {
@@ -72,7 +73,7 @@ export function discordMessage(signal: HookSignal, instance: string): object {
 }
 
 /** The JSON a plain webhook receives. */
-export const webhookPayload = (signal: HookSignal, instance: string) => ({
+const webhookPayload = (signal: HookSignal, instance: string) => ({
   event: signal.type,
   text: signal.text,
   at: signal.at,

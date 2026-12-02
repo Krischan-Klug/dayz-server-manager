@@ -30,7 +30,7 @@ services:
       QUERY_PORT: ${QUERY_PORT:-27016}
       TRUST_PROXY: ${TRUST_PROXY:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-}
-      TZ: ${TZ:-Europe/Berlin}
+      TZ: ${TZ:-UTC}
     expose:
       # Manager UI. Publish it through a reverse proxy with HTTPS.
       - "8080"
@@ -55,7 +55,7 @@ services:
     depends_on:
       - manager
     environment:
-      TZ: ${TZ:-Europe/Berlin}
+      TZ: ${TZ:-UTC}
     ports:
       # Game and Steam query. Must be the same numbers inside and outside the container.
       - "${SERVER_PORTS:-2302-2305}:${SERVER_PORTS:-2302-2305}/udp"

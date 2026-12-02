@@ -92,14 +92,14 @@ const tracker = new PlayerTracker();
 const known = new KnownPlayers(env.playersFile, logManager);
 tracker.on('joined', (player) => known.seen(player));
 tracker.on('left', (player) => known.seen(player));
-const host = new RunnerClient({ url: env.runnerUrl, token: env.secrets.runnerToken });
+const runner = new RunnerClient({ url: env.runnerUrl, token: env.secrets.runnerToken });
 const controller = new ServerController({
   serverDir: env.serverDir,
   ports: env.ports,
   rconHost: new URL(env.runnerUrl).hostname,
   rconPassword: env.secrets.rconPassword,
   adminPassword: () => secrets.values.adminPassword,
-  host,
+  runner,
   store,
   steam,
   backups,
@@ -112,8 +112,8 @@ const controller = new ServerController({
 const metrics = new Metrics({
   file: env.metricsFile,
   dataDir: env.dataDir,
-  host,
-  players: () => (controller.state === 'stopped' ? null : controller.status().players.length),
+  runner,
+  players: () => (controller.state === 'stopped' ? null : controller.runStatus().players.length),
   record: events.record,
   log: logManager,
 });
@@ -124,14 +124,14 @@ const watcher = new UpdateWatcher({
     const { content } = store.load();
     return [...content.mods, ...content.serverMods];
   },
-  startedAt: () => controller.status().startedAt,
+  startedAt: () => controller.runStatus().startedAt,
   busy: () => controller.busy,
   log: logManager,
 });
 const announcer = new Announcer({
   command: (command) => controller.command(command),
   settings: () => store.load().instance,
-  players: () => controller.status().players.length,
+  players: () => controller.runStatus().players.length,
   nextRestart: () => maintenance.nextRestart(),
 });
 const maintenance = new Maintenance({
@@ -148,7 +148,7 @@ const hooks = new Hooks({
   instance: () => store.load().instance.name,
   server: () => {
     const { name, maxPlayers } = store.load().instance;
-    const { state, rconConnected, players } = controller.status();
+    const { state, rconConnected, players } = controller.runStatus();
     return { name, state, players: rconConnected ? players.length : null, maxPlayers, restart: maintenance.status().restart, build: steam.installedBuild() };
   },
   log: logManager,
@@ -158,7 +158,7 @@ tracker.on('joined', ({ name, guid }) => hooks.emit('player-joined', `${name} jo
 tracker.on('left', ({ name, guid }) => hooks.emit('player-left', `${name} left`, { name, guid }));
 const adminLog = new AdminLog({
   profilesDir: path.join(env.serverDir, 'profiles'),
-  startedAt: () => controller.status().startedAt,
+  startedAt: () => controller.runStatus().startedAt,
   wanted: () => hooks.subscribes('player-killed'),
   onKill: ({ text, data }) => hooks.emit('player-killed', text, data),
   log: logManager,
@@ -166,7 +166,7 @@ const adminLog = new AdminLog({
 const messages = new ScheduledMessages({
   settings: () => store.load().instance,
   server: () => {
-    const { startedAt, rconConnected, players } = controller.status();
+    const { startedAt, rconConnected, players } = controller.runStatus();
     return { startedAt, playersOnline: rconConnected ? players.length : null };
   },
   nextRestart: () => maintenance.nextRestart(),
@@ -195,7 +195,7 @@ const app = buildApp({
   crashes,
   players: { announcer, known, bans: new Bans(env.serverDir, controller), access: new AccessLists(env.serverDir) },
   log,
-  logFiles: new LogFiles(env.serverDir, () => controller.status().startedAt),
+  logFiles: new LogFiles(env.serverDir, () => controller.runStatus().startedAt),
   metrics,
 });
 

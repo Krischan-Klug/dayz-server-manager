@@ -5,6 +5,7 @@ import type { RestartOptions } from '../server/controller.js';
 import { reasonText } from '../shared/restart.js';
 import type { RestartReason, ServerState } from '../shared/types.js';
 import type { UpdateRequest } from '../steam/steamcmd.js';
+import { settle } from '../testing.js';
 import { Maintenance, type MaintainedServer } from './maintenance.js';
 import { nextOccurrence, RestartPlanner, type PlanSettings, type ServerView } from './plan.js';
 import { UpdateWatcher } from './updates.js';
@@ -12,8 +13,6 @@ import { UpdateWatcher } from './updates.js';
 const at = (time: string, day = 1) => new Date(`2026-12-0${day}T${time}:00`);
 const minutes = (count: number) => count * 60_000;
 const later = (date: Date, count: number) => new Date(date.getTime() + minutes(count));
-/** Lets a download that runs in the background finish. */
-const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 const SAHRANI = { id: '2', title: 'Sahrani' };
 const CF = { id: '1', title: 'CF' };
@@ -105,7 +104,7 @@ describe('RestartPlanner', () => {
   });
 });
 
-// --- Runner with a fake server and fake Steam ---------------------------------
+// --- Maintenance with a fake server and fake Steam ----------------------------
 
 let now: Date;
 const clock = () => now;
@@ -119,7 +118,7 @@ class FakeServer implements MaintainedServer {
   restarts: RestartOptions[] = [];
   onRestart = () => {};
 
-  status() {
+  runStatus() {
     return {
       state: this.state,
       startedAt: this.startedAt,
@@ -377,6 +376,9 @@ describe('Maintenance', () => {
     server.state = 'stopped';
     server.startedAt = null;
     expect(() => maintenance.planManual(10)).toThrow('not running');
+    // Refused at once, so a caller that does not wait for the operation still hears it.
+    server.busy = true;
+    expect(() => maintenance.act('start')).toThrow('Another operation is in progress');
   });
 });
 
@@ -406,7 +408,7 @@ describe('Mod updates downloaded ahead', () => {
     expect(logs).toEqual(
       expect.arrayContaining([
         'Downloading mod updates ahead of the restart: Sahrani',
-        'Mod updates downloaded, planning the restart: Sahrani',
+        'Mod updates downloaded: Sahrani',
         'Restart planned for 14:15: game update, mod update (Sahrani)',
       ]),
     );
@@ -417,6 +419,40 @@ describe('Mod updates downloaded ahead', () => {
     expect(server.restarts).toHaveLength(1);
     await advance(1);
     expect(maintenance.updates().mods[0]).toMatchObject({ available: false, downloaded: false, held: null });
+  });
+
+  it('holds a restart that falls due while a download runs until the download is done', async () => {
+    const { steam, server, maintenance, advance } = setup();
+    steam.modTimes.set('2', 2000);
+    let open = () => {};
+    steam.gate = new Promise((resolve) => (open = resolve));
+    await maintenance.checkUpdates();
+    maintenance.planManual(1);
+    await advance(2);
+    expect(server.restarts).toEqual([]);
+
+    open();
+    await settle();
+    await advance(0);
+    expect(server.restarts).toHaveLength(1);
+    expect(steam.downloads).toEqual([['2']]);
+  });
+
+  it('downloads the updates that turn up during a download before the restart as well', async () => {
+    const { steam, maintenance } = setup({}, [{ id: '2', name: 'sahrani' }, { id: '3', name: 'other' }]);
+    steam.installedModTimes.set('3', 1000);
+    steam.modTimes.set('3', 1000);
+    steam.modTimes.set('2', 2000);
+    let open = () => {};
+    steam.gate = new Promise((resolve) => (open = resolve));
+    await maintenance.checkUpdates();
+    steam.modTimes.set('3', 2000);
+    await maintenance.checkUpdates();
+
+    open();
+    await settle();
+    expect(steam.downloads).toEqual([['2'], ['3']]);
+    expect(maintenance.status().restart?.reasons).toEqual([{ kind: 'mods', mods: [SAHRANI, { id: '3', title: 'Mod 3' }] }]);
   });
 
   it('requests a game update alone at once', async () => {

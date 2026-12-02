@@ -8,7 +8,7 @@ export interface PlayerRef {
   guid: string;
 }
 
-export type TrackerEvent = 'joined' | 'left';
+type TrackerEvent = 'joined' | 'left';
 type Listener = (player: PlayerRef) => void;
 
 // Server messages BattlEye sends over RCon. Connects are not read: they carry the IP address.
@@ -71,7 +71,7 @@ export class PlayerTracker {
     for (const slot of [...this.online.keys()]) this.leave(slot);
   }
 
-  private join(player: Omit<Player, 'since'>, silent = false): void {
+  private join(player: RconPlayer, silent = false): void {
     const earlier = this.online.get(player.slot);
     if (earlier?.guid === player.guid) return;
     if (earlier) this.leave(player.slot);

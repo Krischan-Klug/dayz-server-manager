@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeAtomic } from '../atomic.js';
 import { HttpError } from '../errors.js';
 import { RUNTIME_FILE } from '../logfiles.js';
 import type { ConfigFile, FileComparison, PackagePreview } from '../shared/types.js';
@@ -14,14 +15,16 @@ const PROFILES = 'profiles';
 /** Where the current mission folder waits while SteamCMD updates the game: next to mpmissions/, on the same file system. */
 const ASIDE = 'mpmissions.aside';
 
+/** `mpmissions/<mission>/<parts>`: a path in a mission folder, relative to the server folder. */
+export const missionPath = (mission: string, ...parts: string[]) => [MISSIONS, mission, ...parts].join('/');
+
 /** Relative posix paths of all files below `root`. Symbolic links are left out, also links to folders. */
 export function walk(root: string): string[] {
   const found: string[] = [];
   const visit = (dir: string, prefix: string) => {
-    for (const name of fs.readdirSync(dir)) {
-      const stat = fs.lstatSync(path.join(dir, name));
-      if (stat.isFile()) found.push(`${prefix}${name}`);
-      else if (stat.isDirectory()) visit(path.join(dir, name), `${prefix}${name}/`);
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isFile()) found.push(`${prefix}${entry.name}`);
+      else if (entry.isDirectory()) visit(path.join(dir, entry.name), `${prefix}${entry.name}/`);
     }
   };
   if (fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) visit(root, '');
@@ -41,7 +44,7 @@ export function resolveInside(root: string, relative: string): string {
  * can create links in the server folder; following one would read, replace or delete a file
  * elsewhere. Checked on the deepest part of the path that exists. `root` itself may be a link.
  */
-export function resolveWithoutLinks(root: string, relative: string): string {
+function resolveWithoutLinks(root: string, relative: string): string {
   const file = resolveInside(root, relative);
   const base = path.resolve(root);
   let existing = file;
@@ -82,6 +85,14 @@ const isHidden = (relative: string) =>
 const isEditable = (file: string, size: number) =>
   TEXT_EXTENSIONS.has(path.extname(file).toLowerCase()) && size <= MAX_EDIT_BYTES;
 
+/** The content of a text file within the edit limits, null when there is no such file. */
+function readText(file: string): string | null {
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile()) return null;
+  if (!isEditable(file, stat.size)) throw new HttpError(400, `${path.basename(file)} is too large or not a text file`);
+  return fs.readFileSync(file, 'utf8');
+}
+
 /** Files below `folder` of `root` without runtime data, as paths relative to `root`. */
 const filesIn = (root: string, folder: string) =>
   walk(path.join(root, folder))
@@ -103,7 +114,21 @@ export class ConfigFiles {
   ) {}
 
   private missionRoot(mission = this.mission()): string {
-    return `${MISSIONS}/${mission}`;
+    return missionPath(mission);
+  }
+
+  /**
+   * A path of the configuration, normalised, and the folder it belongs to: the current mission,
+   * with `anyMission` any mission folder, or profiles/. Refuses everything else, runtime data too.
+   */
+  private allowed(relative: string, anyMission: boolean): { clean: string; folder: string } {
+    const clean = normalize(relative);
+    const mission = anyMission ? /^mpmissions\/[^/]+/.exec(clean)?.[0] : this.missionRoot();
+    const folder = [mission, PROFILES].find((candidate) => candidate !== undefined && clean.startsWith(`${candidate}/`));
+    if (!folder || isHidden(clean)) {
+      throw new HttpError(400, `${relative}: not a config file of ${anyMission ? 'a mission' : 'the current mission'} or profiles/`);
+    }
+    return { clean, folder };
   }
 
   /**
@@ -112,9 +137,7 @@ export class ConfigFiles {
    * for a game update.
    */
   private locate(relative: string, change = false): { file: string; folder: string } {
-    const clean = normalize(relative);
-    const folder = [this.missionRoot(), PROFILES].find((candidate) => clean.startsWith(`${candidate}/`));
-    if (!folder || isHidden(clean)) throw new HttpError(400, `${relative}: not a config file of the current mission or profiles/`);
+    const { clean, folder } = this.allowed(relative, false);
     if (change && folder !== PROFILES && fs.existsSync(path.join(this.serverDir, ASIDE))) {
       throw new HttpError(409, 'The game is being updated, try again in a moment');
     }
@@ -133,17 +156,15 @@ export class ConfigFiles {
   }
 
   read(relative: string): string {
-    const { file } = this.locate(relative);
-    if (!fs.existsSync(file)) throw new HttpError(404, 'File not found');
-    if (!isEditable(file, fs.statSync(file).size)) throw new HttpError(400, 'File is not editable');
-    return fs.readFileSync(file, 'utf8');
+    const text = readText(this.locate(relative).file);
+    if (text === null) throw new HttpError(404, 'File not found');
+    return text;
   }
 
   write(relative: string, content: string): void {
     const { file } = this.locate(relative, true);
     if (!isEditable(file, Buffer.byteLength(content))) throw new HttpError(400, 'File type or size not allowed');
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, content);
+    writeAtomic(file, content);
   }
 
   remove(relative: string): void {
@@ -160,10 +181,7 @@ export class ConfigFiles {
 
   /** Text of a file in any mission folder or in profiles/, or null. Other missions serve as reference. */
   text(relative: string): string | null {
-    const clean = normalize(relative);
-    if (!(clean.startsWith(`${MISSIONS}/`) || clean.startsWith(`${PROFILES}/`)) || isHidden(clean)) throw new HttpError(400, 'Invalid path');
-    const file = resolveWithoutLinks(this.serverDir, clean);
-    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+    return readText(resolveWithoutLinks(this.serverDir, this.allowed(relative, true).clean));
   }
 
   /** Mission folders below mpmissions/. */
@@ -242,7 +260,7 @@ export class ConfigFiles {
   }
 
   /** Copies the configuration into `target`, laid out like the server folder: the current mission and profiles/, without runtime data. */
-  snapshot(target: string): void {
+  copyInto(target: string): void {
     for (const relative of [this.missionRoot(), PROFILES].flatMap((folder) => filesIn(this.serverDir, folder))) {
       copyFile(path.join(this.serverDir, relative), path.join(target, relative));
     }
@@ -265,12 +283,11 @@ export class ConfigFiles {
 
   /** The current and the `source` version of a text file that both have, for a side-by-side view. */
   compare(source: string, relative: string): FileComparison {
-    const clean = normalize(relative);
-    if (!(clean.startsWith(`${MISSIONS}/`) || clean.startsWith(`${PROFILES}/`)) || isHidden(clean)) throw new HttpError(400, 'Invalid path');
+    const { clean } = this.allowed(relative, true);
     const text = (file: string) => {
-      if (!fs.existsSync(file)) throw new HttpError(404, 'File not found');
-      if (!isEditable(file, fs.statSync(file).size)) throw new HttpError(400, 'File is too large or not text');
-      return fs.readFileSync(file, 'utf8');
+      const content = readText(file);
+      if (content === null) throw new HttpError(404, 'File not found');
+      return content;
     };
     return { current: text(resolveWithoutLinks(this.serverDir, clean)), package: text(resolveInside(source, clean)) };
   }

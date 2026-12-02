@@ -1,7 +1,6 @@
 import { MergeView } from '@codemirror/merge';
-import { getDefaultExtensions } from '@uiw/react-codemirror';
 import { useEffect, useRef } from 'react';
-import { appTheme, languageOf } from './codemirror';
+import { editorSetup } from './codemirror';
 
 interface Props {
   path: string;
@@ -16,7 +15,7 @@ export default function CompareView({ path, current, next }: Props) {
   const parent = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const extensions = [...getDefaultExtensions({ theme: 'dark', editable: false, readOnly: true }), appTheme, ...languageOf(path)];
+    const extensions = editorSetup(path, { readOnly: true });
     const view = new MergeView({
       a: { doc: current, extensions },
       b: { doc: next, extensions },

@@ -1,16 +1,14 @@
-import { lazy, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_INSTANCE } from '../../../../src/config/defaults';
 import { argValue, withArgValue } from '../../../../src/shared/launch';
 import { MAX_PLAYERS, parseSettings, renderSettings } from '../../../../src/shared/settings';
 import type { EditorHandle } from '../../CodeEditor';
 import { api } from '../../api';
-import { Card, Field, Fields, FormSection, Lazy, Loading, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
-import { useAction, useConfig, useLoad } from '../../hooks';
+import { useAction, useLoad } from '../../async';
+import { CodeEditor, ConfigLoading, Field, Fields, FormSection, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
 import { GamepadIcon } from '../../icons';
+import { useConfig } from '../../session';
 import { useInstanceForm, type FormSpec } from './form';
-
-// The editor is by far the largest part of the UI, so it loads only when needed.
-const CodeEditor = lazy(() => import('../../CodeEditor'));
 
 interface ServerForm {
   name: string;
@@ -56,7 +54,7 @@ export function GameSettings() {
   const server = useInstanceForm(SERVER);
   const { config, saveContent } = useConfig();
   const { data: missions } = useLoad(api.missions);
-  const { run, pending: savingContent } = useAction();
+  const { run, pending } = useAction();
   const editor = useRef<EditorHandle>(null);
   const [editorDirty, setEditorDirty] = useState(false);
   /** The mission as chosen, and as saved when the choice was made */
@@ -79,35 +77,26 @@ export function GameSettings() {
     editor.current?.setSaved(settingsText);
   }, [settingsText]);
 
-  if (!server.draft || !content || !mission || settingsText === undefined) {
-    return (
-      <Card>
-        <Loading />
-      </Card>
-    );
-  }
+  if (!server.draft || !content || !mission || settingsText === undefined) return <ConfigLoading />;
 
   const { draft, problems, patch } = server;
   const missionDirty = mission.draft !== mission.base;
   const contentDirty = missionDirty || editorDirty;
-  const pending = server.pending || savingContent;
   const canSave = (server.dirty || contentDirty) && !server.invalid && !pending;
   const options = [...new Set([...(missions ?? []), content.mission])].sort();
   const found = missions?.includes(content.mission) ?? true;
 
-  const save = async () => {
-    if (contentDirty) {
-      const snapshot = editor.current?.snapshot();
-      const ok = await run(async () => {
+  const save = () =>
+    run(async () => {
+      if (contentDirty) {
+        const snapshot = editor.current?.snapshot();
         const settings = snapshot ? parseSettings(snapshot.text) : content.settings;
         await saveContent({ ...content, mission: mission.draft, settings });
-      }, 'Saved');
-      if (!ok) return;
-      snapshot?.saved();
-      setMission({ base: mission.draft, draft: mission.draft });
-    }
-    if (server.dirty) await server.save();
-  };
+        snapshot?.saved();
+        setMission({ base: mission.draft, draft: mission.draft });
+      }
+      if (server.dirty) await server.write();
+    }, 'Saved');
 
   const discard = () => {
     server.discard();
@@ -177,9 +166,7 @@ export function GameSettings() {
         title="serverDZ.cfg"
         help="Server name, player limit, passwords, query port and mission come from the settings above and are not set here. The logging entries have switches under Backups and logs."
       >
-        <Lazy>
-          <CodeEditor label="serverDZ.cfg" path="serverDZ.cfg" initial={settingsText} handle={editor} onDirty={setEditorDirty} onSave={() => canSave && void save()} />
-        </Lazy>
+        <CodeEditor label="serverDZ.cfg" path="serverDZ.cfg" initial={settingsText} handle={editor} onDirty={setEditorDirty} onSave={() => canSave && void save()} />
       </FormSection>
     </SettingsForm>
   );

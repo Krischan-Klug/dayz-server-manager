@@ -1,7 +1,8 @@
 import { hasFlag, withFlag } from '../../../../src/shared/launch';
 import { settingValue, withSetting } from '../../../../src/shared/settings';
 import type { ContentConfig } from '../../../../src/shared/types';
-import { Card, Field, Fields, FormSection, Loading, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
+import { useAction } from '../../async';
+import { ConfigLoading, Field, Fields, FormSection, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
 import { LogFileIcon } from '../../icons';
 import { useContentForm, useInstanceForm, type FormSpec, type Problems } from './form';
 
@@ -75,20 +76,16 @@ const ENTRIES_SPEC: FormSpec<EntriesForm, ContentConfig> = {
 export function Logging() {
   const launch = useInstanceForm(LAUNCH);
   const entries = useContentForm(ENTRIES_SPEC);
-  if (!launch.draft || !entries.draft) {
-    return (
-      <Card>
-        <Loading />
-      </Card>
-    );
-  }
+  const { run, pending } = useAction();
+  if (!launch.draft || !entries.draft) return <ConfigLoading />;
 
   const { adminLog, serverLog } = launch.draft;
   const { draft, problems, patch } = entries;
-  const save = async () => {
-    if (entries.dirty && !(await entries.save())) return;
-    if (launch.dirty) await launch.save();
-  };
+  const save = () =>
+    run(async () => {
+      if (entries.dirty) await entries.write();
+      if (launch.dirty) await launch.write();
+    }, 'Saved');
   const discard = () => {
     launch.discard();
     entries.discard();
@@ -101,7 +98,7 @@ export function Logging() {
       className="settings"
       dirty={launch.dirty || entries.dirty}
       invalid={launch.invalid || entries.invalid}
-      pending={launch.pending || entries.pending}
+      pending={pending}
       onSave={() => void save()}
       onDiscard={discard}
     >

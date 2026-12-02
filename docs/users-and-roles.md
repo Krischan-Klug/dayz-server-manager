@@ -52,11 +52,12 @@ crash recovery, update checks) names nobody.
 Every other change a user makes through the manager is a `changed` event: one sentence that says
 what changed but never a value (no setting, password, key or hook URL). It covers instance settings
 and content (mods, mission, `serverDZ.cfg`), config and economy files, RCon commands, planned and
-cancelled restarts, uploaded and deleted backups, created and deleted config packages, whitelist
-and priority queue, hooks, users, your own password and accounts. An RCon command is kept on one
+cancelled restarts, restarts for updates, uploaded and deleted backups, created and deleted config
+packages, whitelist and priority queue, hooks, users, your own password, accounts and the first-run
+setup (which accounts were set, never their values). An RCon command is kept on one
 line, cut to 100 characters, with IPv4 addresses replaced by `<address>`; a `#login` or a command mentioning a password keeps only its first
 word. A save that changes nothing records nothing. The sentences are built in
 `src/http/changes.ts` and the routes.
 
-Not recorded: sign-ins and sign-outs, messages to players, staging or discarding a config package,
-hook tests and the first-run setup.
+Not recorded: sign-ins and sign-outs, messages to players, staging or discarding a config package
+and hook tests.

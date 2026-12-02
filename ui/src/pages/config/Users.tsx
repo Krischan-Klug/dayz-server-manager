@@ -2,10 +2,12 @@ import { useState, type FormEvent } from 'react';
 import { MIN_PASSWORD_LENGTH, PERMISSIONS, permissionsAdded, ROLE_LABELS, ROLES, USER_NAME, USER_NAME_RULE, type Role } from '../../../../src/shared/roles';
 import type { User } from '../../../../src/shared/types';
 import { api } from '../../api';
-import { Badge, Button, Card, Field, formatDateTime, Help, Loading, RetryBanner, RoleBadge } from '../../components';
+import { useAction, useLoad } from '../../async';
+import { Badge, Button, Card, Field, Help, Loading, RetryBanner, RoleBadge } from '../../components';
 import { Dialog, useConfirm } from '../../confirm';
-import { useAction, useLoad, useUser } from '../../hooks';
+import { formatDateTime } from '../../format';
 import { PlusIcon, UserListIcon } from '../../icons';
+import { useUser } from '../../session';
 
 /** 16 random characters, URL-safe. */
 function randomPassword(): string {
@@ -56,7 +58,7 @@ export function Users() {
       title={
         <>
           Users
-          <Help>
+          <Help topic="Roles">
             <RolesHelp />
           </Help>
         </>

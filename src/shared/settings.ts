@@ -5,7 +5,7 @@
 export type CfgValue = string | number | string[];
 
 /** Entries the manager writes itself, from the instance settings and the ports. */
-export const MANAGED_KEYS = ['hostname', 'password', 'passwordAdmin', 'maxPlayers', 'steamQueryPort'] as const;
+const MANAGED_KEYS = ['hostname', 'password', 'passwordAdmin', 'maxPlayers', 'steamQueryPort'] as const;
 export type ManagedKey = (typeof MANAGED_KEYS)[number];
 
 /** The most players a DayZ server takes (`maxPlayers`). */

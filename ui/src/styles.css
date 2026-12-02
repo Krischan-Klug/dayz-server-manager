@@ -19,7 +19,10 @@
   --source-server: var(--violet);
 
   /* Spacing scale */
+  /* 2px and 6px only for the small gaps inside controls, badges and lists */
+  --space-0: 2px;
   --space-1: 4px;
+  --space-1-5: 6px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
@@ -28,12 +31,18 @@
 
   /* Sizes */
   --control-h: 32px;
+  /* The page header: one row of controls, its padding and its border */
+  --header-h: calc(var(--control-h) + 2 * var(--space-3) + 1px);
   --row-h: 40px;
   --radius: 8px;
   --radius-small: 6px;
   --sidebar-w: 224px;
   --content-max: 1200px;
   --form-max: 760px;
+
+  /* Shadows of what floats above the page */
+  --shadow-pop: 0 8px 24px rgb(0 0 0 / 45%);
+  --shadow-dialog: 0 16px 48px rgb(0 0 0 / 55%);
 
   /* Type scale */
   --fs-title: 18px;
@@ -75,6 +84,10 @@ h1 {
 h2 {
   font-size: var(--fs-card);
   overflow-wrap: anywhere;
+}
+
+h3 {
+  font-size: var(--fs-body);
 }
 
 p {
@@ -122,13 +135,6 @@ code,
   padding: var(--space-1) var(--space-2) 0;
 }
 
-/* The name stays on one line; it fits the sidebar at body size. */
-.brand strong {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
 .brand span {
   min-height: 1.45em;
   color: var(--muted);
@@ -140,7 +146,7 @@ code,
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-0);
 }
 
 .sidebar nav a,
@@ -148,7 +154,7 @@ code,
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: 6px var(--space-2);
+  padding: var(--space-1-5) var(--space-2);
   border-radius: var(--radius-small);
   color: var(--muted);
   text-decoration: none;
@@ -183,7 +189,7 @@ code,
   gap: var(--space-2);
   width: 100%;
   min-height: var(--control-h);
-  padding: 4px var(--space-2);
+  padding: var(--space-1) var(--space-2);
   color: var(--text);
   font: inherit;
   text-align: left;
@@ -206,14 +212,11 @@ code,
 
 .user-name {
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 
 .menu {
   position: absolute;
-  bottom: calc(100% + 4px);
+  bottom: calc(100% + var(--space-1));
   left: 0;
   z-index: 20;
   display: flex;
@@ -223,11 +226,15 @@ code,
   background: var(--panel-raised);
   border: 1px solid var(--line);
   border-radius: var(--radius-small);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+  box-shadow: var(--shadow-pop);
+}
+
+.menu[hidden] {
+  display: none;
 }
 
 .menu button {
-  padding: 6px var(--space-2);
+  padding: var(--space-1-5) var(--space-2);
   color: var(--text);
   font: inherit;
   text-align: left;
@@ -259,7 +266,7 @@ main {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3) var(--space-5);
-  min-height: 57px;
+  min-height: var(--header-h);
   padding: var(--space-3) var(--space-5);
   background: var(--bg);
   border-bottom: 1px solid var(--line);
@@ -278,7 +285,11 @@ main {
   max-width: 320px;
 }
 
+/* The page takes the height below the header, so a section can fill it (see .fill). */
 .page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   width: 100%;
   max-width: calc(var(--content-max) + 2 * var(--space-5));
   padding: var(--space-5) var(--space-5) var(--space-6);
@@ -322,6 +333,45 @@ main {
 
 .table-scroll {
   overflow-x: auto;
+}
+
+/* A list without bullets and indent. */
+.bare-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One line, cut off with an ellipsis. */
+.ellipsis {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Log lines and command output: small monospace on the page background. */
+.code-box {
+  margin: 0;
+  padding: var(--space-2);
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+}
+
+/* A small heading above a group: of fields, of navigation links, of files. */
+.group-label {
+  color: var(--muted);
+  font-size: var(--fs-small);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* A section that takes the full height of the page, for a log or an editor that grows with it. */
+.fill {
+  align-self: stretch;
 }
 
 /* --- Cards --------------------------------------------------------------- */
@@ -390,10 +440,9 @@ main {
 
 .button,
 input:not([type='checkbox']),
-select,
-textarea {
+select {
   height: var(--control-h);
-  padding: 0 10px;
+  padding: 0 var(--space-2);
   font: inherit;
   color: var(--text);
   background: var(--panel-raised);
@@ -402,8 +451,7 @@ textarea {
 }
 
 input:focus,
-select:focus,
-textarea:focus {
+select:focus {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
 }
@@ -423,7 +471,7 @@ input[type='checkbox'] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--space-1-5);
   padding: 0 var(--space-3);
   white-space: nowrap;
   text-decoration: none;
@@ -530,11 +578,6 @@ fieldset.checks.single {
   grid-template-columns: minmax(0, 1fr);
 }
 
-fieldset.checks legend {
-  margin-bottom: var(--space-2);
-  padding: 0;
-}
-
 /* The events of a hook: "All events", then one row per group that opens to its single events. */
 .hook-events {
   display: flex;
@@ -626,8 +669,7 @@ fieldset.form-body {
 
 /* The editor of a section takes the whole width. */
 .form-section > .editor,
-.form-section > .banner,
-.form-section > fieldset.checks {
+.form-section > .table-scroll {
   align-self: stretch;
 }
 
@@ -635,10 +677,6 @@ fieldset.form-body {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  color: var(--muted);
-  font-size: var(--fs-small);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 /* A whole number with its unit after it. */
@@ -664,7 +702,7 @@ fieldset.form-body {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   min-height: 24px;
   cursor: pointer;
 }
@@ -714,7 +752,6 @@ fieldset.form-body {
   outline-offset: 2px;
 }
 
-.toggle input:disabled + .switch,
 fieldset:disabled .toggle {
   opacity: 0.45;
   cursor: not-allowed;
@@ -726,9 +763,6 @@ fieldset:disabled .toggle {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
 .time-list li,
@@ -748,9 +782,6 @@ fieldset:disabled .toggle {
   flex-direction: column;
   align-self: stretch;
   gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
 .message-list li {
@@ -794,9 +825,6 @@ fieldset:disabled .toggle {
 .wipe-list {
   display: flex;
   flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
 .wipe-list li {
@@ -815,7 +843,7 @@ fieldset:disabled .toggle {
 .separator {
   align-self: stretch;
   width: 1px;
-  margin: 4px var(--space-1);
+  margin: var(--space-1);
   background: var(--line);
 }
 
@@ -869,7 +897,7 @@ fieldset:disabled .toggle {
 
 .help-popover {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + var(--space-1-5));
   left: -8px;
   z-index: 20;
   display: block;
@@ -885,7 +913,7 @@ fieldset:disabled .toggle {
   background: var(--panel-raised);
   border: 1px solid var(--line);
   border-radius: var(--radius-small);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+  box-shadow: var(--shadow-pop);
 }
 
 /* Keeps the popover open while the pointer moves onto it. */
@@ -903,7 +931,7 @@ fieldset:disabled .toggle {
 /* Short explanations, one point per line. */
 .hints {
   margin: 0;
-  padding-left: 18px;
+  padding-left: var(--space-5);
   color: var(--muted);
   font-size: var(--fs-label);
 }
@@ -945,7 +973,7 @@ fieldset:disabled .toggle {
 }
 
 .banner {
-  padding: 10px 14px;
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius);
   border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
   background: color-mix(in srgb, var(--tone) 12%, transparent);
@@ -959,21 +987,17 @@ fieldset:disabled .toggle {
   --tone: var(--warn);
 }
 
-.banner.info {
-  --tone: var(--info);
-}
-
 .toast {
   position: fixed;
   right: var(--space-5);
   bottom: var(--space-5);
   z-index: 30;
   max-width: min(420px, calc(100vw - 32px));
-  padding: 10px var(--space-4);
+  padding: var(--space-2) var(--space-4);
   border-radius: var(--radius);
   background: var(--panel-raised);
   border: 1px solid var(--accent);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 40%);
+  box-shadow: var(--shadow-pop);
 }
 
 .toast.error {
@@ -1025,7 +1049,7 @@ fieldset:disabled .toggle {
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
   padding: 1px var(--space-2);
   border-radius: 999px;
   font-size: var(--fs-small);
@@ -1044,7 +1068,7 @@ fieldset:disabled .toggle {
 .server-status {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-2);
   min-width: 0;
 }
 
@@ -1060,11 +1084,8 @@ fieldset:disabled .toggle {
 }
 
 .server-status-detail {
-  overflow: hidden;
   color: var(--muted);
   font-size: var(--fs-small);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .server-status .dot {
@@ -1089,7 +1110,6 @@ fieldset:disabled .toggle {
 
 .tag,
 .chip {
-  padding: 1px var(--space-2);
   font-size: var(--fs-small);
   color: var(--muted);
   background: transparent;
@@ -1097,13 +1117,17 @@ fieldset:disabled .toggle {
   border-radius: 999px;
 }
 
+.tag {
+  padding: 1px var(--space-2);
+}
+
 .chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  font: inherit;
-  font-size: var(--fs-small);
+  gap: var(--space-1-5);
+  padding: var(--space-0) var(--space-2);
+  font-family: inherit;
+  line-height: inherit;
   cursor: pointer;
 }
 
@@ -1125,7 +1149,7 @@ fieldset:disabled .toggle {
 .chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-1-5);
 }
 
 /* --- Tables and lists ---------------------------------------------------- */
@@ -1169,20 +1193,16 @@ td.actions > * + * {
   margin-left: var(--space-1);
 }
 
-.mod-list,
-.update-list,
-.events {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
 .mod-list li,
 .update-list li,
 .events li {
   min-height: var(--row-h);
-  padding: 6px 0;
   border-bottom: 1px solid var(--line);
+}
+
+.update-list li,
+.events li {
+  padding: var(--space-1-5) 0;
 }
 
 .mod-list li:last-child,
@@ -1197,7 +1217,7 @@ td.actions > * + * {
   grid-template-columns: 2ch minmax(0, 1fr) auto auto;
   align-items: center;
   gap: var(--space-3);
-  padding: 2px 0;
+  padding: var(--space-0) 0;
 }
 
 .position {
@@ -1212,12 +1232,6 @@ td.actions > * + * {
   gap: var(--space-2);
   min-width: 0;
   white-space: nowrap;
-}
-
-.mod-title,
-.mod-folder {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .mod-title {
@@ -1325,11 +1339,9 @@ summary {
 
 .names {
   max-height: 220px;
-  margin: var(--space-1) 0 0;
-  padding: 0;
+  margin-top: var(--space-1);
   overflow-y: auto;
   columns: 3 220px;
-  list-style: none;
 }
 
 .file-path {
@@ -1346,7 +1358,7 @@ summary {
 
 .diff {
   margin: 0;
-  padding-left: 22px;
+  padding-left: var(--space-5);
   --tone: var(--muted);
 }
 
@@ -1366,19 +1378,6 @@ summary {
   --tone: var(--danger);
 }
 
-.diff-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.diff-group h3 {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--fs-label);
-}
-
 /* Row actions inside lists stay as low as the text. */
 .diff .button,
 .profile-folder .button {
@@ -1392,13 +1391,12 @@ summary {
   gap: var(--space-2);
 }
 
+/* The files of a folder, their checkboxes under the folder's label. */
 .profile-folder ul {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  padding-left: 26px;
-  list-style: none;
+  gap: var(--space-0);
+  padding-left: var(--space-5);
 }
 
 .profile-folder li {
@@ -1427,7 +1425,7 @@ summary {
 .countdown {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: var(--space-2);
 }
 
 .countdown strong {
@@ -1442,7 +1440,7 @@ summary {
 
 .reasons {
   margin: 0;
-  padding-left: 18px;
+  padding-left: var(--space-5);
 }
 
 /* A list that shows about eight rows and scrolls inside its card. */
@@ -1565,7 +1563,7 @@ summary {
 
 .chart-max {
   position: absolute;
-  top: 2px;
+  top: var(--space-0);
   left: 0;
   color: var(--muted);
   font-size: var(--fs-small);
@@ -1575,11 +1573,11 @@ summary {
 
 .chart-tip {
   position: absolute;
-  bottom: calc(100% + 4px);
+  bottom: calc(100% + var(--space-1));
   z-index: 1;
   display: flex;
   gap: var(--space-2);
-  padding: 2px var(--space-2);
+  padding: var(--space-0) var(--space-2);
   font-size: var(--fs-small);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -1638,9 +1636,6 @@ summary {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
   transition: opacity 0.15s;
 }
 
@@ -1670,8 +1665,8 @@ summary {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 2px;
-  padding: 10px var(--space-3) 0;
+  gap: var(--space-0);
+  padding: var(--space-2) var(--space-3) 0;
 }
 
 .workshop-title {
@@ -1691,17 +1686,19 @@ summary {
 
 .workshop-action {
   display: flex;
-  padding: 10px var(--space-3) var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-3);
 }
 
 .pager {
   justify-content: center;
 }
 
-/* --- Pages of sections: Config, Players ------------------------------------ */
+/* --- Pages of sections: Config, Players, Console ----------------------------- */
 
+/* Grows to the foot of the page, so a section marked .fill can stretch to it. */
 .sectioned {
   display: grid;
+  flex: 1;
   grid-template-columns: 180px minmax(0, 1fr);
   align-items: start;
   gap: var(--space-5);
@@ -1709,7 +1706,7 @@ summary {
 
 .subnav {
   position: sticky;
-  top: calc(57px + var(--space-5));
+  top: calc(var(--header-h) + var(--space-5));
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -1718,16 +1715,11 @@ summary {
 .subnav-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-0);
 }
 
 .subnav-label {
   padding: 0 var(--space-2) var(--space-1);
-  color: var(--muted);
-  font-size: var(--fs-small);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 
 .subnav-select {
@@ -1742,31 +1734,55 @@ summary {
   max-width: 1000px;
 }
 
-/* Editors take the height of the viewport, less what is above and below them. */
+/* An editor in a form; where it fills a card (.files), it takes the card's height instead. */
 .editor {
-  height: max(320px, calc(100dvh - var(--editor-offset, 280px)));
+  height: max(320px, 60dvh);
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-small);
 }
 
+/* CodeMirror sizes itself to this box, which has a definite height even inside a flex layout. */
+.editor-host {
+  position: absolute;
+  inset: 0;
+}
+
+/* A list of files on the left and the open one on the right, both as tall as the page. */
 .files {
   display: grid;
   grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
-  align-items: start;
   gap: var(--space-4);
-  --editor-offset: 190px;
+}
+
+/* The list, the editor and a log take the height their cards have, their content scrolling
+   inside. A basis of 0 keeps a long list or log from making the page taller. */
+.file-list,
+.files .editor,
+.log {
+  flex: 1 1 0;
+}
+
+.file-list,
+.log {
+  overflow-y: auto;
 }
 
 .file-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  max-height: max(320px, calc(100dvh - 234px));
-  overflow-y: auto;
+  gap: var(--space-0);
+  min-height: 200px;
+}
+
+.files .editor,
+.log {
+  height: auto;
+  min-height: 320px;
 }
 
 .tree-children {
+  /* The line runs below the middle of the folder's disclosure triangle. */
   margin-left: 9px;
   padding-left: var(--space-2);
   border-left: 1px solid var(--line);
@@ -1791,18 +1807,35 @@ summary {
   background: var(--panel-raised);
 }
 
-.filters {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 10px var(--space-4);
+/* Economy files: the same columns in every card, so kind, entries and actions line up down the
+   page. The name takes the rest and wraps; below the minimum width the table scrolls sideways. */
+.file-table {
+  min-width: 560px;
+  table-layout: fixed;
 }
 
+.file-table td:first-child {
+  overflow-wrap: anywhere;
+}
+
+.file-table th:nth-child(2) {
+  width: 130px;
+}
+
+.file-table th:nth-child(3) {
+  width: 80px;
+}
+
+.file-table th:nth-child(4) {
+  width: 160px;
+}
+
+/* A group set apart inside a card, such as an economy folder that is not sorted yet. */
 .strip {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: 10px var(--space-3);
+  padding: var(--space-2) var(--space-3);
   background: var(--panel-raised);
   border-radius: var(--radius-small);
 }
@@ -1812,22 +1845,7 @@ summary {
   background: var(--panel);
 }
 
-.status-line {
-  display: flex;
-}
-
 /* --- Console ------------------------------------------------------------- */
-
-.log {
-  height: max(320px, calc(100dvh - 240px));
-  padding: var(--space-2);
-  overflow-y: auto;
-  font-family: var(--mono);
-  font-size: var(--fs-small);
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-small);
-}
 
 .log-line {
   display: grid;
@@ -1844,11 +1862,6 @@ summary {
   contain-intrinsic-size: auto 18px;
 }
 
-/* A log file: below its search, so a little shorter than the live log. */
-.log-file-view {
-  height: max(320px, calc(100dvh - 300px));
-}
-
 .log-more {
   display: flex;
   width: 100%;
@@ -1858,7 +1871,7 @@ summary {
 .log-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-0);
 }
 
 .log-group + .log-group {
@@ -1868,7 +1881,7 @@ summary {
 .log-file {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-0);
 }
 
 .log-file-meta {
@@ -1888,15 +1901,7 @@ summary {
 
 .log-hits ol {
   max-height: 200px;
-  margin: 0;
-  padding: var(--space-2);
   overflow-y: auto;
-  font-family: var(--mono);
-  font-size: var(--fs-small);
-  list-style: none;
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-small);
 }
 
 .log-hits li {
@@ -1918,38 +1923,30 @@ summary {
 }
 
 .log-source {
-  padding-left: 6px;
+  padding-left: var(--space-1-5);
   color: var(--tone);
   box-shadow: inset 2px 0 0 var(--tone);
 }
 
+/* The live log with its "Jump to latest" button over it; it takes the height of its card. */
 .log-frame {
   position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 320px;
 }
 
 .log-frame .jump {
   position: absolute;
   right: var(--space-4);
   bottom: var(--space-3);
-  box-shadow: 0 4px 16px rgb(0 0 0 / 45%);
-}
-
-.follow {
-  margin-left: var(--space-1);
-  color: var(--muted);
-  font-size: var(--fs-label);
+  box-shadow: var(--shadow-pop);
 }
 
 .output {
   max-height: 240px;
-  margin: 0;
-  padding: var(--space-2);
   overflow: auto;
-  font-family: var(--mono);
-  font-size: var(--fs-small);
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-small);
 }
 
 /* --- Dialog -------------------------------------------------------------- */
@@ -1961,7 +1958,7 @@ summary {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: 0 16px 48px rgb(0 0 0 / 55%);
+  box-shadow: var(--shadow-dialog);
 }
 
 .dialog.wide {
@@ -2008,17 +2005,14 @@ summary {
 
 .stepper {
   display: flex;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  gap: var(--space-1-5);
 }
 
 .stepper li {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-1-5);
   min-width: 0;
   color: var(--muted);
   font-size: var(--fs-label);
@@ -2045,19 +2039,25 @@ summary {
 
 /* --- Narrow screens ------------------------------------------------------ */
 
+/* One column: the list goes above the open file, which takes the rest of the height. */
 @media (max-width: 1100px) {
   .files {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
   }
 
   .file-list {
+    flex: none;
+    min-height: 0;
     max-height: 40vh;
   }
 }
 
 @media (max-width: 900px) {
+  /* The sidebar is a bar above the page, which takes the rest of the height. */
   .shell {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
   }
 
   .sidebar {
@@ -2087,7 +2087,7 @@ summary {
   }
 
   .menu {
-    top: calc(100% + 4px);
+    top: calc(100% + var(--space-1));
     right: 0;
     bottom: auto;
     left: auto;
@@ -2102,8 +2102,10 @@ summary {
     padding: var(--space-4) var(--space-4) var(--space-6);
   }
 
+  /* The select above the section; the section takes the rest of the height. */
   .sectioned {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
     gap: var(--space-4);
   }
 

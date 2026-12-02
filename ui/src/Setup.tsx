@@ -1,10 +1,10 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { MIN_PASSWORD_LENGTH, USER_NAME, USER_NAME_RULE } from '../../src/shared/roles';
 import { MAX_PLAYERS } from '../../src/shared/settings';
 import type { SetupInfo, SetupServer } from '../../src/shared/types';
 import { api } from './api';
-import { Banner, Button, Check, Field, Loading } from './components';
-import { messageOf, useLoad } from './hooks';
+import { useAction, useLoad } from './async';
+import { Banner, Button, Check, Field, Loading, NumberInput, numberError } from './components';
 import { ApiKeyHelp, SteamAccountHelp } from './pages/config/Accounts';
 
 type Step = 'owner' | 'steam' | 'apiKey' | 'server' | 'finish';
@@ -26,7 +26,8 @@ interface Form {
   withoutSteam: boolean;
   steamApiKey: string;
   adminPassword: string;
-  server: SetupServer;
+  /** The player limit as typed, like the config forms keep numbers */
+  server: Omit<SetupServer, 'maxPlayers'> & { maxPlayers: string };
 }
 
 const steamOf = (form: Form) => JSON.stringify([form.steamUsername.trim(), form.steamPassword]);
@@ -40,7 +41,7 @@ function isValid(step: Step, form: Form): boolean {
     case 'steam':
       return form.withoutSteam || (form.steamUsername.trim() !== '' && form.steamPassword !== '');
     case 'server':
-      return form.server.name.trim() !== '' && Number.isInteger(form.server.maxPlayers) && form.server.maxPlayers >= 1;
+      return form.server.name.trim() !== '' && numberError(form.server.maxPlayers, 1, MAX_PLAYERS) === undefined;
     default:
       return true;
   }
@@ -51,56 +52,43 @@ function isValid(step: Step, form: Form): boolean {
  * request at the end. The Steam login and the API key are checked with Steam on "Next".
  */
 export function Setup({ askOwner, onDone }: { askOwner: boolean; onDone: () => void }) {
-  const { data: info, error: loadError, setData: setInfo } = useLoad(api.setupInfo);
+  const { data: info, error } = useLoad(api.setupInfo);
+  return (
+    <div className="setup">
+      <h1>DayZ Server Manager</h1>
+      {info ? <Wizard info={info} askOwner={askOwner} onDone={onDone} /> : error ? <Banner kind="error">{error}</Banner> : <Loading />}
+    </div>
+  );
+}
+
+function Wizard({ info: loaded, askOwner, onDone }: { info: SetupInfo; askOwner: boolean; onDone: () => void }) {
   const steps: Step[] = [...(askOwner ? (['owner'] as const) : []), 'steam', 'apiKey', 'server', 'finish'];
+  const [info, setInfo] = useState(loaded);
   const [index, setIndex] = useState(0);
-  const [form, setForm] = useState<Form>();
+  const [form, setForm] = useState<Form>(() => ({
+    ownerName: '',
+    ownerPassword: '',
+    ownerPasswordRepeat: '',
+    steamUsername: '',
+    steamPassword: '',
+    withoutSteam: false,
+    steamApiKey: '',
+    adminPassword: '',
+    server: { ...loaded.server, maxPlayers: String(loaded.server.maxPlayers) },
+  }));
   /** What passed the check with Steam, so going back and forth does not ask again */
   const [checked, setChecked] = useState({ steam: '', apiKey: '' });
-  const [pending, setPending] = useState(false);
-  const [problem, setProblem] = useState<string>();
-
-  useEffect(() => {
-    if (info && !form) {
-      setForm({
-        ownerName: '',
-        ownerPassword: '',
-        ownerPasswordRepeat: '',
-        steamUsername: '',
-        steamPassword: '',
-        withoutSteam: false,
-        steamApiKey: '',
-        adminPassword: '',
-        server: info.server,
-      });
-    }
-  }, [info, form]);
-
-  if (!info || !form) {
-    return <div className="setup">{loadError ? <Banner kind="error">{loadError}</Banner> : <Loading />}</div>;
-  }
+  // A failed check or save stays on this step with Steam's answer.
+  const { run: attempt, pending, error: problem, clearError } = useAction({ inline: true });
   const step = steps[index]!;
 
   const patch = (changes: Partial<Form>) => {
     setForm({ ...form, ...changes });
-    setProblem(undefined);
+    clearError();
   };
   const go = (to: number) => {
     setIndex(to);
-    setProblem(undefined);
-  };
-
-  /** Runs a check or the final save; a failure stays on this step with Steam's answer. */
-  const attempt = async (action: () => Promise<void>) => {
-    setPending(true);
-    setProblem(undefined);
-    try {
-      await action();
-    } catch (cause) {
-      setProblem(messageOf(cause));
-    } finally {
-      setPending(false);
-    }
+    clearError();
   };
 
   const next = async (event: FormEvent) => {
@@ -133,7 +121,7 @@ export function Setup({ askOwner, onDone }: { askOwner: boolean; onDone: () => v
           steamPassword: steam ? form.steamPassword : '',
           steamApiKey: key,
           adminPassword: form.adminPassword,
-          server: { ...form.server, name: form.server.name.trim() },
+          server: { ...form.server, name: form.server.name.trim(), maxPlayers: Number(form.server.maxPlayers) },
         });
         onDone();
       });
@@ -142,10 +130,8 @@ export function Setup({ askOwner, onDone }: { askOwner: boolean; onDone: () => v
   };
 
   return (
-    <div className="setup">
-      <h1>DayZ Server Manager</h1>
-
-      <ol className="stepper">
+    <>
+      <ol className="stepper bare-list">
         {steps.map((candidate, at) => (
           <li key={candidate} className={at === index ? 'on' : at < index ? 'done' : ''} aria-current={at === index ? 'step' : undefined}>
             {LABELS[candidate]}
@@ -167,7 +153,7 @@ export function Setup({ askOwner, onDone }: { askOwner: boolean; onDone: () => v
           </Button>
         </div>
       </form>
-    </div>
+    </>
   );
 }
 
@@ -196,7 +182,7 @@ interface StepProps {
 
 function StepContent({ step, form, info, askOwner, patch }: StepProps) {
   const server = form.server;
-  const patchServer = (changes: Partial<SetupServer>) => patch({ server: { ...server, ...changes } });
+  const patchServer = (changes: Partial<Form['server']>) => patch({ server: { ...server, ...changes } });
 
   switch (step) {
     case 'owner': {
@@ -271,14 +257,8 @@ function StepContent({ step, form, info, askOwner, patch }: StepProps) {
             <Field label="Server name">
               <input autoFocus value={server.name} onChange={(event) => patchServer({ name: event.target.value })} />
             </Field>
-            <Field label="Max players">
-              <input
-                type="number"
-                min={1}
-                max={MAX_PLAYERS}
-                value={Number.isNaN(server.maxPlayers) ? '' : server.maxPlayers}
-                onChange={(event) => patchServer({ maxPlayers: Math.min(event.target.valueAsNumber, MAX_PLAYERS) })}
-              />
+            <Field label="Max players" error={numberError(server.maxPlayers, 1, MAX_PLAYERS)}>
+              <NumberInput value={server.maxPlayers} min={1} max={MAX_PLAYERS} onChange={(maxPlayers) => patchServer({ maxPlayers })} />
             </Field>
             <Field label="Join password" help="Empty means anyone can join.">
               <input autoComplete="off" value={server.password} onChange={(event) => patchServer({ password: event.target.value })} />

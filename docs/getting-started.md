@@ -39,7 +39,7 @@ All settings are optional; without a `.env` file each takes its default. To chan
 | `SERVER_PORTS` | `2302-2305` | Published UDP range of the game. Players connect to the first port. RCon listens on the port after the range, inside the compose network only. |
 | `QUERY_PORT` | `27016` | Steam query port, the game's default, which launchers and LAN discovery expect. Outside `SERVER_PORTS` and not the port right after it. |
 | `UI_PORT` | `8080` | Local port of the UI, published on `127.0.0.1` only (`compose.override.yaml`). |
-| `TZ` | `Europe/Berlin` | Time zone of both containers, and so of the restart times. |
+| `TZ` | `UTC` | Time zone of both containers, for example `Europe/Berlin`. A container cannot see the machine's zone, so set it here: it decides the fixed restart times, the times in logs and, when the mission uses the system time (`serverTime = "SystemTime"`), the time of day in the game. |
 | `RCON_PASSWORD` | random | Empty: a random one is created once and kept in the data volume. At most 32 ASCII characters without spaces: BattlEye silently ignores longer ones, so the manager refuses to start with one. |
 | `TRUST_PROXY` | unset | See [Deploying](deploying.md#reverse-proxy). |
 | `COOKIE_SECURE` | unset | See [Deploying](deploying.md#reverse-proxy). |

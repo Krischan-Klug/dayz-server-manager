@@ -1,9 +1,12 @@
+import { plural } from '../../src/shared/format';
 import type { ServerAction, Status } from '../../src/shared/types';
 import { api } from './api';
-import { Badge, Button, plural, ServerStatus, viewOf } from './components';
+import { useAction } from './async';
+import { Badge, Button, isUp, ServerStatus, viewOf } from './components';
 import { useConfirm } from './confirm';
-import { useAction, useCan, useReachable, useRefreshStatus, useStatus, useStatusOf } from './hooks';
 import { RestartIcon, StartIcon, StopIcon } from './icons';
+import { useCan } from './session';
+import { useReachable, useRefreshStatus, useStatus, useStatusOf } from './status';
 
 const QUESTIONS = {
   stop: { title: 'Stop the server?', action: 'Stop' },
@@ -27,8 +30,6 @@ function useServerAction() {
 
   return { act, pending };
 }
-
-export const isUp = (status: Status) => status.state === 'running' || status.state === 'starting';
 
 /** The server state and its actions, in the header of every page. Locked while the manager does not answer. */
 export function ServerControls() {

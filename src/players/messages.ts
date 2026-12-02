@@ -1,5 +1,5 @@
 import type { InstanceConfig } from '../config/schema.js';
-import { messageOf } from '../errors.js';
+import { messageOf } from '../shared/format.js';
 import type { Announcer } from './announcer.js';
 import type { PlayerRef, PlayerTracker } from './tracker.js';
 
@@ -12,7 +12,7 @@ export interface MessageServer {
   playersOnline: number | null;
 }
 
-export interface ScheduledMessagesOptions {
+interface ScheduledMessagesOptions {
   settings: () => InstanceConfig;
   server: () => MessageServer;
   /** When the planned restart is, null without one */
@@ -33,7 +33,7 @@ export class ScheduledMessages {
   private timer?: NodeJS.Timeout;
   private startedAt: string | null = null;
   /** Per recurring message, the number of intervals since the start that are done */
-  private readonly done = new Map<string, number>();
+  private done = new Map<string, number>();
 
   constructor(private readonly options: ScheduledMessagesOptions) {
     this.now = options.now ?? (() => new Date());
@@ -59,15 +59,17 @@ export class ScheduledMessages {
     const elapsed = now.getTime() - Date.parse(startedAt);
     const quiet = !playersOnline || this.restartClose(now, settings.restart.warnMinutes);
     const due: string[] = [];
+    // Only the messages of the current settings are kept; disabled ones start counting again once enabled.
+    const next = new Map<string, number>();
     settings.messages.recurring.forEach(({ text, everyMinutes, enabled }, index) => {
+      if (!enabled) return;
       const key = `${index}:${everyMinutes}:${text}`;
-      // Disabled ones start counting again from the moment they are enabled.
-      if (!enabled) return void this.done.delete(key);
       const intervals = Math.floor(elapsed / (everyMinutes * 60_000));
       const done = this.done.get(key);
-      this.done.set(key, intervals);
+      next.set(key, intervals);
       if (done !== undefined && intervals > done && !quiet) due.push(text);
     });
+    this.done = next;
     for (const text of due) await this.options.announcer.broadcast(text).catch((error) => this.options.log(`Message not sent: ${messageOf(error)}`));
   }
 

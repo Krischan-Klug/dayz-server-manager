@@ -8,6 +8,7 @@ described in [Getting started](getting-started.md#settings-in-env).
 - Set `UI_PASSWORD`; without it the first visitor of the UI becomes the owner, see
   [Users and roles](users-and-roles.md#the-first-owner).
 - Set `TRUST_PROXY` to match your reverse proxy, see [below](#reverse-proxy).
+- Set `TZ` to your time zone; without it the restart times are in UTC.
 - Open the UDP range of `SERVER_PORTS` (default `2302-2305`) and the UDP `QUERY_PORT` (default
   `27016`) in the firewall. RCon and the runner are never published.
 

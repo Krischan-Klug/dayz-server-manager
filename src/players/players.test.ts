@@ -1,11 +1,10 @@
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { DEFAULT_INSTANCE } from '../config/defaults.js';
 import type { InstanceConfig } from '../config/schema.js';
 import { parsePlayers, type RconPlayer } from '../server/rcon.js';
 import type { ServerState } from '../shared/types.js';
+import { testFolder } from '../testing.js';
 import { AccessLists } from './access.js';
 import { Announcer } from './announcer.js';
 import { Bans, guidOf, parseBans } from './bans.js';
@@ -19,17 +18,7 @@ const STEAM_ID = '76561190000000001';
 const GUID_A = '0123456789abcdef0123456789abcdef';
 const GUID_B = 'fedcba9876543210fedcba9876543210';
 
-let root: string;
-const at = (file: string) => path.join(root, file);
-const put = (file: string, content: string) => {
-  fs.mkdirSync(path.dirname(at(file)), { recursive: true });
-  fs.writeFileSync(at(file), content);
-};
-const text = (file: string) => fs.readFileSync(at(file), 'utf8');
-
-beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-'));
-});
+const { at, put, text } = testFolder();
 
 describe('player IDs', () => {
   it('derives the BattlEye GUID and the game player ID from a Steam64 ID', () => {
@@ -106,7 +95,9 @@ describe('PlayerTracker', () => {
 });
 
 describe('KnownPlayers', () => {
-  it('keeps names and times, drops the oldest beyond its capacity and writes after a delay', async () => {
+  it('keeps names and times, drops the oldest beyond its capacity and writes after a delay', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => void vi.useRealTimers());
     let now = new Date('2026-12-01T10:00:00Z');
     const known = new KnownPlayers(at('players.json'), () => {}, { capacity: 2, writeDelayMs: 10, now: () => now });
     const player = (guid: string, name: string): PlayerRef => ({ slot: 0, guid, name });
@@ -114,14 +105,14 @@ describe('KnownPlayers', () => {
     now = new Date('2026-12-01T11:00:00Z');
     known.seen(player(GUID_A, 'Alpha2'));
     known.seen(player(GUID_B, 'Bravo'));
-    expect(known.get(GUID_A)).toEqual({ guid: GUID_A, name: 'Alpha2', names: ['Alpha', 'Alpha2'], firstSeen: '2026-12-01T10:00:00.000Z', lastSeen: '2026-12-01T11:00:00.000Z' });
+    expect(known.get(GUID_A)).toEqual({ guid: GUID_A, name: 'Alpha2', names: ['Alpha', 'Alpha2'], lastSeen: '2026-12-01T11:00:00.000Z' });
     expect(known.search('alpha', 10).map((found) => found.guid)).toEqual([GUID_A]);
     expect(known.search('', 10).map((found) => found.name)).toEqual(['Bravo', 'Alpha2']);
     expect(fs.existsSync(at('players.json'))).toBe(false);
 
     known.seen(player('c'.repeat(32), 'Charlie'));
     expect(known.get(GUID_A)).toBeUndefined();
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    vi.advanceTimersByTime(10);
     const saved = new KnownPlayers(at('players.json'), () => {});
     expect(saved.search('', 10).map((found) => found.name)).toEqual(['Charlie', 'Bravo']);
     expect(text('players.json')).not.toMatch(/\d+\.\d+\.\d+\.\d+/);
@@ -185,7 +176,7 @@ describe('Bans', () => {
       { index: 0, kind: 'guid', id: GUID_A, minutesLeft: null, reason: 'Cheating' },
       { index: 2, kind: 'ip', id: '10.0.0.9', minutesLeft: 10, reason: 'Spam' },
     ]);
-    expect(await bans.add('c'.repeat(32), 60, 'Rule\n2')).toBe(false);
+    await bans.add('c'.repeat(32), 60, 'Rule\n2');
     expect(text('server/battleye/bans.txt').split('\n').at(-2)).toBe(`${'c'.repeat(32)} ${seconds + 3600} Rule 2`);
 
     await expect(bans.remove(0, GUID_B)).rejects.toThrow('changed');
@@ -302,7 +293,6 @@ describe('ScheduledMessages', () => {
     const { sent, tracker } = setup([], 'Welcome {name}!');
     tracker.sync([]);
     tracker.message(`Player #5 Rookie - BE GUID: ${GUID_A}`);
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(sent).toEqual(['5: Welcome Rookie!']);
+    await vi.waitFor(() => expect(sent).toEqual(['5: Welcome Rookie!']));
   });
 });

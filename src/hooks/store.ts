@@ -74,7 +74,7 @@ export class HookStore {
   }
 
   /** Remembers the live status message of a hook that still exists. */
-  setStatusMessage(id: string, statusMessage: string | null): void {
+  setStatusMessage(id: string, statusMessage: string): void {
     if (!this.hooks.some((hook) => hook.id === id)) return;
     this.save(this.hooks.map((hook) => (hook.id === id ? { ...hook, statusMessage } : hook)));
   }

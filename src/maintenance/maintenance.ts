@@ -1,13 +1,14 @@
 import type { InstanceConfig } from '../config/schema.js';
-import { HttpError, messageOf } from '../errors.js';
+import { HttpError } from '../errors.js';
 import type { RecordEvent } from '../events.js';
 import type { Announcer } from '../players/announcer.js';
-import type { RestartOptions } from '../server/controller.js';
+import type { RestartOptions, RunStatus } from '../server/controller.js';
+import { clock, messageOf } from '../shared/format.js';
 import { reasonText } from '../shared/restart.js';
-import type { RestartPlan, RestartReason, ServerAction, Status, UpdateState } from '../shared/types.js';
+import type { ModUpdate, RestartPlan, RestartReason, ServerAction, Status, UpdateState } from '../shared/types.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 import { UpdateGuard } from './guard.js';
-import { mergeReasons, RestartPlanner, type ServerView } from './plan.js';
+import { mergeReasons, RestartPlanner, type PlanSettings, type ServerView } from './plan.js';
 import type { UpdateWatcher } from './updates.js';
 
 const TICK_MS = 15_000;
@@ -15,13 +16,13 @@ const TICK_MS = 15_000;
 /** What maintenance needs of the server controller. */
 export interface MaintainedServer {
   readonly busy: boolean;
-  status(): Pick<Status, 'state' | 'startedAt' | 'players' | 'rconConnected'>;
+  runStatus(): RunStatus;
   start(): Promise<void>;
   stop(): Promise<void>;
   restart(options: RestartOptions): Promise<void>;
 }
 
-export interface MaintenanceOptions {
+interface MaintenanceOptions {
   server: MaintainedServer;
   /** Sends the in-game warnings */
   announcer: Pick<Announcer, 'broadcast'>;
@@ -34,8 +35,6 @@ export interface MaintenanceOptions {
   now?: () => Date;
 }
 
-const clock = (date: Date) => date.toTimeString().slice(0, 5);
-
 /**
  * The single owner of planned restarts: the fixed schedule, update restarts and manual ones.
  * They are merged into one plan, announced in game and carried out one at a time.
@@ -47,10 +46,10 @@ export class Maintenance {
   private timer?: NodeJS.Timeout;
   private ticking = false;
   private seenStart: string | null = null;
-  /** Update targets of the last restart, checked once the server is back */
-  private attempted: RestartReason[] = [];
-  /** Reasons of the restart that waits for the mod download in progress, null while none runs */
-  private downloading: RestartReason[] | null = null;
+  /** [item, target] of the updates the last restart installs; they count as attempted once the server is back */
+  private pending: [string, string][] = [];
+  /** The mod download in progress and the reasons of the restart that waits for it, null while none runs */
+  private download: { reasons: RestartReason[] } | null = null;
 
   constructor(private readonly options: MaintenanceOptions) {
     this.now = options.now ?? (() => new Date());
@@ -66,12 +65,12 @@ export class Maintenance {
   }
 
   status(): Pick<Status, 'restart' | 'updates'> {
-    return { restart: this.plan(), updates: this.updates() };
+    return { restart: this.plan(this.options.settings().restart), updates: this.updates() };
   }
 
   /** When the planned restart is, null without one. */
   nextRestart(): Date | null {
-    const plan = this.plan();
+    const plan = this.plan(this.options.settings().restart);
     return plan && new Date(plan.at);
   }
 
@@ -92,9 +91,9 @@ export class Maintenance {
     }
   }
 
-  /** Start, stop or restart right away. Whatever was planned is dropped. */
-  async act(action: ServerAction): Promise<void> {
-    await this.manual(async () => {
+  /** Start, stop or restart right away. Whatever was planned is dropped. Throws at once like `manual`. */
+  act(action: ServerAction): Promise<void> {
+    return this.manual(async () => {
       if (action !== 'restart') return this.options.server[action]();
       await this.options.server.restart({ backup: false });
       this.options.record('restarted', 'Restarted: manual restart');
@@ -115,7 +114,7 @@ export class Maintenance {
   planManual(minutes: number): RestartPlan | null {
     if (!this.view().up) throw new HttpError(409, 'The server is not running');
     this.request([{ kind: 'manual' }], minutes);
-    return this.plan();
+    return this.plan(this.options.settings().restart);
   }
 
   /** Cancels the plan; its update targets and its scheduled time are skipped. */
@@ -146,15 +145,13 @@ export class Maintenance {
   updates(): UpdateState {
     const state = this.options.watcher.state();
     const { game } = state;
-    // A restart that is still under way has not failed: its updates count once the server is back.
-    const underWay = this.attempted.length > 0;
     const hold = (item: string, target: string | null, failed: string, skipped: string) => {
       const why = target === null ? null : this.guard.hold(item, target);
-      return why === 'skipped' ? skipped : why === 'failed' && !underWay ? failed : null;
+      return why === 'skipped' ? skipped : why === 'failed' ? failed : null;
     };
     return {
       ...state,
-      downloading: this.downloading !== null,
+      downloading: this.download !== null,
       game: {
         ...game,
         held: game.available ? hold('game', game.latest, `Update to build ${game.latest} did not install`, 'Skipped until a newer build') : null,
@@ -166,21 +163,18 @@ export class Maintenance {
     };
   }
 
-  private plan(): RestartPlan | null {
-    try {
-      const plan = this.planner.current(this.view(), this.options.settings().restart);
-      return plan && { at: plan.at.toISOString(), reasons: plan.reasons };
-    } catch {
-      return null;
-    }
+  private plan(settings: PlanSettings): RestartPlan | null {
+    const plan = this.planner.current(this.view(), settings);
+    return plan && { at: plan.at.toISOString(), reasons: plan.reasons };
   }
 
+  /** The server as the planner sees it. A mod download ahead of a restart keeps it busy: the restart waits for it. */
   private view(): ServerView {
     const { server } = this.options;
-    const status = server.status();
+    const status = server.runStatus();
     return {
       up: status.startedAt !== null && (status.state === 'starting' || status.state === 'running'),
-      busy: server.busy,
+      busy: server.busy || this.download !== null,
       startedAt: status.startedAt ? new Date(status.startedAt) : null,
       playersOnline: status.rconConnected ? status.players.length : null,
     };
@@ -224,39 +218,52 @@ export class Maintenance {
 
     if (explicit) for (const [item] of this.targets(reasons)) this.guard.release(item);
     // The download in progress takes these reasons along into its restart.
-    if (this.downloading) this.downloading = mergeReasons(this.downloading, reasons);
-    else void this.prepare(reasons).catch((error) => this.options.log(`Update: ${messageOf(error)}`));
+    if (this.download) this.download.reasons = mergeReasons(this.download.reasons, reasons);
+    else void this.prepare(reasons);
     return true;
   }
 
   /**
    * Downloads the mod updates among the reasons while the game keeps running (SteamCMD replaces
-   * changed files, the game keeps the ones it linked), then requests the restart. Without anything
-   * to download, the restart is requested at once. A failed download requests it as well: the
-   * restart downloads again and reports a failure itself.
+   * changed files, the game keeps the ones it linked), then requests the restart. Reasons that
+   * join while it downloads are downloaded as well. Without anything to download, the restart is
+   * requested at once. A failed download requests it as well: the restart downloads again and
+   * reports a failure itself. Never rejects.
    */
   private async prepare(reasons: RestartReason[]): Promise<void> {
-    const ids = new Set(reasons.flatMap((reason) => (reason.kind === 'mods' ? reason.mods.map(({ id }) => id) : [])));
-    // A mod that is not downloaded at all arrives with the next start.
-    const mods = this.options.watcher.state().mods.filter((mod) => ids.has(mod.id) && mod.installedAt !== null && !mod.downloaded);
-    if (mods.length > 0) {
-      const { startedAt } = this.options.server.status();
-      const titles = mods.map((mod) => mod.title).join(', ');
-      this.downloading = reasons;
-      this.options.log(`Downloading mod updates ahead of the restart: ${titles}`);
-      try {
-        await this.options.steam.update({ game: false, modIds: mods.map((mod) => mod.id) });
-        this.options.log(`Mod updates downloaded, planning the restart: ${titles}`);
-      } catch (error) {
-        this.options.log(`Mod update download failed, the restart tries again: ${messageOf(error)}`);
+    const download = { reasons };
+    this.download = download;
+    try {
+      const { startedAt } = this.options.server.runStatus();
+      const tried = new Set<string>();
+      for (let mods = this.toDownload(download.reasons, tried); mods.length > 0; mods = this.toDownload(download.reasons, tried)) {
+        const titles = mods.map((mod) => mod.title).join(', ');
+        for (const mod of mods) tried.add(mod.id);
+        this.options.log(`Downloading mod updates ahead of the restart: ${titles}`);
+        try {
+          await this.options.steam.update({ game: false, modIds: mods.map((mod) => mod.id) });
+          this.options.log(`Mod updates downloaded: ${titles}`);
+        } catch (error) {
+          this.options.log(`Mod update download failed, the restart tries again: ${messageOf(error)}`);
+        }
+        // A restart or stop in the meantime took care of the updates.
+        if (this.options.server.runStatus().startedAt !== startedAt) return;
+        this.options.watcher.refreshInstalled();
       }
-      reasons = this.downloading ?? reasons;
-      this.downloading = null;
-      // A restart or stop in the meantime took care of the updates.
-      if (this.options.server.status().startedAt !== startedAt) return;
-      this.options.watcher.refreshInstalled();
+      this.request(download.reasons, this.options.settings().updates.restartDelayMinutes);
+    } catch (error) {
+      this.options.log(`Update: ${messageOf(error)}`);
+    } finally {
+      this.download = null;
     }
-    this.request(reasons, this.options.settings().updates.restartDelayMinutes);
+  }
+
+  /** Mods among the reasons to download ahead, except those tried already. One not downloaded at all arrives with the next start. */
+  private toDownload(reasons: RestartReason[], tried: Set<string>): Omit<ModUpdate, 'held'>[] {
+    const ids = new Set(reasons.flatMap((reason) => (reason.kind === 'mods' ? reason.mods.map(({ id }) => id) : [])));
+    return this.options.watcher
+      .state()
+      .mods.filter((mod) => ids.has(mod.id) && !tried.has(mod.id) && mod.installedAt !== null && !mod.downloaded);
   }
 
   /** The update targets named in the reasons: [item, target] for the game and each mod. */
@@ -275,45 +282,42 @@ export class Maintenance {
   private async execute(reasons: RestartReason[], settings: InstanceConfig): Promise<void> {
     const named = (kind: RestartReason['kind']) => reasons.some((reason) => reason.kind === kind);
     const update = { game: settings.updates.game || named('game'), mods: settings.updates.mods || named('mods') };
-    const targets = this.targets(reasons);
-    for (const [item, target] of targets) this.guard.attempt(item, target);
-    this.attempted = reasons;
     const text = reasonText(reasons);
     this.options.log(`Restart: ${text}`);
-    const startedAt = this.options.server.status().startedAt;
+    const { startedAt } = this.options.server.runStatus();
+    this.pending = this.targets(reasons);
     try {
       await this.options.server.restart({ backup: settings.backup.onRestart, update });
       this.options.record('restarted', `Restarted: ${text}`);
     } catch {
-      // The controller reports its own errors. A restart that failed to stop the server never got
-      // to install anything: its updates may be planned again.
-      if (startedAt !== null && this.options.server.status().startedAt === startedAt) {
-        for (const [item] of targets) this.guard.release(item);
-        this.attempted = [];
-      }
+      // The controller reports its own errors.
     }
+    // A restart that failed to stop the server never got to install anything: its updates may be planned again.
+    if (this.options.server.runStatus().startedAt === startedAt) this.pending = [];
+    else this.noticeStart();
   }
 
   /**
-   * After each start: re-reads the installed versions and logs updates that did not install. The
-   * Updates card shows them as held; the event for a failed download comes from the controller.
+   * After each start: re-reads the installed versions, counts the updates of the restart before
+   * as attempted and logs those that did not install. The Updates card shows them as held; the
+   * event for a failed download comes from the controller.
    */
   private noticeStart(): void {
-    const { startedAt } = this.options.server.status();
+    const { startedAt } = this.options.server.runStatus();
     if (startedAt === this.seenStart) return;
     this.seenStart = startedAt;
     if (!startedAt) return;
     this.options.watcher.refreshInstalled();
 
-    const attempted = this.attempted;
-    this.attempted = [];
-    const { game, mods } = this.updates();
-    for (const reason of attempted) {
-      if (reason.kind === 'game' && game.held && game.latest === reason.build) this.options.log(game.held);
-      if (reason.kind !== 'mods') continue;
-      const failed = mods.filter((mod) => mod.held && reason.mods.some(({ id }) => id === mod.id));
-      if (failed.length > 0) this.options.log(`Mod update did not install: ${failed.map((mod) => mod.title).join(', ')}`);
+    const attempted = this.pending;
+    this.pending = [];
+    for (const [item, target] of attempted) this.guard.attempt(item, target);
+    const { game, mods } = this.options.watcher.state();
+    const failed = mods.filter((mod) => mod.available && attempted.some(([item, target]) => item === mod.id && target === mod.latestAt));
+    if (game.available && attempted.some(([item, target]) => item === 'game' && target === game.latest)) {
+      this.options.log(`Update to build ${game.latest} did not install`);
     }
+    if (failed.length > 0) this.options.log(`Mod update did not install: ${failed.map((mod) => mod.title).join(', ')}`);
   }
 
   private async say(text: string): Promise<void> {

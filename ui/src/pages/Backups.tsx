@@ -1,11 +1,15 @@
 import { useRef, useState } from 'react';
+import { formatBytes } from '../../../src/shared/format';
 import { mapOf } from '../../../src/shared/missions';
 import type { Backup, BackupPart, BackupReason, ServerConfig, WipeScope } from '../../../src/shared/types';
 import { api } from '../api';
-import { Badge, Button, Card, Check, Empty, formatBytes, formatDateTime, Loading, RetryBanner } from '../components';
+import { useAction, useLoad } from '../async';
+import { Badge, Button, ButtonLink, Card, Check, Empty, Loading, RetryBanner } from '../components';
 import { Dialog, useConfirm } from '../confirm';
-import { useAction, useConfig, useLoad, useServerOperation, useStatusOf } from '../hooks';
+import { formatDateTime } from '../format';
 import { BackupsIcon, DownloadIcon, PlusIcon, UploadIcon, WipeIcon } from '../icons';
+import { useConfig } from '../session';
+import { useServerOperation, useStatusOf } from '../status';
 
 const REASONS: Record<BackupReason, string> = {
   restart: 'Restart',
@@ -23,7 +27,7 @@ const PARTS: Record<BackupPart, string> = {
 
 const UNCLEAN = 'The game did not shut down cleanly before this backup; the world in it may be incomplete.';
 
-const modIds =(mods: { id: string }[]) => mods.map((mod) => mod.id).join();
+const modIds = (mods: { id: string }[]) => mods.map((mod) => mod.id).join();
 
 export function Backups() {
   const server = useStatusOf(({ status }) => ({
@@ -68,9 +72,9 @@ export function Backups() {
         icon={BackupsIcon}
         actions={
           <>
-            <a className="button ghost" href="#/config/backups">
+            <ButtonLink variant="ghost" href="#/config/backups">
               Settings
-            </a>
+            </ButtonLink>
             <Button icon={UploadIcon} disabled={busy} onClick={() => fileInput.current?.click()}>
               Upload
             </Button>
@@ -138,10 +142,9 @@ export function Backups() {
                           <Button variant="ghost" disabled={busy} onClick={() => setRestoring(backup)}>
                             Restore
                           </Button>
-                          <a className="button ghost" href={api.backupUrl(backup.name)}>
-                            <DownloadIcon />
+                          <ButtonLink variant="ghost" icon={DownloadIcon} href={api.backupUrl(backup.name)} download>
                             Download
-                          </a>
+                          </ButtonLink>
                         </>
                       )}
                       <Button variant="ghost-danger" disabled={busy} onClick={() => void remove(backup)}>
@@ -199,7 +202,7 @@ function WipeCard({ busy, running, onWipe }: { busy: boolean; running: boolean; 
 
   return (
     <Card title="Wipe" icon={WipeIcon} className="danger-zone">
-      <ul className="wipe-list">
+      <ul className="wipe-list bare-list">
         {WIPES.map((choice) => (
           <li key={choice.scope}>
             <div className="grow">

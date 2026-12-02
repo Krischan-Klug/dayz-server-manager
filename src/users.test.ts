@@ -1,14 +1,12 @@
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { tempFile } from './testing.js';
 import { UserStore } from './users.js';
 
-const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-')), 'users.json');
 
 /** A store with an owner `boss`. */
 async function withOwner(envPassword = '') {
-  const file = tmpFile();
+  const file = tempFile('users.json');
   const users = new UserStore(file, envPassword);
   await users.create({ name: 'boss', role: 'owner', password: 'owner-pass-1' });
   return { file, users };

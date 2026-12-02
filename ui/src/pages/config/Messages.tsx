@@ -1,7 +1,9 @@
+import { clock } from '../../../../src/shared/format';
 import { fill, MAX_MESSAGE, oneLine, PLACEHOLDERS } from '../../../../src/shared/messages';
-import { Button, Card, Field, FormSection, IconButton, Loading, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
-import { useConfig, useStatusOf } from '../../hooks';
+import { Button, ConfigLoading, Field, FormSection, IconButton, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
 import { MessageIcon, PlusIcon, TrashIcon } from '../../icons';
+import { useConfig } from '../../session';
+import { useStatusOf } from '../../status';
 import { useInstanceForm, type FormSpec } from './form';
 
 interface Recurring {
@@ -38,27 +40,19 @@ const MESSAGES: FormSpec<MessagesForm> = {
   problems: (form) => ({ recurring: recurringProblem(form.recurring) }),
 };
 
-const clock = (iso: string) => new Date(iso).toTimeString().slice(0, 5);
-
 /** The welcome to each player who joins and the messages repeated while the server runs. */
 export function Messages() {
   const form = useInstanceForm(MESSAGES);
   const { config } = useConfig();
   const nextRestart = useStatusOf(({ status }) => status?.restart?.at ?? null);
   const { draft, problems, patch } = form;
-  if (!draft || !config) {
-    return (
-      <Card>
-        <Loading />
-      </Card>
-    );
-  }
+  if (!draft || !config) return <ConfigLoading />;
 
   const { welcome, recurring } = draft;
   const { name, maxPlayers } = config.instance;
   // An example of what the placeholders become in game.
   const example = (text: string) =>
-    oneLine(fill(text, { name: 'Survivor', players: '12', maxPlayers: String(maxPlayers), serverName: name, nextRestart: nextRestart ? clock(nextRestart) : '-' }));
+    oneLine(fill(text, { name: 'Survivor', players: '12', maxPlayers: String(maxPlayers), serverName: name, nextRestart: nextRestart ? clock(new Date(nextRestart)) : '-' }));
   const setRecurring = (index: number, changes: Partial<Recurring>) =>
     patch({ recurring: recurring.map((message, at) => (at === index ? { ...message, ...changes } : message)) });
 
@@ -94,7 +88,7 @@ export function Messages() {
 
       <FormSection title="Recurring" help="Sent to everyone, counted from the server start. Skipped while nobody is online and shortly before a restart.">
         {recurring.length === 0 && <p className="hint">No recurring messages</p>}
-        <ul className="message-list">
+        <ul className="message-list bare-list">
           {recurring.map((message, index) => (
             <li key={index}>
               <input

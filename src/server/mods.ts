@@ -3,6 +3,9 @@ import path from 'node:path';
 import type { ModRef } from '../config/schema.js';
 import { walk } from '../config/files.js';
 
+/** The game's own signing key, which comes with the server installation and always stays. */
+const GAME_KEY = 'dayz.bikey';
+
 /** Hard link when possible (same volume, no extra disk space), copy otherwise. */
 function linkOrCopy(source: string, target: string): void {
   try {
@@ -12,15 +15,21 @@ function linkOrCopy(source: string, target: string): void {
   }
 }
 
+const isKey = (relative: string) => relative.toLowerCase().endsWith('.bikey');
+/** Lowercase names of the signing keys among the relative paths. */
+const keysIn = (paths: string[]) => paths.filter(isKey).map((relative) => path.basename(relative).toLowerCase());
+
 /**
  * Mirrors each downloaded mod into the server folder as `@name`, with every path
  * lowercased (the Linux server cannot resolve mixed-case mod files), and installs
- * the mods' signing keys. Mod folders that are no longer configured are removed.
+ * the mods' signing keys. Mod folders that are no longer configured are removed, and
+ * with them their keys, unless a configured mod or the game brings the same key.
  * Returns the `@name` folder names in the given order.
  */
 export function installMods(mods: ModRef[], sourceOf: (id: string) => string, serverDir: string): string[] {
   const keysDir = path.join(serverDir, 'keys');
   fs.mkdirSync(keysDir, { recursive: true });
+  const keys = new Set([GAME_KEY]);
 
   const folders = mods.map((mod) => {
     const source = sourceOf(mod.id);
@@ -30,20 +39,27 @@ export function installMods(mods: ModRef[], sourceOf: (id: string) => string, se
     const target = path.join(serverDir, folder);
     fs.rmSync(target, { recursive: true, force: true });
 
-    for (const relative of walk(source)) {
-      const from = path.join(source, relative);
+    const files = walk(source);
+    for (const relative of files) {
       const to = path.join(target, relative.toLowerCase());
       fs.mkdirSync(path.dirname(to), { recursive: true });
-      linkOrCopy(from, to);
-      if (relative.toLowerCase().endsWith('.bikey')) fs.copyFileSync(from, path.join(keysDir, path.basename(relative)));
+      linkOrCopy(path.join(source, relative), to);
     }
+    for (const relative of files.filter(isKey)) fs.copyFileSync(path.join(source, relative), path.join(keysDir, path.basename(relative)));
+    keysIn(files).forEach((key) => keys.add(key));
     return folder;
   });
 
+  const stale = new Set<string>();
   for (const entry of fs.readdirSync(serverDir)) {
-    if (entry.startsWith('@') && !folders.includes(entry)) {
-      fs.rmSync(path.join(serverDir, entry), { recursive: true, force: true });
-    }
+    if (!entry.startsWith('@') || folders.includes(entry)) continue;
+    const dir = path.join(serverDir, entry);
+    keysIn(walk(dir)).forEach((key) => stale.add(key));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  for (const entry of fs.readdirSync(keysDir)) {
+    const key = entry.toLowerCase();
+    if (stale.has(key) && !keys.has(key)) fs.rmSync(path.join(keysDir, entry), { force: true });
   }
   return folders;
 }

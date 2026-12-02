@@ -65,6 +65,25 @@ function runtimeFiles(serverDir: string): RuntimeFile[] {
   });
 }
 
+/**
+ * The lines of `bytes`, which were read from byte `from` of a file. Read from inside the file, the
+ * part up to the first line break is a cut line and left out, unless the bytes are all one long
+ * line. Returns the lines and the byte range they cover.
+ */
+export function wholeLines(bytes: Buffer, from: number): { lines: string[]; start: number; end: number } {
+  let start = from;
+  const newline = from > 0 ? bytes.indexOf(0x0a) : -1;
+  if (newline >= 0 && newline < bytes.length - 1) {
+    bytes = bytes.subarray(newline + 1);
+    start += newline + 1;
+  }
+  // A line break is never part of a multi-byte character, so the text splits cleanly; bytes that
+  // are not UTF-8 become replacement characters.
+  const lines = bytes.toString('utf8').split(/\r?\n/);
+  if (lines.at(-1) === '') lines.pop();
+  return { lines, start, end: start + bytes.length };
+}
+
 /** Files of one kind share a name pattern: the same name with other numbers, e.g. a timestamp. */
 const seriesOf = (relative: string) => relative.replace(/\d+/g, '#');
 
@@ -125,19 +144,7 @@ export class LogFiles {
       const from = Math.max(0, end - limit - 1);
       const buffer = Buffer.alloc(end - from);
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, from);
-      let bytes = buffer.subarray(0, bytesRead);
-      let start = from;
-      const newline = from > 0 ? bytes.indexOf(0x0a) : -1;
-      // Without a line break before the last one, the range is part of a single long line.
-      if (newline >= 0 && newline < bytes.length - 1) {
-        bytes = bytes.subarray(newline + 1);
-        start += newline + 1;
-      }
-      // A line break is never part of a multi-byte character, so the text splits cleanly; bytes
-      // that are not UTF-8 become replacement characters.
-      const lines = bytes.toString('utf8').split(/\r?\n/);
-      if (lines.at(-1) === '') lines.pop();
-      return { lines, start, end: start + bytes.length, size };
+      return { ...wholeLines(buffer.subarray(0, bytesRead), from), size };
     } finally {
       await handle.close();
     }

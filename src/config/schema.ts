@@ -1,17 +1,10 @@
 import { z } from 'zod';
 import { MAX_MESSAGE } from '../shared/messages.js';
-import { MAX_PLAYERS } from '../shared/settings.js';
+import { MAX_PLAYERS, type CfgValue } from '../shared/settings.js';
 
 const workshopId = z.string().regex(/^\d+$/, 'Workshop id must be numeric');
 
-/*
- * Compatibility rule of content.yaml, the instance's own and the one inside a config package:
- * keys this version does not know are ignored, so packages written by older or newer versions
- * stay importable. The values of known keys are still validated. Hence `z.object`, not
- * `z.strictObject`, for everything in the content.
- */
-
-const mod = z.object({
+const mod = z.strictObject({
   /** Steam Workshop id */
   id: workshopId,
   /** Folder name on the server, becomes `@name` */
@@ -22,8 +15,7 @@ const mod = z.object({
   requires: z.array(workshopId).optional(),
 });
 
-/** Value of a serverDZ.cfg entry. Arrays are written as `key[] = {...}`. */
-const settingValue = z.union([z.string(), z.number(), z.array(z.string())]);
+const cfgValue = z.union([z.string(), z.number(), z.array(z.string())]) satisfies z.ZodType<CfgValue>;
 
 /**
  * Settings of this one installation. They stay local and are never part of a config package:
@@ -80,13 +72,13 @@ export const instanceSchema = z.strictObject({
  * What the server is: mission, mods and gameplay settings. Config packages carry it, with the
  * mission folder and profiles/, from one instance to another.
  */
-export const contentSchema = z.object({
+export const contentSchema = z.strictObject({
   /** Mission folder inside mpmissions/, e.g. dayzOffline.chernarusplus */
   mission: z.string().regex(/^[\w-]+(\.[\w-]+)*$/, 'A folder name: letters, digits, _ and -, parts separated by single dots'),
   mods: z.array(mod),
   serverMods: z.array(mod),
   /** serverDZ.cfg entries, passed through as they are */
-  settings: z.record(z.string().regex(/^[A-Za-z_]\w*$/), settingValue),
+  settings: z.record(z.string().regex(/^[A-Za-z_]\w*$/), cfgValue),
 });
 
 export type InstanceConfig = z.infer<typeof instanceSchema>;
@@ -97,3 +89,23 @@ export interface ServerConfig {
   instance: InstanceConfig;
   content: ContentConfig;
 }
+
+function loosen(schema: z.ZodType, defaults: unknown): z.ZodType {
+  if (schema instanceof z.ZodObject) {
+    const shape = Object.entries(schema.shape as Record<string, z.ZodType>).map(([key, field]) => {
+      const fallback = (defaults as Record<string, unknown> | undefined)?.[key];
+      const loose = loosen(field, fallback);
+      return [key, fallback === undefined ? loose : loose.default(() => structuredClone(fallback))];
+    });
+    return z.object(Object.fromEntries(shape));
+  }
+  if (schema instanceof z.ZodArray) return z.array(loosen(schema.element as z.ZodType, undefined));
+  return schema;
+}
+
+/**
+ * `schema` as a config file is read, so that a file written by an older or newer version still
+ * loads: object keys it does not know are dropped at every level, missing ones take their value
+ * from `defaults`. Values of known keys are still validated; saves use the strict `schema`.
+ */
+export const tolerant = <T>(schema: z.ZodType<T>, defaults: T): z.ZodType<T> => loosen(schema, defaults) as z.ZodType<T>;

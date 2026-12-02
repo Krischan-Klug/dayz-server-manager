@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { STEAM64 } from '../../../../src/shared/players';
 import { api } from '../../api';
+import { useAction, useLoad } from '../../async';
 import { Button, Card, Empty, Field, IconButton, Loading, RetryBanner } from '../../components';
-import { useAction, useLoad } from '../../hooks';
 import { PlusIcon, QueueIcon, TrashIcon } from '../../icons';
 
 /** priority.txt: players who skip the login queue. */
@@ -28,7 +28,7 @@ export function Priority() {
       ) : ids.length === 0 ? (
         <Empty>Nobody in the priority queue</Empty>
       ) : (
-        <ul className="id-list">
+        <ul className="id-list bare-list">
           {ids.map((other) => (
             <li key={other}>
               <span className="mono">{other}</span>

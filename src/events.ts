@@ -1,9 +1,8 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { actor } from './actor.js';
-import { messageOf } from './errors.js';
-import { EVENT_INFO, type EventGroup } from './shared/hooks.js';
-import { EVENT_HISTORY, EVENT_TYPES, type EventData, type EventType, type ServerEvent } from './shared/types.js';
+import { JsonLinesFile } from './jsonlines.js';
+import { EVENT_HISTORY, EVENT_INFO, EVENT_TYPES, type EventGroup, type EventType } from './shared/events.js';
+import { messageOf } from './shared/format.js';
+import { type EventData, type ServerEvent } from './shared/types.js';
 
 /**
  * Records an event: one sentence for the event history and the manager log alike. `data` goes to
@@ -25,29 +24,18 @@ type Listener = (event: ServerEvent, data: EventData) => void;
 export class EventLog {
   private readonly entries: ServerEvent[];
   private readonly listeners = new Set<Listener>();
-  /** Whether the last write failed, so a lasting failure is logged only once */
-  private failing = false;
+  private readonly store: JsonLinesFile<ServerEvent>;
 
   constructor(
-    private readonly file: string,
+    file: string,
     private readonly log: (text: string) => void,
     private readonly now: () => Date = () => new Date(),
   ) {
-    this.entries = fs.existsSync(file)
-      ? fs
-          .readFileSync(file, 'utf8')
-          .split('\n')
-          .flatMap((line) => {
-            try {
-              const event = JSON.parse(line) as ServerEvent;
-              // A line this version cannot show, such as an event type of another version, is left out.
-              return EVENT_TYPES.includes(event.type) ? [event] : [];
-            } catch {
-              return [];
-            }
-          })
-          .slice(-EVENT_HISTORY)
-      : [];
+    this.store = new JsonLinesFile(file, (message) => log(`Event history could not be written, keeping it in memory: ${message}`));
+    // A line this version cannot show, such as an event type of another version, is left out.
+    this.entries = this.store
+      .read((value) => (EVENT_TYPES.includes((value as ServerEvent).type) ? (value as ServerEvent) : null))
+      .slice(-EVENT_HISTORY);
   }
 
   readonly record: RecordEvent = (type, text, fields = {}) => {
@@ -57,9 +45,8 @@ export class EventLog {
     const data = by ? { ...fields, by } : fields;
     this.log(text);
     this.entries.push(event);
-    const trimmed = this.entries.length > EVENT_HISTORY;
-    if (trimmed) this.entries.shift();
-    this.write(event, trimmed);
+    if (this.entries.length > EVENT_HISTORY) this.entries.shift();
+    this.store.append(event, this.entries);
     for (const listener of this.listeners) {
       try {
         listener(event, data);
@@ -78,19 +65,5 @@ export class EventLog {
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
-  }
-
-  /** Appends the event, or rewrites the file once the oldest entry has been dropped. */
-  private write(event: ServerEvent, rewrite: boolean): void {
-    try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      // After a failed write the file misses events: write it whole again.
-      if (rewrite || this.failing) fs.writeFileSync(this.file, this.entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''));
-      else fs.appendFileSync(this.file, `${JSON.stringify(event)}\n`);
-      this.failing = false;
-    } catch (error) {
-      if (!this.failing) this.log(`Event history could not be written, keeping it in memory: ${messageOf(error)}`);
-      this.failing = true;
-    }
   }
 }

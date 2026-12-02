@@ -9,9 +9,10 @@ RUN npm run build && npm prune --omit=dev
 
 FROM node:24-bookworm-slim
 ENV NODE_ENV=production \
-    TZ=Europe/Berlin
+    TZ=UTC
 
-# Runtime libraries for SteamCMD (32 bit) and the health check. The game runs in the runner image.
+# curl downloads SteamCMD and serves the health check; the 32-bit libraries run SteamCMD. The game
+# runs in the runner image.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl tzdata \

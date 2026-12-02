@@ -11,7 +11,7 @@ import { RateLimit, type Auth } from './auth.js';
  * first-run setup is open and afterwards whoever may change the accounts (`setup`), or whoever
  * holds the permission.
  */
-export type Access = 'public' | 'session' | 'setup' | Permission;
+type Access = 'public' | 'session' | 'setup' | Permission;
 
 declare module 'fastify' {
   interface FastifyContextConfig {
@@ -35,7 +35,7 @@ export function signedIn(request: FastifyRequest): Principal {
 /** The user as the session API shows it. */
 export const sessionUser = ({ name, role, builtIn }: Principal): SessionUser => ({ name, role, builtIn });
 
-export interface AccessOptions {
+interface AccessOptions {
   auth: Auth;
   /** The first-run setup is open to anyone: not done yet and no built-in owner to do it */
   setupOpen: () => boolean;

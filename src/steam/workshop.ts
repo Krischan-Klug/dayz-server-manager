@@ -15,7 +15,7 @@ const RANKED_BY_SUBSCRIPTIONS = 12;
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /** What Steam reports about one Workshop item. */
-export interface WorkshopDetails {
+interface WorkshopDetails {
   id: string;
   title: string;
   appId: number | undefined;
@@ -28,7 +28,6 @@ interface PublishedFile {
   result?: number;
   title?: string;
   consumer_app_id?: number;
-  consumer_appid?: number;
   time_updated?: number;
   preview_url?: string;
   file_size?: string | number;
@@ -145,20 +144,14 @@ export class Workshop {
     return { configured: true, total: body.response?.total ?? items.length, items };
   }
 
-  /** Ids of the Workshop items an item requires. Needs the API key. */
-  async requires(id: string): Promise<string[]> {
+  /** The items an item requires, with their titles; empty without a key. */
+  private async requiredItems(id: string): Promise<WorkshopRef[]> {
     const key = this.apiKey();
-    if (!key) throw new HttpError(409, 'No Steam Web API key is set');
+    if (!key) return [];
     const params = new URLSearchParams({ key, 'publishedfileids[0]': id, includechildren: 'true' });
     const body = await this.request(`${GET_DETAILS_URL}?${params}`, { method: 'GET' });
     const children = body.response?.publishedfiledetails?.[0]?.children ?? [];
-    return children.flatMap((child) => (child.publishedfileid ? [child.publishedfileid] : []));
-  }
-
-  /** Required items with their titles, empty without a key. */
-  private async requiredItems(id: string): Promise<WorkshopRef[]> {
-    if (!this.configured) return [];
-    const ids = await this.requires(id);
+    const ids = children.flatMap((child) => (child.publishedfileid ? [child.publishedfileid] : []));
     const details = await this.details(ids);
     return ids.map((requiredId) => ({ id: requiredId, title: details.get(requiredId)?.title ?? requiredId }));
   }

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import { writeAtomic } from '../atomic.js';
-import { messageOf } from '../errors.js';
+import { messageOf } from '../shared/format.js';
 import type { KnownPlayer } from '../shared/types.js';
 import type { PlayerRef } from './tracker.js';
 
@@ -10,7 +10,7 @@ const CAPACITY = 5000;
 const MAX_NAMES = 10;
 const WRITE_DELAY_MS = 10_000;
 
-export interface KnownPlayersOptions {
+interface KnownPlayersOptions {
   capacity?: number;
   writeDelayMs?: number;
   now?: () => Date;
@@ -51,7 +51,7 @@ export class KnownPlayers {
     const names = [...(earlier?.names ?? []).filter((other) => other !== name), name].slice(-MAX_NAMES);
     // Map order is the order of the last sighting, so the oldest come first.
     this.players.delete(guid);
-    this.players.set(guid, { guid, name, names, firstSeen: earlier?.firstSeen ?? at, lastSeen: at });
+    this.players.set(guid, { guid, name, names, lastSeen: at });
     for (const oldest of this.players.keys()) {
       if (this.players.size <= this.capacity) break;
       this.players.delete(oldest);

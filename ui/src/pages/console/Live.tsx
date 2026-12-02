@@ -1,9 +1,12 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { LogSource } from '../../../../src/shared/types';
 import { api } from '../../api';
-import { Badge, Button, Card } from '../../components';
-import { useAction, useCan, useLogs, useStatusOf, type LogLine } from '../../hooks';
+import { useAction } from '../../async';
+import { Badge, Button, Card, Check, Chip } from '../../components';
 import { ArrowDownIcon } from '../../icons';
+import { useCan } from '../../session';
+import { useStatusOf } from '../../status';
+import { useLogs, type LogLine } from './liveLog';
 
 const SOURCES: { id: LogSource; label: string }[] = [
   { id: 'manager', label: 'Manager' },
@@ -31,25 +34,18 @@ export function Live() {
   return (
     <Card
       title="Live log"
+      className="fill"
       actions={
         <>
           {connection === 'reconnecting' && <Badge tone="warn">Disconnected – reconnecting …</Badge>}
-          {SOURCES.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              className={`chip source-${id} ${hidden.has(id) ? '' : 'on'}`}
-              aria-pressed={!hidden.has(id)}
-              onClick={() => toggle(id)}
-            >
-              <span className="dot" />
-              {label}
-            </button>
-          ))}
-          <label className="check follow">
-            <input type="checkbox" checked={follow} onChange={(event) => setFollow(event.target.checked)} />
-            Follow
-          </label>
+          <div className="chips" role="group" aria-label="Sources">
+            {SOURCES.map(({ id, label }) => (
+              <Chip key={id} on={!hidden.has(id)} swatch={`source-${id}`} onClick={() => toggle(id)}>
+                {label}
+              </Chip>
+            ))}
+          </div>
+          <Check label="Follow" checked={follow} onChange={setFollow} />
         </>
       }
     >
@@ -100,7 +96,7 @@ const LogView = memo(function LogView({ lines, follow, onFollow }: LogViewProps)
   return (
     <div className="log-frame">
       <div
-        className="log"
+        className="log code-box"
         ref={view}
         onScroll={onScroll}
         // The wheel stops following at once, before a burst of new lines can pull the view back down.
@@ -147,7 +143,7 @@ function RconForm() {
           Run
         </Button>
       </form>
-      {response && <pre className="output">{response}</pre>}
+      {response && <pre className="output code-box">{response}</pre>}
     </>
   );
 }

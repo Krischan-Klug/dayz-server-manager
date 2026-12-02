@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /** Secrets from the environment and those shared with the runner. The accounts live in the SecretStore. */
-export interface EnvSecrets {
+interface EnvSecrets {
   rconPassword: string;
   /** UI_PASSWORD, the password of the built-in owner; empty when there is none */
   uiPassword: string;
@@ -17,7 +17,7 @@ export interface Ports {
   rcon: number;
 }
 
-export interface Env {
+interface Env {
   port: number;
   ports: Ports;
   /** TRUST_PROXY: which proxies may tell the client's address, as Fastify's `trustProxy` takes it */
@@ -90,14 +90,15 @@ function parseTrustProxy(value: string): boolean | number | string {
 }
 
 /**
- * Reads a secret kept in the data volume, creating it when missing. The file appears atomically
- * with its content, since the runner may create the same file at the same time. 32 characters:
- * BattlEye silently ignores RCon logins with a longer password.
+ * Reads a secret kept in the data volume, creating it with `bytes` random bytes in hex when
+ * missing. The file appears atomically with its content, since the runner may create the same
+ * file at the same time. Keep this in step with `readOrCreateSecret` in `runner/runner.mjs`: both
+ * must create the runner token alike.
  */
-function readOrCreateSecret(file: string): string {
+function readOrCreateSecret(file: string, bytes: number): string {
   if (!fs.existsSync(file)) {
     const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
-    fs.writeFileSync(temp, randomBytes(16).toString('hex'), { mode: 0o600 });
+    fs.writeFileSync(temp, randomBytes(bytes).toString('hex'), { mode: 0o600 });
     try {
       fs.linkSync(temp, file);
     } catch (error) {
@@ -108,6 +109,11 @@ function readOrCreateSecret(file: string): string {
   }
   return fs.readFileSync(file, 'utf8').trim();
 }
+
+/** Random bytes of the runner token, as the runner creates it */
+const RUNNER_TOKEN_BYTES = 32;
+/** 32 hex characters: BattlEye silently ignores RCon logins with a longer password. */
+const RCON_PASSWORD_BYTES = 16;
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
   const dataDir = source.DATA_DIR ?? '/data';
@@ -142,9 +148,9 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
       // Kept in the volume, so a restarted manager can still talk to the running game.
       rconPassword: source.RCON_PASSWORD
         ? checkRconPassword(source.RCON_PASSWORD, 'RCON_PASSWORD')
-        : checkRconPassword(readOrCreateSecret(path.join(dataDir, 'rcon-password')), 'The rcon-password file in the data volume'),
+        : checkRconPassword(readOrCreateSecret(path.join(dataDir, 'rcon-password'), RCON_PASSWORD_BYTES), 'The rcon-password file in the data volume'),
       uiPassword: source.UI_PASSWORD ?? '',
-      runnerToken: readOrCreateSecret(path.join(dataDir, 'runner-token')),
+      runnerToken: readOrCreateSecret(path.join(dataDir, 'runner-token'), RUNNER_TOKEN_BYTES),
     },
   };
 }

@@ -1,400 +1,77 @@
-import { useRef, useState } from 'react';
-import type { EconomyFile, EconomyGroup, VanillaReport } from '../../../../src/shared/types';
+import type { EconomyMod } from '../../../../src/shared/types';
 import { api } from '../../api';
-import { Badge, Button, Card, Chip, Empty, Loading, plural, RetryBanner } from '../../components';
-import { useConfirm } from '../../confirm';
-import { useAction, useLoad } from '../../hooks';
+import { useLoad } from '../../async';
+import { Badge, Card, Empty, Field, LoadingCard, RetryBanner } from '../../components';
+import { ChestIcon } from '../../icons';
 import { replaceRouteQuery, useRouteQuery } from '../../navigation';
-import { ChestIcon, PlusIcon, UploadIcon } from '../../icons';
+import { FileTable, UploadButton, type Reload } from './economy/FileTable';
+import { MiscCard } from './economy/MiscCard';
 
-type Reload = () => Promise<void>;
-
-interface Filters {
-  /** Folder of the selected group */
-  group: string | null;
-  type: string | null;
-  name: string;
+/** The name filter lives in the route query, so it is still set after opening a file and going back. */
+function useNameFilter(): [string, (name: string) => void] {
+  const name = useRouteQuery().get('name') ?? '';
+  const change = (next: string) => replaceRouteQuery(new URLSearchParams(next ? { name: next } : {}));
+  return [name, change];
 }
 
-const load = async () => {
-  const [overview, vanilla] = await Promise.all([api.economy(), api.vanilla()]);
-  return { overview, vanilla };
-};
+/** What needs attention in a mod's card: files it ships that are not loaded, registered files that are missing. */
+const attentionOf = (mod: EconomyMod) => mod.shipped.length + mod.files.filter((file) => !file.exists).length;
 
-const fileName = (path: string) => path.split('/').at(-1)!;
-
-/** The filters live in the route query, so they are still set after opening a file and going back. */
-function useFilters(): [Filters, (changes: Partial<Filters>) => void] {
-  const query = useRouteQuery();
-  const filters: Filters = { group: query.get('group'), type: query.get('type'), name: query.get('name') ?? '' };
-  const change = (changes: Partial<Filters>) => {
-    const next = new URLSearchParams();
-    for (const [key, value] of Object.entries({ ...filters, ...changes })) if (value) next.set(key, value);
-    replaceRouteQuery(next);
-  };
-  return [filters, change];
-}
-
-/** A group's name: a mod's title, else the folder. */
-function GroupName({ group }: { group: EconomyGroup }) {
-  return group.modId ? <>{group.title}</> : <span className="mono">{group.title}</span>;
-}
-
+/**
+ * The economy files by owner: one card per mod that has or ships files, in load order, then Misc
+ * for the files of no mod and the folders that are not sorted yet.
+ */
 export function Economy() {
-  const { data, error, reload } = useLoad(load);
-  const [filters, setFilters] = useFilters();
-  const retry = error && <RetryBanner error={error} onRetry={() => void reload()} />;
+  const { data, error, reload } = useLoad(api.economy);
+  const [name, setName] = useNameFilter();
 
-  if (!data) return <Card>{retry || <Loading />}</Card>;
-  const { overview, vanilla } = data;
-  const { groups, files } = overview;
-
-  // A filter that matches nothing any more, say after the last file of a folder was removed, counts as All.
-  const group = groups.find((candidate) => candidate.folder === filters.group);
-  const types = [...new Set(files.map((file) => file.type))];
-  const type = types.find((candidate) => candidate === filters.type);
-  const shown = files.filter(
-    (file) =>
-      (!group || file.folder === group.folder) &&
-      (!type || file.type === type) &&
-      file.name.toLowerCase().includes(filters.name.trim().toLowerCase()),
-  );
-  const count = (match: (file: EconomyFile) => boolean) => files.filter(match).length;
+  if (!data) return <LoadingCard error={error} onRetry={() => void reload()} />;
+  const filter = name.trim().toLowerCase();
+  const matches = (file: string) => file.toLowerCase().includes(filter);
+  const withFiles = data.mods.filter((mod) => mod.files.length > 0 || mod.shipped.length > 0);
+  const without = data.mods.filter((mod) => !withFiles.includes(mod));
+  const shown = withFiles
+    .map((mod) => ({ ...mod, files: mod.files.filter((file) => matches(file.name)), shipped: mod.shipped.filter((file) => matches(file.path)) }))
+    .filter((mod) => mod.files.length > 0 || mod.shipped.length > 0);
 
   return (
     <div className="stack">
-      {retry}
-      <Card title="Economy files" icon={ChestIcon}>
-        <div className="filters">
-          <span className="field-label">Group</span>
-          <div className="chips">
-            <Chip on={!group} onClick={() => setFilters({ group: null })}>
-              All <Count value={files.length} />
-            </Chip>
-            {groups.map((candidate) => (
-              <Chip key={candidate.folder} on={candidate === group} onClick={() => setFilters({ group: candidate.folder })}>
-                <GroupName group={candidate} /> <Count value={count((file) => file.folder === candidate.folder)} />
-              </Chip>
-            ))}
-          </div>
+      {error && <RetryBanner error={error} onRetry={() => void reload()} />}
+      <Field label="Filter files" width="m">
+        <input type="search" placeholder="File name" value={name} onChange={(event) => setName(event.target.value)} />
+      </Field>
+      {shown.map((mod) => (
+        <ModCard key={mod.id} mod={mod} attention={attentionOf(withFiles.find((candidate) => candidate.id === mod.id)!)} onChanged={reload} />
+      ))}
+      {filter && withFiles.length > 0 && shown.length === 0 && (
+        <Card>
+          <Empty>No mod has a matching file</Empty>
+        </Card>
+      )}
+      <MiscCard misc={data.misc} unsorted={data.unsorted} vanilla={data.vanilla} mods={data.mods} matches={matches} onChanged={reload} />
+      {!filter && without.length > 0 && <p className="hint">No economy files: {without.map((mod) => mod.title).join(', ')}</p>}
+    </div>
+  );
+}
 
-          {types.length > 0 && (
-            <>
-              <span className="field-label">Loaded as</span>
-              <div className="chips">
-                <Chip on={!type} onClick={() => setFilters({ type: null })}>
-                  All <Count value={files.length} />
-                </Chip>
-                {types.map((candidate) => (
-                  <Chip key={candidate} on={candidate === type} onClick={() => setFilters({ type: candidate })}>
-                    {candidate} <Count value={count((file) => file.type === candidate)} />
-                  </Chip>
-                ))}
-              </div>
-            </>
+/** A mod's files and what its download ships, with the count of what needs attention in the header. */
+function ModCard({ mod, attention, onChanged }: { mod: EconomyMod; attention: number; onChanged: Reload }) {
+  return (
+    <Card
+      title={
+        <>
+          {mod.title} <span className="hint mono">{mod.folder}/</span>
+          {attention > 0 && (
+            <Badge tone="warn" title="Files not loaded, to merge by hand or missing">
+              {attention}
+            </Badge>
           )}
-
-          <label className="field-label" htmlFor="economy-name">
-            File
-          </label>
-          <input
-            id="economy-name"
-            type="search"
-            placeholder="Filter by name"
-            value={filters.name}
-            onChange={(event) => setFilters({ name: event.target.value })}
-          />
-        </div>
-
-        {group ? (
-          <GroupStrip
-            key={group.folder}
-            group={group}
-            mods={groups.filter((candidate) => candidate.modId)}
-            onChanged={reload}
-            onMoved={(folder) => setFilters({ group: folder })}
-          />
-        ) : (
-          <AddToGroup groups={groups} onAdded={reload} />
-        )}
-
-        {shown.length > 0 ? (
-          <FileTable files={shown} groups={groups} onChanged={reload} />
-        ) : files.length === 0 || (group && !type && !filters.name) ? (
-          <Empty>No economy files</Empty>
-        ) : (
-          <div className="row">
-            <Empty>No matching files</Empty>
-            <Button variant="ghost" onClick={() => setFilters({ group: null, type: null, name: '' })}>
-              Clear filters
-            </Button>
-          </div>
-        )}
-      </Card>
-
-      <Vanilla report={vanilla} onAdded={reload} />
-    </div>
-  );
-}
-
-const Count = ({ value }: { value: number }) => <span className="count">{value}</span>;
-
-/** "Add files" for a group's folder: uploads the selected XML files one by one. */
-function UploadButton({ folder, onAdded }: { folder: string | undefined; onAdded: Reload }) {
-  const input = useRef<HTMLInputElement>(null);
-  const { run, pending } = useAction();
-
-  const upload = async (target: string, selected: File[]) => {
-    await run(async () => {
-      const failed: string[] = [];
-      for (const file of selected) {
-        await api.addEconomyFile(target, file.name, await file.text()).catch((error: Error) => failed.push(error.message));
+        </>
       }
-      if (failed.length > 0) throw new Error(failed.join(' '));
-    }, `${plural(selected.length, 'file')} added`);
-    await onAdded();
-  };
-
-  return (
-    <>
-      <Button icon={UploadIcon} disabled={pending || !folder} onClick={() => input.current?.click()}>
-        Add files
-      </Button>
-      <input
-        ref={input}
-        type="file"
-        accept=".xml,text/xml"
-        multiple
-        hidden
-        onChange={(event) => {
-          const selected = [...(event.target.files ?? [])];
-          event.target.value = '';
-          if (folder && selected.length > 0) void upload(folder, selected);
-        }}
-      />
-    </>
-  );
-}
-
-/** With all groups shown, files are added after choosing their group. */
-function AddToGroup({ groups, onAdded }: { groups: EconomyGroup[]; onAdded: Reload }) {
-  const [folder, setFolder] = useState('');
-  if (groups.length === 0) return null;
-
-  return (
-    <div className="strip row wrap">
-      <select aria-label="Group to add files to" value={folder} onChange={(event) => setFolder(event.target.value)}>
-        <option value="">Add files to …</option>
-        {groups.map((group) => (
-          <option key={group.folder} value={group.folder}>
-            {group.title}
-          </option>
-        ))}
-      </select>
-      <UploadButton folder={folder || undefined} onAdded={onAdded} />
-    </div>
-  );
-}
-
-interface GroupStripProps {
-  group: EconomyGroup;
-  mods: EconomyGroup[];
-  onChanged: Reload;
-  onMoved: (folder: string) => void;
-}
-
-/** What can be done with the selected group. */
-function GroupStrip({ group, mods, onChanged, onMoved }: GroupStripProps) {
-  const [modId, setModId] = useState('');
-  const { run, pending } = useAction();
-  const confirm = useConfirm();
-  const target = mods.find((mod) => mod.modId === modId);
-
-  const add = async (path: string) => {
-    if (await run(() => api.addShippedFile(group.modId!, path), `${fileName(path)} added`)) await onChanged();
-  };
-
-  const move = async () => {
-    if (!target) return;
-    const confirmed = await confirm({
-      title: `Move all files to ${target.title}?`,
-      message: (
-        <>
-          <code>{group.folder}/</code> → <code>{target.folder}/</code>, registered there in cfgeconomycore.xml.
-        </>
-      ),
-      action: 'Move',
-    });
-    if (!confirmed) return;
-    if (await run(() => api.moveEconomyFolder(group.folder, target.modId!), `Files moved to ${target.title}`)) {
-      await onChanged();
-      onMoved(target.folder);
-    }
-  };
-
-  return (
-    <div className="strip">
-      <div className="row wrap">
-        <span className="grow">
-          <strong>
-            <GroupName group={group} />
-          </strong>{' '}
-          {group.modId && <span className="hint mono">{group.folder}/</span>}
-        </span>
-        {!group.modId && mods.length > 0 && (
-          <>
-            <select aria-label="Mod to move the files to" value={modId} onChange={(event) => setModId(event.target.value)}>
-              <option value="">Move to mod …</option>
-              {mods.map((mod) => (
-                <option key={mod.modId} value={mod.modId!}>
-                  {mod.title}
-                </option>
-              ))}
-            </select>
-            <Button disabled={pending || !target} onClick={() => void move()}>
-              Move
-            </Button>
-          </>
-        )}
-        <UploadButton folder={group.folder} onAdded={onChanged} />
-      </div>
-
-      {group.shipped.length > 0 && (
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>In the Workshop download</th>
-                <th>Loaded as</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {group.shipped.map((file) => (
-                <tr key={file.path}>
-                  <td className="mono">{file.path}</td>
-                  {'type' in file ? (
-                    <>
-                      <td>{file.type}</td>
-                      <td className="actions">
-                        <Button variant="ghost" disabled={pending} onClick={() => void add(file.path)}>
-                          Add
-                        </Button>
-                      </td>
-                    </>
-                  ) : (
-                    <td colSpan={2}>
-                      Merge into <code>{file.mergeInto}</code> by hand
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function FileTable({ files, groups, onChanged }: { files: EconomyFile[]; groups: EconomyGroup[]; onChanged: Reload }) {
-  const { run, pending } = useAction();
-  const confirm = useConfirm();
-  const groupOf = new Map(groups.map((group) => [group.folder, group]));
-
-  const remove = async (file: EconomyFile) => {
-    const confirmed = await confirm({
-      title: 'Remove this economy file?',
-      message: (
-        <>
-          <code>
-            {file.folder}/{file.name}
-          </code>{' '}
-          is deleted and unregistered from cfgeconomycore.xml.
-        </>
-      ),
-      action: 'Remove',
-      danger: true,
-    });
-    if (!confirmed) return;
-    if (await run(() => api.removeEconomyFile(file.folder, file.name), 'File removed')) await onChanged();
-  };
-
-  return (
-    <div className="table-scroll">
-      <table>
-        <thead>
-          <tr>
-            <th>File</th>
-            <th>Group</th>
-            <th>Loaded as</th>
-            <th className="num">Entries</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {files.map((file, index) => (
-            <tr key={`${file.path}-${index}`}>
-              <td className="mono">
-                {file.name} {!file.exists && <span className="tag">missing</span>}
-              </td>
-              <td>
-                <GroupName group={groupOf.get(file.folder)!} />
-              </td>
-              <td>{file.type}</td>
-              <td className="num">{file.entries ?? '–'}</td>
-              <td className="actions">
-                {file.exists && (
-                  <a className="button ghost" href={`#/config/files?path=${encodeURIComponent(file.path)}`}>
-                    Open
-                  </a>
-                )}
-                <Button variant="ghost-danger" disabled={pending} onClick={() => void remove(file)}>
-                  Remove
-                </Button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function Vanilla({ report, onAdded }: { report: VanillaReport; onAdded: Reload }) {
-  const [open, setOpen] = useState(false);
-  const { run, pending } = useAction();
-  const { references, missing } = report;
-
-  const add = async () => {
-    if (await run(() => api.addVanilla(), 'Missing vanilla items added')) await onAdded();
-  };
-
-  const actions = missing.length > 0 && (
-    <>
-      <Button variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? 'Hide' : 'Show'}
-      </Button>
-      <Button icon={PlusIcon} disabled={pending} onClick={() => void add()}>
-        Add
-      </Button>
-    </>
-  );
-
-  return (
-    <Card title="Vanilla items" icon={ChestIcon} actions={actions}>
-      {references.length === 0 ? (
-        <Empty>No stock mission installed</Empty>
-      ) : (
-        <p className="status-line">{missing.length === 0 ? <Badge tone="ok">None missing</Badge> : <Badge tone="warn">{plural(missing.length, 'item')} missing</Badge>}</p>
-      )}
-      {open && missing.length > 0 && (
-        <ul className="names mono">
-          {missing.map((name) => (
-            <li key={name}>{name}</li>
-          ))}
-        </ul>
-      )}
+      icon={ChestIcon}
+      actions={<UploadButton modId={mod.id} onAdded={onChanged} />}
+    >
+      <FileTable folder={mod.folder} files={mod.files} modId={mod.id} shipped={mod.shipped} onChanged={onChanged} />
     </Card>
   );
 }

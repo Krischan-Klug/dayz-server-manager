@@ -1,15 +1,13 @@
-import { lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { formatBytes, messageOf } from '../../../../src/shared/format';
 import type { ConfigFile } from '../../../../src/shared/types';
 import type { EditorHandle } from '../../CodeEditor';
 import { api, ApiError } from '../../api';
-import { Button, Card, Empty, formatBytes, IconButton, Lazy, Loading, RetryBanner } from '../../components';
+import { useAction, useLoad, useNotify } from '../../async';
+import { Button, Card, CodeEditor, Empty, IconButton, Loading, RetryBanner } from '../../components';
 import { useConfirm, useConfirmDiscard, usePrompt } from '../../confirm';
-import { messageOf, useAction, useLoad, useNotify } from '../../hooks';
 import { FileTreeIcon, PlusIcon, SaveIcon } from '../../icons';
 import { useRouteQuery, useUnsaved } from '../../navigation';
-
-// The editor is by far the largest part of the UI, so it loads only when a file is opened.
-const CodeEditor = lazy(() => import('../../CodeEditor'));
 
 /** Folders up to this depth start expanded. */
 const OPEN_DEPTH = 2;
@@ -75,7 +73,7 @@ export function Files() {
   };
 
   return (
-    <div className="files">
+    <div className="files fill">
       <Card title="Files" icon={FileTreeIcon} actions={<IconButton icon={PlusIcon} label="New file" onClick={() => void create()} />}>
         <input type="search" aria-label="Filter files" placeholder="Filter" value={filter} onChange={(event) => setFilter(event.target.value)} />
         {error && <RetryBanner error={error} onRetry={() => void reload()} />}
@@ -229,9 +227,7 @@ function Editor({ file, onChanged, onRemoved }: EditorProps) {
       ) : loaded === undefined ? (
         <Loading />
       ) : (
-        <Lazy>
-          <CodeEditor label={file.path} path={file.path} initial={loaded} handle={editor} onDirty={setDirty} onSave={() => dirty && !pending && void save()} />
-        </Lazy>
+        <CodeEditor label={file.path} path={file.path} initial={loaded} handle={editor} onDirty={setDirty} onSave={() => dirty && !pending && void save()} />
       )}
     </Card>
   );

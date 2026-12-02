@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import type { RestartReason } from '../../../../src/shared/types';
 import { api } from '../../api';
-import { Button, Card, Empty, formatCountdown, formatWhen, NumberInput, numberError } from '../../components';
-import { useAction, useCan, useNow, useRefreshStatus, useStatusOf } from '../../hooks';
+import { useAction, useNow } from '../../async';
+import { Button, Card, Empty, isUp, NumberInput, numberError } from '../../components';
+import { formatCountdown, formatWhen } from '../../format';
 import { RestartIcon } from '../../icons';
-import { isUp } from '../../ServerControls';
+import { useCan } from '../../session';
+import { useRefreshStatus, useStatusOf } from '../../status';
 
 /** What the restart is for, in the words of the in-game warning. */
 function describe(reason: RestartReason): string {

@@ -1,4 +1,5 @@
-import { messageOf } from '../errors.js';
+import { isDeepStrictEqual } from 'node:util';
+import { messageOf } from '../shared/format.js';
 import type { Delivery, Hook, HookEventType, HookInput, HookUpdate } from '../shared/hooks.js';
 import type { EventData } from '../shared/types.js';
 import type { Fetch } from '../steam/workshop.js';
@@ -9,7 +10,7 @@ import type { HookStore, StoredHook } from './store.js';
 /** The live status message is edited at most this often. */
 const STATUS_MS = 60_000;
 
-export interface HooksOptions {
+interface HooksOptions {
   store: HookStore;
   /** The instance's name, for the footer and the payload */
   instance: () => string;
@@ -61,10 +62,12 @@ export class Hooks {
     return this.view(this.options.store.create(input));
   }
 
-  update(id: string, changes: HookUpdate): Hook {
+  /** Left-out fields stay as they are. `changed` says whether anything did change. */
+  update(id: string, changes: HookUpdate): { hook: Hook; changed: boolean } {
+    const before = this.options.store.get(id);
     const hook = this.options.store.update(id, changes);
     this.shown.delete(id);
-    return this.view(hook);
+    return { hook: this.view(hook), changed: !isDeepStrictEqual(before, hook) };
   }
 
   remove(id: string): void {
@@ -82,8 +85,13 @@ export class Hooks {
   emit(type: HookEventType, text: string, data: EventData = {}): void {
     const hooks = this.options.store.list().filter((hook) => hook.enabled && hook.events.includes(type));
     if (hooks.length === 0) return;
+    let instance: string;
+    try {
+      instance = this.options.instance();
+    } catch (error) {
+      return this.options.log(`Hooks not sent for "${text}": ${messageOf(error)}`);
+    }
     const signal: HookSignal = { type, text, at: this.now().toISOString(), data };
-    const instance = this.instance();
     for (const hook of hooks) void this.send(hook, eventRequest(hook, signal, instance));
   }
 
@@ -91,21 +99,20 @@ export class Hooks {
   async test(id: string): Promise<Delivery> {
     const hook = this.options.store.get(id);
     const signal: HookSignal = { type: 'test', text: TEST_TEXT, at: this.now().toISOString(), data: {} };
-    const { ok, detail } = await this.send(hook, eventRequest(hook, signal, this.instance()));
+    const { ok, detail } = await this.send(hook, eventRequest(hook, signal, this.options.instance()));
     return { at: this.now().toISOString(), ok, detail };
   }
 
-  /** Brings every live status message up to date where its content changed. */
+  /** Brings every live status message up to date where its content changed. Never rejects. */
   async updateStatus(): Promise<void> {
-    const hooks = this.options.store.list().filter((hook) => hook.kind === 'discord' && hook.enabled && hook.status);
-    if (hooks.length === 0) return;
-    let embed: object;
     try {
-      embed = statusEmbed(this.options.server());
+      const hooks = this.options.store.list().filter((hook) => hook.kind === 'discord' && hook.enabled && hook.status);
+      if (hooks.length === 0) return;
+      const embed = statusEmbed(this.options.server());
+      await Promise.all(hooks.map((hook) => this.showStatus(hook, embed)));
     } catch (error) {
-      return this.options.log(`Live status not updated: ${messageOf(error)}`);
+      this.options.log(`Live status not updated: ${messageOf(error)}`);
     }
-    await Promise.all(hooks.map((hook) => this.showStatus(hook, embed)));
   }
 
   /** Edits the hook's status message, or creates it when there is none or Discord no longer knows it. */
@@ -141,14 +148,6 @@ export class Hooks {
     if (!sent.ok && this.last.get(hook.id)?.detail !== sent.detail) this.options.log(`Hook "${hook.name}" failed: ${sent.detail}`);
     this.last.set(hook.id, { at: this.now().toISOString(), ok: sent.ok, detail: sent.detail });
     return sent;
-  }
-
-  private instance(): string {
-    try {
-      return this.options.instance();
-    } catch {
-      return '';
-    }
   }
 
   private view({ id, name, kind, url, events, enabled, secret, status }: StoredHook): Hook {

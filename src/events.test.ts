@@ -1,16 +1,16 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { actingAs, unattended } from './actor.js';
 import { EventLog } from './events.js';
-import { EVENT_HISTORY, type EventData, type ServerEvent } from './shared/types.js';
+import { EVENT_HISTORY } from './shared/events.js';
+import { type EventData, type ServerEvent } from './shared/types.js';
+import { tempFile } from './testing.js';
 
-const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-')), 'events.jsonl');
 
 describe('EventLog', () => {
   it('records events to the log and the file, lists newest first and keeps only the newest', () => {
-    const file = tmpFile();
+    const file = tempFile('events.jsonl');
     const logs: string[] = [];
     const heard: [ServerEvent, EventData][] = [];
     let second = 0;
@@ -32,11 +32,21 @@ describe('EventLog', () => {
     const reloaded = new EventLog(file, () => {});
     expect(reloaded.list(EVENT_HISTORY * 2)).toHaveLength(EVENT_HISTORY);
     expect(reloaded.list(1)[0]?.text).toBe(`Backup created: ${EVENT_HISTORY - 1}`);
-    expect(fs.readFileSync(file, 'utf8').trim().split('\n')).toHaveLength(EVENT_HISTORY);
+  });
+
+  it('appends to its file and rewrites it with the kept events once it holds twice as many', () => {
+    const file = tempFile('events.jsonl');
+    const events = new EventLog(file, () => {});
+    const lines = () => fs.readFileSync(file, 'utf8').trim().split('\n').length;
+    for (let i = 0; i < 2 * EVENT_HISTORY; i++) events.record('backup', `Backup created: ${i}`);
+    expect(lines()).toBe(2 * EVENT_HISTORY);
+    events.record('backup', 'Backup created: last');
+    expect(lines()).toBe(EVENT_HISTORY);
+    expect(new EventLog(file, () => {}).list(1)[0]?.text).toBe('Backup created: last');
   });
 
   it('names the user of the work that caused an event, also after awaits and timers, but not the manager\'s own work', async () => {
-    const file = tmpFile();
+    const file = tempFile('events.jsonl');
     const heard: EventData[] = [];
     const events = new EventLog(file, () => {});
     events.subscribe((_, data) => heard.push(data));
@@ -61,7 +71,7 @@ describe('EventLog', () => {
   });
 
   it('lists the newest events of a group, filtered before the limit', () => {
-    const events = new EventLog(tmpFile(), () => {});
+    const events = new EventLog(tempFile('events.jsonl'), () => {});
     events.record('started', 'Server started');
     events.record('changed', 'Changed serverDZ.cfg');
     events.record('crashed', 'Crashed, restarting in 10 s');
@@ -74,14 +84,14 @@ describe('EventLog', () => {
   });
 
   it('leaves out lines of the file it cannot show: broken ones and unknown event types', () => {
-    const file = tmpFile();
+    const file = tempFile('events.jsonl');
     const line = (type: string) => JSON.stringify({ at: '2026-11-01T10:00:00.000Z', type, text: type });
     fs.writeFileSync(file, [line('started'), 'not json', line('gone-in-this-version'), '', line('stopped')].join('\n'));
     expect(new EventLog(file, () => {}).list(10).map((event) => event.type)).toEqual(['stopped', 'started']);
   });
 
   it('keeps the crash report of a crash in the history', () => {
-    const file = tmpFile();
+    const file = tempFile('events.jsonl');
     const events = new EventLog(file, () => {});
     events.record('crashed', 'Crashed, restarting in 10 s', { report: '2026-12-01_10-00-00.md' });
     events.record('crashed', 'Crashed, restarting in 10 s');
@@ -89,7 +99,7 @@ describe('EventLog', () => {
   });
 
   it('never throws: keeps the events in memory, tells the listeners and logs a failing write once', () => {
-    const blocker = tmpFile();
+    const blocker = tempFile('events.jsonl');
     fs.writeFileSync(blocker, '');
     // The history's folder is a file: every write fails.
     const file = path.join(blocker, 'events.jsonl');

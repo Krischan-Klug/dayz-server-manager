@@ -1,14 +1,14 @@
-// The restart plan as pure logic: no clock, no I/O. The runner feeds it the time and the
+// The restart plan as pure logic: no clock, no I/O. `Maintenance` feeds it the time and the
 // server's state and carries out what it returns.
 import { restartMessage } from '../shared/restart.js';
 import type { RestartReason } from '../shared/types.js';
 
 /** A scheduled restart is skipped when the server would have been up for less than this. */
-export const MIN_UPTIME_MS = 30 * 60_000;
+const MIN_UPTIME_MS = 30 * 60_000;
 
 const KIND_ORDER: RestartReason['kind'][] = ['schedule', 'manual', 'game', 'mods'];
 
-export interface Plan {
+interface Plan {
   at: Date;
   reasons: RestartReason[];
 }
@@ -29,7 +29,7 @@ export interface ServerView {
   playersOnline: number | null;
 }
 
-export type PlanAction = { type: 'say'; text: string } | { type: 'restart'; reasons: RestartReason[] };
+type PlanAction = { type: 'say'; text: string } | { type: 'restart'; reasons: RestartReason[] };
 
 /** The next time one of the local `HH:MM` times occurs strictly after `after`. */
 export function nextOccurrence(times: string[], after: Date): Date | null {

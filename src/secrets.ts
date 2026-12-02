@@ -5,7 +5,7 @@ import { writeAtomic } from './atomic.js';
 import { HttpError } from './errors.js';
 import type { Accounts } from './shared/types.js';
 
-/** The accounts the manager keeps in `secrets.json`. Keys it does not know are dropped when it is read. */
+/** The accounts the manager keeps in `secrets.json`. */
 const storedSchema = z.object({
   steamUsername: z.string(),
   steamPassword: z.string(),
@@ -15,7 +15,7 @@ const storedSchema = z.object({
   adminPassword: z.string(),
 });
 
-export type AccountValues = z.infer<typeof storedSchema>;
+type AccountValues = z.infer<typeof storedSchema>;
 
 const EMPTY: AccountValues = { steamUsername: '', steamPassword: '', steamApiKey: '', adminPassword: '' };
 const KEY_LENGTH = 32;

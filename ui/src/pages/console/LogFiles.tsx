@@ -1,8 +1,10 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { formatBytes, messageOf, plural } from '../../../../src/shared/format';
 import { LOG_KINDS, type LogFile, type LogKind, type LogSearch } from '../../../../src/shared/types';
 import { api } from '../../api';
-import { Badge, Button, Card, Empty, formatBytes, formatWhen, IconButton, Loading, plural, RetryBanner } from '../../components';
-import { messageOf, useAction, useLoad } from '../../hooks';
+import { useAction, useLoad } from '../../async';
+import { Badge, Button, ButtonLink, Card, Empty, IconButton, Loading, RetryBanner } from '../../components';
+import { formatWhen } from '../../format';
 import { DownloadIcon, LogFileIcon, RefreshIcon, SearchIcon } from '../../icons';
 
 const KIND_LABELS: Record<LogKind, string> = {
@@ -24,7 +26,7 @@ export function LogFiles() {
   const current = files?.find((file) => file.name === shown);
 
   return (
-    <div className="files">
+    <div className="files fill">
       <Card title="Log files" icon={LogFileIcon} actions={<IconButton icon={RefreshIcon} label="Refresh the list" onClick={() => void reload()} />}>
         {error && <RetryBanner error={error} onRetry={() => void reload()} />}
         <div className="file-list">
@@ -38,7 +40,7 @@ export function LogFiles() {
               return (
                 ofKind.length > 0 && (
                   <section key={kind} className="log-group">
-                    <h3 className="subnav-label">
+                    <h3 className="group-label">
                       {KIND_LABELS[kind]} <span className="count">{ofKind.length}</span>
                     </h3>
                     {ofKind.map((file) => (
@@ -49,7 +51,7 @@ export function LogFiles() {
                         aria-current={file.name === shown ? 'true' : undefined}
                         onClick={() => setSelected(file.name)}
                       >
-                        <span className="log-file-name">{file.name}</span>
+                        <span>{file.name}</span>
                         <span className="log-file-meta">
                           <time dateTime={file.modified}>{formatWhen(file.modified)}</time>
                           <span>{formatBytes(file.size)}</span>
@@ -145,10 +147,9 @@ function Viewer({ file }: { file: LogFile }) {
           <Button variant="ghost" icon={RefreshIcon} onClick={() => void loadEnd()}>
             Refresh
           </Button>
-          <a className="button ghost" href={api.logUrl(file.name)} download>
-            <DownloadIcon />
+          <ButtonLink variant="ghost" icon={DownloadIcon} href={api.logUrl(file.name)} download>
             Download
-          </a>
+          </ButtonLink>
         </>
       }
     >
@@ -175,7 +176,7 @@ function Viewer({ file }: { file: LogFile }) {
       ) : !loaded ? (
         <Loading />
       ) : (
-        <div className="log log-file-view" ref={view}>
+        <div className="log code-box" ref={view}>
           {loaded.start > 0 &&
             (full ? (
               <p className="hint log-more">Earlier lines are in the download.</p>
@@ -204,7 +205,7 @@ function Hits({ search }: { search: LogSearch & { query: string } }) {
           : `${truncated ? 'The first ' : ''}${plural(hits.length, 'line')} with “${query}”`}
       </p>
       {hits.length > 0 && (
-        <ol>
+        <ol className="code-box bare-list">
           {hits.map((hit) => (
             <li key={hit.line}>
               <span className="log-hit-line">{hit.line}</span>

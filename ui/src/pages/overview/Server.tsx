@@ -1,6 +1,8 @@
-import { Card, formatDuration, ServerStatus } from '../../components';
-import { useReachable, useStatus } from '../../hooks';
+import { formatDuration } from '../../../../src/shared/format';
+import { useNow } from '../../async';
+import { Card, ServerStatus } from '../../components';
 import { ServerIcon } from '../../icons';
+import { useReachable, useStatus } from '../../status';
 
 /** The facts about the server; its actions are in the page header. */
 export function ServerCard() {
@@ -18,7 +20,7 @@ export function ServerCard() {
         </div>
         <div>
           <dt>Uptime</dt>
-          <dd>{status?.startedAt ? formatDuration(status.startedAt) : '–'}</dd>
+          <dd>{status?.startedAt ? <Uptime since={status.startedAt} /> : '–'}</dd>
         </div>
         <div>
           <dt>Players</dt>
@@ -33,4 +35,9 @@ export function ServerCard() {
       </dl>
     </Card>
   );
+}
+
+/** Ticks on its own: the status, and so the card, does not change while the server just runs. */
+function Uptime({ since }: { since: string }) {
+  return <>{formatDuration(useNow(30_000) - Date.parse(since))}</>;
 }

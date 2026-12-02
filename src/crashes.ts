@@ -1,16 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { HttpError, messageOf } from './errors.js';
-import type { HostExit } from './server/host.js';
-import type { Origin } from './shared/types.js';
+import { writeAtomic } from './atomic.js';
+import { HttpError } from './errors.js';
+import { CLOCK_SLACK_MS, logKind, READ_FLAGS, wholeLines } from './logfiles.js';
+import type { GameExit } from './server/runner.js';
+import { fileStamp, formatDuration, messageOf } from './shared/format.js';
+import type { LogKind, Origin } from './shared/types.js';
 
 const KEEP = 10;
 const LOG_LINES = 300;
 /** Enough of a log's end for its last lines, without reading a huge file whole */
 const TAIL_BYTES = 1024 * 1024;
 const NAME = /^[\w-]+\.md$/;
+const DUMP = /\.mdmp$/i;
 
-export interface CrashReportsOptions {
+interface CrashReportsOptions {
   dir: string;
   /** The game's profiles/ folder: server log, crash log and dumps */
   profilesDir: string;
@@ -19,18 +23,16 @@ export interface CrashReportsOptions {
   log: (text: string) => void;
 }
 
-/** The last `count` lines of a file. */
+/** The last `count` lines of a log. A link planted in its place is not followed. */
 function tail(file: string, count: number): string {
-  const handle = fs.openSync(file, 'r');
+  const handle = fs.openSync(file, READ_FLAGS);
   try {
-    const size = fs.fstatSync(handle).size;
-    const length = Math.min(size, TAIL_BYTES);
-    const buffer = Buffer.alloc(length);
-    fs.readSync(handle, buffer, 0, length, size - length);
-    const lines = buffer.toString('utf8').split(/\r?\n/);
-    if (lines.at(-1) === '') lines.pop();
-    // A cut-off first line is dropped unless the whole file was read.
-    return lines.slice(length < size ? 1 : 0).slice(-count).join('\n');
+    const { size } = fs.fstatSync(handle);
+    // One byte more in front tells whether the range starts at the beginning of a line.
+    const from = Math.max(0, size - TAIL_BYTES - 1);
+    const buffer = Buffer.alloc(size - from);
+    const read = fs.readSync(handle, buffer, 0, buffer.length, from);
+    return wholeLines(buffer.subarray(0, read), from).lines.slice(-count).join('\n');
   } finally {
     fs.closeSync(handle);
   }
@@ -43,15 +45,7 @@ function codeBlock(text: string): string {
   return `${fence}text\n${text}\n${fence}`;
 }
 
-function duration(ms: number): string {
-  const seconds = Math.max(0, Math.round(ms / 1000));
-  const [hours, minutes] = [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60)];
-  if (hours > 0) return `${hours} h ${minutes} min`;
-  if (minutes > 0) return `${minutes} min ${seconds % 60} s`;
-  return `${seconds} s`;
-}
-
-const exitText = ({ code, signal }: HostExit) => (signal ? `signal ${signal}` : `code ${code}`);
+const exitText = ({ code, signal }: GameExit) => (signal ? `signal ${signal}` : `code ${code}`);
 
 /**
  * Crash reports: one Markdown file per unexpected exit of the game, the newest ten kept. A report
@@ -66,13 +60,13 @@ export class CrashReports {
    * file name, for the crash event. Never throws: it runs in the crash recovery, which a failing
    * report must not stop.
    */
-  record(startedAt: string, exit: HostExit): string | undefined {
+  record(startedAt: string, exit: GameExit): string | undefined {
     try {
       fs.mkdirSync(this.options.dir, { recursive: true });
-      const base = new Date(exit.at).toLocaleString('sv-SE').replace(' ', '_').replaceAll(':', '-');
+      const base = fileStamp(new Date(exit.at));
       let name = `${base}.md`;
       for (let count = 2; fs.existsSync(path.join(this.options.dir, name)); count++) name = `${base}-${count}.md`;
-      fs.writeFileSync(path.join(this.options.dir, name), this.render(startedAt, exit));
+      writeAtomic(path.join(this.options.dir, name), this.render(startedAt, exit));
       this.prune();
       this.options.log(`Crash report written: ${name}`);
       return name;
@@ -110,33 +104,33 @@ export class CrashReports {
     for (const { name } of this.files().slice(KEEP)) fs.rmSync(path.join(this.options.dir, name), { force: true });
   }
 
-  /** Files in profiles/ matching `pattern` that were written during the run, newest first. */
-  private written(pattern: RegExp, since: number): string[] {
+  /** Files directly in profiles/ that `matches` accepts and that were written during the run, newest first. */
+  private written(matches: (name: string) => boolean, since: number): string[] {
     const dir = this.options.profilesDir;
     if (!fs.existsSync(dir)) return [];
     return fs
       .readdirSync(dir, { withFileTypes: true })
-      .filter((entry) => entry.isFile() && pattern.test(entry.name))
+      .filter((entry) => entry.isFile() && matches(entry.name))
       .map((entry) => ({ name: entry.name, mtimeMs: fs.statSync(path.join(dir, entry.name)).mtimeMs }))
-      // A second of slack for file systems that round modification times.
-      .filter((file) => file.mtimeMs >= since - 1000)
+      .filter((file) => file.mtimeMs >= since - CLOCK_SLACK_MS)
       .sort((a, b) => b.mtimeMs - a.mtimeMs)
       .map((file) => file.name);
   }
 
-  private render(startedAt: string, exit: HostExit): string {
+  private render(startedAt: string, exit: GameExit): string {
     const since = Date.parse(startedAt);
     const origin = this.options.origin();
-    const [serverLog] = this.written(/\.rpt$/i, since);
-    const [crashLog] = this.written(/^crash.*\.log$/i, since);
-    const dumps = this.written(/\.mdmp$/i, since);
+    const kind = (wanted: LogKind) => (name: string) => logKind(`profiles/${name}`) === wanted;
+    const [serverLog] = this.written(kind('rpt'), since);
+    const [crashLog] = this.written(kind('crash'), since);
+    const dumps = this.written((name) => DUMP.test(name), since);
     const file = (name: string) => path.join(this.options.profilesDir, name);
 
     return [
       '# Crash report',
       '',
       `- Time: ${exit.at}`,
-      `- Uptime: ${duration(Date.parse(exit.at) - since)}`,
+      `- Uptime: ${formatDuration(Date.parse(exit.at) - since)}`,
       `- Exit: ${exitText(exit)}`,
       `- Started: ${startedAt}`,
       `- Instance: ${origin.instance}`,
