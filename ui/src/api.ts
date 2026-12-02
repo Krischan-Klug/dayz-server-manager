@@ -43,7 +43,7 @@ import type {
   WorkshopItem,
   WorkshopSearch,
 } from '../../src/shared/types';
-import type { Delivery, Hook, HookInput, HookUpdate } from '../../src/shared/hooks';
+import type { Delivery, EventGroup, Hook, HookInput, HookUpdate } from '../../src/shared/hooks';
 
 export const UNAUTHORIZED_EVENT = 'dzm:unauthorized';
 
@@ -116,7 +116,8 @@ export const api = {
   cancelRestart: () => request('DELETE', '/restart/plan'),
   checkUpdates: () => request<UpdateState>('POST', '/updates/check'),
   applyUpdates: () => request<UpdateState>('POST', '/updates/apply'),
-  events: (limit: number) => request<ServerEvent[]>('GET', `/events?limit=${limit}`),
+  /** The newest events, of one group or of all */
+  events: (limit: number, group?: EventGroup) => request<ServerEvent[]>('GET', `/events?limit=${limit}${group ? `&group=${group}` : ''}`),
   rcon: (command: string) => request<{ response: string }>('POST', '/rcon', { command }),
   metrics: (range: MetricRange) => request<Metrics>('GET', `/metrics?range=${range}`),
 

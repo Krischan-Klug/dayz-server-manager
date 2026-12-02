@@ -60,6 +60,26 @@ describe('EventLog', () => {
     expect(new EventLog(file, () => {}).list(1)[0]).not.toHaveProperty('by');
   });
 
+  it('lists the newest events of a group, filtered before the limit', () => {
+    const events = new EventLog(tmpFile(), () => {});
+    events.record('started', 'Server started');
+    events.record('changed', 'Changed serverDZ.cfg');
+    events.record('crashed', 'Crashed, restarting in 10 s');
+    for (let i = 0; i < 5; i++) events.record('backup', `Backup created: ${i}`);
+
+    expect(events.list(2, 'Server').map((event) => event.type)).toEqual(['crashed', 'started']);
+    expect(events.list(10, 'Config').map((event) => event.text)).toEqual(['Changed serverDZ.cfg']);
+    expect(events.list(10, 'Players')).toEqual([]);
+    expect(events.list(2).map((event) => event.type)).toEqual(['backup', 'backup']);
+  });
+
+  it('leaves out lines of the file it cannot show: broken ones and unknown event types', () => {
+    const file = tmpFile();
+    const line = (type: string) => JSON.stringify({ at: '2026-11-01T10:00:00.000Z', type, text: type });
+    fs.writeFileSync(file, [line('started'), 'not json', line('gone-in-this-version'), '', line('stopped')].join('\n'));
+    expect(new EventLog(file, () => {}).list(10).map((event) => event.type)).toEqual(['stopped', 'started']);
+  });
+
   it('keeps the crash report of a crash in the history', () => {
     const file = tmpFile();
     const events = new EventLog(file, () => {});

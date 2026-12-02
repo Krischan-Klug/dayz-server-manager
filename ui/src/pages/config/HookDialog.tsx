@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from 'react';
-import { eventsOf, HOOK_EVENT_INFO, HOOK_EVENTS, HOOK_GROUPS, HOOK_KINDS, type Hook, type HookEventType, type HookGroup, type HookKind } from '../../../../src/shared/hooks';
+import { EVENT_GROUPS, EVENT_INFO, eventsOf, HOOK_EVENTS, HOOK_KINDS, type EventGroup, type Hook, type HookEventType, type HookKind } from '../../../../src/shared/hooks';
 import { api } from '../../api';
 import { Button, Check, Chip, Field, Help, IconButton, Toggle } from '../../components';
 import { Dialog } from '../../confirm';
@@ -136,7 +136,7 @@ function countOf(types: readonly HookEventType[], events: HookEventType[]) {
 
 /** The events of a hook: everything at once, a group at once, or single events of an opened group. */
 function EventPicker({ events, onChange }: { events: HookEventType[]; onChange: (events: HookEventType[]) => void }) {
-  const [open, setOpen] = useState<HookGroup>();
+  const [open, setOpen] = useState<EventGroup>();
   const labelId = useId();
   const total = countOf(HOOK_EVENTS, events);
 
@@ -152,7 +152,7 @@ function EventPicker({ events, onChange }: { events: HookEventType[]; onChange: 
       <div className="hook-event-row">
         <Check label={<strong>All events</strong>} checked={total.all} indeterminate={total.some} onChange={(on) => set(HOOK_EVENTS, on)} />
       </div>
-      {HOOK_GROUPS.map((group) => {
+      {EVENT_GROUPS.map((group) => {
         const types = eventsOf(group);
         const { all, some, text } = countOf(types, events);
         const expanded = open === group;
@@ -170,7 +170,7 @@ function EventPicker({ events, onChange }: { events: HookEventType[]; onChange: 
             {expanded && (
               <fieldset className="checks hook-event-list" aria-label={`${group} events`}>
                 {types.map((type) => (
-                  <Check key={type} label={HOOK_EVENT_INFO[type].label} checked={events.includes(type)} onChange={(on) => set([type], on)} />
+                  <Check key={type} label={EVENT_INFO[type].label} checked={events.includes(type)} onChange={(on) => set([type], on)} />
                 ))}
               </fieldset>
             )}

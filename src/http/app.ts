@@ -21,6 +21,7 @@ import type { Metrics } from '../metrics.js';
 import type { Packages } from '../packages.js';
 import type { SecretStore } from '../secrets.js';
 import type { ServerController } from '../server/controller.js';
+import { EVENT_GROUPS } from '../shared/hooks.js';
 import {
   BACKUP_PARTS,
   EVENT_HISTORY,
@@ -206,9 +207,11 @@ export function buildApp(options: AppOptions): FastifyInstance {
   app.post('/api/updates/apply', server, async () => maintenance.applyUpdates());
 
   app.get('/api/events', view, async (request) => {
-    const { limit } = z.object({ limit: z.coerce.number().int().min(1).max(EVENT_HISTORY).default(50) }).parse(request.query);
+    const { limit, group } = z
+      .object({ limit: z.coerce.number().int().min(1).max(EVENT_HISTORY).default(50), group: z.enum(EVENT_GROUPS).optional() })
+      .parse(request.query);
     // A crash keeps its report only while the report is kept.
-    return events.list(limit).map(({ report, ...event }) => (report && crashes.has(report) ? { ...event, report } : event));
+    return events.list(limit, group).map(({ report, ...event }) => (report && crashes.has(report) ? { ...event, report } : event));
   });
 
   hookRoutes(app, options.hooks, record);

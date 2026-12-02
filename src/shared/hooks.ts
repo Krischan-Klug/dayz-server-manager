@@ -1,4 +1,5 @@
-// What hooks can send and how the UI groups it, shared by the manager and the UI.
+// What hooks can send, and the group and severity of every event for the history and the hooks,
+// shared by the manager and the UI.
 import { EVENT_TYPES } from './types.js';
 
 /** Signals hooks can subscribe to that are not kept in the event history. */
@@ -12,21 +13,22 @@ export const HOOK_KINDS = ['discord', 'webhook'] as const;
 /** `discord`: an embed through a Discord webhook; `webhook`: plain JSON to any URL. */
 export type HookKind = (typeof HOOK_KINDS)[number];
 
-/** Colour of a Discord embed: `good` green, `warning` amber, `failure` red. */
+/** Colour of an event in the history and of a Discord embed: `good` green, `warning` amber, `failure` red. */
 export type Severity = 'neutral' | 'good' | 'warning' | 'failure';
 
-export const HOOK_GROUPS = ['Server', 'Updates', 'Data', 'Players', 'Config', 'System'] as const;
-export type HookGroup = (typeof HOOK_GROUPS)[number];
+/** Categories of events: the tag in the history and its filter, and the sections of a hook's events. */
+export const EVENT_GROUPS = ['Server', 'Updates', 'Data', 'Players', 'Config', 'System'] as const;
+export type EventGroup = (typeof EVENT_GROUPS)[number];
 
 interface EventInfo {
-  group: HookGroup;
+  group: EventGroup;
   /** Short, for checkboxes and the title of a Discord embed */
   label: string;
   severity: Severity;
 }
 
 /** Every event once: its group, label and severity. */
-export const HOOK_EVENT_INFO: Record<HookEventType, EventInfo> = {
+export const EVENT_INFO: Record<HookEventType, EventInfo> = {
   started: { group: 'Server', label: 'Server started', severity: 'good' },
   stopped: { group: 'Server', label: 'Server stopped', severity: 'neutral' },
   restarted: { group: 'Server', label: 'Server restarted', severity: 'good' },
@@ -39,7 +41,7 @@ export const HOOK_EVENT_INFO: Record<HookEventType, EventInfo> = {
   'update-failed': { group: 'Updates', label: 'Update failed', severity: 'failure' },
   backup: { group: 'Data', label: 'Backup created', severity: 'neutral' },
   restored: { group: 'Data', label: 'Backup restored', severity: 'warning' },
-  imported: { group: 'Data', label: 'Config imported', severity: 'warning' },
+  imported: { group: 'Data', label: 'Config imported', severity: 'neutral' },
   wiped: { group: 'Data', label: 'World wiped', severity: 'warning' },
   kicked: { group: 'Players', label: 'Player kicked', severity: 'warning' },
   banned: { group: 'Players', label: 'Player banned', severity: 'warning' },
@@ -52,7 +54,7 @@ export const HOOK_EVENT_INFO: Record<HookEventType, EventInfo> = {
 };
 
 /** The events of a group, in the order of `HOOK_EVENTS`. */
-export const eventsOf = (group: HookGroup): HookEventType[] => HOOK_EVENTS.filter((type) => HOOK_EVENT_INFO[type].group === group);
+export const eventsOf = (group: EventGroup): HookEventType[] => HOOK_EVENTS.filter((type) => EVENT_INFO[type].group === group);
 
 /** The outcome of the last request a hook sent. */
 export interface Delivery {

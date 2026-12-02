@@ -1212,18 +1212,52 @@ td.actions > * + * {
   gap: var(--space-3);
 }
 
-.events li {
-  display: grid;
-  grid-template-columns: minmax(70px, auto) auto 1fr;
-  align-items: center;
-  gap: var(--space-3);
+/* The event history by day. Each day is one grid whose rows share its columns, so the tags and
+   sentences line up: clock time, tag of a fixed width, sentence, user. */
+.event-day {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  padding: var(--space-2) 0 var(--space-1);
+  color: var(--muted);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  background: var(--panel);
 }
 
-.events time {
+.events {
+  display: grid;
+  grid-template-columns: auto 6.5em minmax(0, 1fr) auto;
+  column-gap: var(--space-3);
+}
+
+.events li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  row-gap: var(--space-1);
+}
+
+.events time,
+.event-by {
   color: var(--muted);
   font-size: var(--fs-label);
   white-space: nowrap;
+}
+
+.events time {
   font-variant-numeric: tabular-nums;
+}
+
+.event-by {
+  text-align: right;
+}
+
+/* The actions of a crash go below its sentence. */
+.event-actions {
+  grid-column: 3 / -1;
 }
 
 /* Label and value pairs, two per row. */
@@ -1381,10 +1415,6 @@ summary {
 .scroll-list .show-more {
   width: 100%;
   margin-top: var(--space-1);
-}
-
-.events li.with-actions {
-  grid-template-columns: minmax(70px, auto) auto 1fr auto;
 }
 
 /* A badge that opens what it counts. */
@@ -2068,13 +2098,17 @@ summary {
     grid-column: 2;
   }
 
-  /* Row actions go below the text. */
-  .events li.with-actions {
-    grid-template-columns: minmax(70px, auto) auto 1fr;
-    row-gap: var(--space-1);
+  /* The user goes below the sentence. */
+  .events {
+    grid-template-columns: auto 6.5em minmax(0, 1fr);
   }
 
-  .events li.with-actions > .row {
+  .event-by {
     grid-column: 3;
+    text-align: left;
+  }
+
+  .event-by:empty {
+    display: none;
   }
 }

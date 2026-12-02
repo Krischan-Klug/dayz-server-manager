@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { eventsOf, HOOK_EVENT_INFO, HOOK_EVENTS, HOOK_GROUPS, type Delivery, type Hook, type HookEventType } from '../../../../src/shared/hooks';
+import { EVENT_GROUPS, EVENT_INFO, eventsOf, HOOK_EVENTS, type Delivery, type Hook, type HookEventType } from '../../../../src/shared/hooks';
 import { api } from '../../api';
 import { Badge, Button, Card, Empty, formatWhen, Help, Loading, RetryBanner, Toggle } from '../../components';
 import { useConfirm } from '../../confirm';
@@ -16,10 +16,10 @@ const SUMMARY_NAMES = 2;
 function summarize(events: HookEventType[]): string {
   if (events.length === 0) return 'No events';
   if (HOOK_EVENTS.every((type) => events.includes(type))) return 'All events';
-  const names = HOOK_GROUPS.flatMap((group) => {
+  const names = EVENT_GROUPS.flatMap((group) => {
     const types = eventsOf(group);
     const chosen = types.filter((type) => events.includes(type));
-    return chosen.length === types.length ? [group] : chosen.map((type) => HOOK_EVENT_INFO[type].label);
+    return chosen.length === types.length ? [group] : chosen.map((type) => EVENT_INFO[type].label);
   });
   if (names.length <= SUMMARY_NAMES + 1) return names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
   return `${names.slice(0, SUMMARY_NAMES).join(', ')} and ${names.length - SUMMARY_NAMES} more`;
@@ -92,7 +92,7 @@ export function Hooks() {
                       </span>
                     </div>
                   </td>
-                  <td title={hook.events.map((type) => HOOK_EVENT_INFO[type].label).join(', ')}>{summarize(hook.events)}</td>
+                  <td title={hook.events.map((type) => EVENT_INFO[type].label).join(', ')}>{summarize(hook.events)}</td>
                   <td>
                     <LastDelivery last={hook.last} />
                   </td>

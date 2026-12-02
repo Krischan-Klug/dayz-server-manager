@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { actor } from './actor.js';
 import { messageOf } from './errors.js';
-import { EVENT_HISTORY, type EventData, type EventType, type ServerEvent } from './shared/types.js';
+import { EVENT_INFO, type EventGroup } from './shared/hooks.js';
+import { EVENT_HISTORY, EVENT_TYPES, type EventData, type EventType, type ServerEvent } from './shared/types.js';
 
 /**
  * Records an event: one sentence for the event history and the manager log alike. `data` goes to
@@ -38,7 +39,9 @@ export class EventLog {
           .split('\n')
           .flatMap((line) => {
             try {
-              return line.trim() ? [JSON.parse(line) as ServerEvent] : [];
+              const event = JSON.parse(line) as ServerEvent;
+              // A line this version cannot show, such as an event type of another version, is left out.
+              return EVENT_TYPES.includes(event.type) ? [event] : [];
             } catch {
               return [];
             }
@@ -66,9 +69,10 @@ export class EventLog {
     }
   };
 
-  /** Newest first. */
-  list(limit: number): ServerEvent[] {
-    return this.entries.slice(-limit).reverse();
+  /** Newest first; with a group, the newest of that group. */
+  list(limit: number, group?: EventGroup): ServerEvent[] {
+    const entries = group ? this.entries.filter((event) => EVENT_INFO[event.type].group === group) : this.entries;
+    return entries.slice(-limit).reverse();
   }
 
   subscribe(listener: Listener): () => void {

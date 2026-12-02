@@ -485,9 +485,18 @@ export function formatCountdown(to: string, now: number): string {
   return `${minutes}:${String(seconds % 60).padStart(2, '0')} min`;
 }
 
-const formatTime = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+export const formatTime = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 
 export const formatDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium' });
+
+/** "Today", "Yesterday" or the date: the heading of a day in a list by day. */
+export function formatDay(iso: string): string {
+  const day = new Date(iso).toDateString();
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (day === new Date().toDateString()) return 'Today';
+  return day === yesterday.toDateString() ? 'Yesterday' : formatDate(iso);
+}
 
 export const formatDateTime = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 

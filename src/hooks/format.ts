@@ -1,6 +1,6 @@
 // What hooks send: Discord embeds, the JSON of plain webhooks and its signature. No I/O.
 import { createHmac } from 'node:crypto';
-import { HOOK_EVENT_INFO, type HookEventType, type Severity } from '../shared/hooks.js';
+import { EVENT_INFO, type HookEventType, type Severity } from '../shared/hooks.js';
 import { reasonText } from '../shared/restart.js';
 import type { EventData, RestartPlan, ServerState } from '../shared/types.js';
 import type { StoredHook } from './store.js';
@@ -47,7 +47,7 @@ const STATES: Record<ServerState, { label: string; severity: Severity }> = {
 /** Discord's limits: title 256, description 4096, field value 1024 characters. */
 const cut = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
 
-const infoOf = (type: HookSignal['type']) => (type === 'test' ? { label: 'Test', severity: 'neutral' as const } : HOOK_EVENT_INFO[type]);
+const infoOf = (type: HookSignal['type']) => (type === 'test' ? { label: 'Test', severity: 'neutral' as const } : EVENT_INFO[type]);
 
 /** `sha256=<hex>`: HMAC-SHA256 of the raw body with the hook's secret. */
 export const signature = (body: string, secret: string) => `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
