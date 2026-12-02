@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { InstanceConfig } from '../../../../src/shared/types';
+import type { ContentConfig, InstanceConfig } from '../../../../src/shared/types';
 import { useAction, useConfig } from '../../hooks';
 
 export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -7,11 +7,12 @@ export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.strin
 /** The problems of a form by field; a field without one is fine. */
 export type Problems<F> = Partial<Record<keyof F, string | undefined>>;
 
-export interface FormSpec<F extends object> {
+/** A form over part of the instance settings (`C` = `InstanceConfig`) or of the content. */
+export interface FormSpec<F extends object, C = InstanceConfig> {
   /** The form's fields from the saved settings. Numbers are text, so half-typed values stay as typed. */
-  read: (instance: InstanceConfig) => F;
+  read: (saved: C) => F;
   /** The settings with the form applied; only called without problems */
-  write: (form: F, instance: InstanceConfig) => InstanceConfig;
+  write: (form: F, saved: C) => C;
   problems?: (form: F) => Problems<F>;
 }
 
@@ -25,14 +26,25 @@ export function rebase<F extends object>(draft: F, base: F, saved: F): F {
   return next;
 }
 
-/**
- * A form over part of the instance settings. It saves on top of the shared config, so the fields
- * of other sections are never written back from an old copy.
- */
+/** A form over part of the instance settings. */
 export function useInstanceForm<F extends object>(spec: FormSpec<F>) {
   const { config, saveInstance } = useConfig();
+  return useConfigForm(spec, config?.instance, saveInstance);
+}
+
+/** A form over part of the content. */
+export function useContentForm<F extends object>(spec: FormSpec<F, ContentConfig>) {
+  const { config, saveContent } = useConfig();
+  return useConfigForm(spec, config?.content, saveContent);
+}
+
+/**
+ * A form over part of the config. It saves on top of the shared config, so the fields of other
+ * sections are never written back from an old copy. `save` resolves to whether it saved.
+ */
+function useConfigForm<F extends object, C>(spec: FormSpec<F, C>, config: C | undefined, saveConfig: (next: C) => Promise<void>) {
   const { run, pending } = useAction();
-  const saved = config && spec.read(config.instance);
+  const saved = config && spec.read(config);
   /** The draft and the saved values it started from */
   const [state, setState] = useState<{ base: F; draft: F }>();
   const latest = useRef(saved);
@@ -53,14 +65,14 @@ export function useInstanceForm<F extends object>(spec: FormSpec<F>) {
   const patch = useCallback((changes: Partial<F>) => setState((current) => current && { ...current, draft: { ...current.draft, ...changes } }), []);
   const discard = useCallback(() => setState((current) => current && { ...current, draft: current.base }), []);
 
-  const save = async () => {
-    if (!config || !draft || invalid) return;
-    const instance = spec.write(draft, config.instance);
-    if (await run(() => saveInstance(instance), 'Saved')) {
-      const written = spec.read(instance);
-      setState({ base: written, draft: written });
-    }
+  const save = async (): Promise<boolean> => {
+    if (!config || !draft || invalid) return false;
+    const next = spec.write(draft, config);
+    if (!(await run(() => saveConfig(next), 'Saved'))) return false;
+    const written = spec.read(next);
+    setState({ base: written, draft: written });
+    return true;
   };
 
-  return { draft, problems, invalid, dirty, pending, patch, discard, save: () => void save() };
+  return { draft, problems, invalid, dirty, pending, patch, discard, save };
 }

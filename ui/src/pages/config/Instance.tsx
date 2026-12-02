@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { DEFAULT_INSTANCE } from '../../../../src/config/defaults';
+import { hasFlag, withFlag } from '../../../../src/shared/launch';
 import { restartMessage } from '../../../../src/shared/restart';
 import { Button, Card, Chip, Field, Fields, FormSection, IconButton, Loading, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
-import { BackupsIcon, DownloadIcon, PlusIcon, RestartIcon, TrashIcon } from '../../icons';
+import { BackupsIcon, DownloadIcon, LiveIcon, PlusIcon, RestartIcon, TrashIcon } from '../../icons';
 import { useInstanceForm, type FormSpec } from './form';
+import { Logging } from './Logging';
 
 const LOADING = (
   <Card>
@@ -53,6 +55,15 @@ function nextTime(times: string[]): string {
 }
 
 export function Restarts() {
+  return (
+    <div className="stack">
+      <RestartTimes />
+      <Recovery />
+    </div>
+  );
+}
+
+function RestartTimes() {
   const form = useInstanceForm(RESTART);
   const [other, setOther] = useState('');
   const { draft, problems, patch } = form;
@@ -157,6 +168,38 @@ export function Restarts() {
   );
 }
 
+const FREEZE_CHECK = '-freezecheck';
+
+const RECOVERY: FormSpec<{ freezeCheck: boolean }> = {
+  read: ({ launchArgs }) => ({ freezeCheck: hasFlag(launchArgs, FREEZE_CHECK) }),
+  write: (form, instance) => ({ ...instance, launchArgs: withFlag(instance.launchArgs, FREEZE_CHECK, form.freezeCheck) }),
+};
+
+function Recovery() {
+  const form = useInstanceForm(RECOVERY);
+  if (!form.draft) return LOADING;
+
+  return (
+    <SettingsForm
+      title="Recovery"
+      icon={LiveIcon}
+      className="settings"
+      dirty={form.dirty}
+      invalid={form.invalid}
+      pending={form.pending}
+      onSave={form.save}
+      onDiscard={form.discard}
+    >
+      <FormSection
+        title="Frozen server"
+        help="The game ends itself when it freezes, and the manager starts it again. Otherwise a frozen server stays frozen and only shows as Not responding."
+      >
+        <Toggle label="Restart a frozen server" checked={form.draft.freezeCheck} onChange={(freezeCheck) => form.patch({ freezeCheck })} />
+      </FormSection>
+    </SettingsForm>
+  );
+}
+
 // --- Updates -------------------------------------------------------------------
 
 interface UpdateForm {
@@ -243,6 +286,15 @@ const BACKUPS: FormSpec<BackupForm> = {
 };
 
 export function BackupsAndLogs() {
+  return (
+    <div className="stack">
+      <BackupsAndLogFiles />
+      <Logging />
+    </div>
+  );
+}
+
+function BackupsAndLogFiles() {
   const form = useInstanceForm(BACKUPS);
   const { draft, problems, patch } = form;
   if (!draft) return LOADING;

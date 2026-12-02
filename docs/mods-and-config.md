@@ -33,7 +33,12 @@ Without a key, add required mods by hand.
 - **Mission**: a folder inside `mpmissions/`.
 - **serverDZ.cfg**: the entries as text, one `key = value;` per line. The manager writes
   `hostname`, `password`, `passwordAdmin`, `maxPlayers`, `steamQueryPort` and the mission from
-  other settings, so these cannot be set here. Comments and an entry set twice are refused.
+  other settings, so these cannot be set here. Comments and an entry set twice are refused. The
+  logging entries also have switches, see [Logging](server.md#logging).
+- **Server FPS limit** (launch argument `-limitFPS=<n>`, 1 to 200, default 200, empty for none):
+  a ceiling for the server's frame rate. Without it an empty server renders thousands of frames
+  per second and keeps one to two CPU cores busy. Under load a server runs far below 200, so the
+  default costs players nothing. It takes effect at the next start.
 - Name, max players, join password and **Start automatically** (start the server when the manager
   comes up and finds it stopped) belong to the instance, not the content, see
   [Architecture](architecture.md#instance-and-content).
@@ -99,4 +104,9 @@ manager log) and on request from the Activity card. It reports:
   `cfglimitsdefinitionuser.xml` do not define; the game ignores them.
 - A shutdown message in `db/messages.xml`, which would stop the server next to the planned
   restarts.
+- Economy debug logs set to `true` in the `<defaults>` of `cfgeconomycore.xml` (`log_ce_loop`,
+  `log_ce_dynamicevent`, `log_ce_vehicle`, `log_ce_lootspawn`, `log_ce_lootcleanup`,
+  `log_ce_lootrespawn`, `log_ce_statistics`, `log_ce_zombie`, `log_ce_animal`,
+  `log_storageinfo`); they fill the server log quickly. `log_hivewarning` and
+  `log_missionfilewarning` are warnings, on by default, and not reported.
 - Mods that load before a mod they require, or require one that is not in the mod list.

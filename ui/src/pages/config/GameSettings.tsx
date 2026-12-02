@@ -1,5 +1,6 @@
 import { lazy, useEffect, useRef, useState } from 'react';
 import { DEFAULT_INSTANCE } from '../../../../src/config/defaults';
+import { argValue, withArgValue } from '../../../../src/shared/launch';
 import { MAX_PLAYERS, parseSettings, renderSettings } from '../../../../src/shared/settings';
 import type { EditorHandle } from '../../CodeEditor';
 import { api } from '../../api';
@@ -16,12 +17,35 @@ interface ServerForm {
   maxPlayers: string;
   password: string;
   autoStart: boolean;
+  /** Empty for no limit */
+  fpsLimit: string;
 }
 
+const FPS_LIMIT = '-limitFPS';
+/** The highest frame limit the game takes */
+const MAX_FPS = 200;
+
 const SERVER: FormSpec<ServerForm> = {
-  read: ({ name, maxPlayers, password, autoStart }) => ({ name, maxPlayers: String(maxPlayers), password, autoStart }),
-  write: (form, instance) => ({ ...instance, name: form.name.trim(), maxPlayers: Number(form.maxPlayers), password: form.password, autoStart: form.autoStart }),
-  problems: (form) => ({ name: form.name.trim() ? undefined : 'Required', maxPlayers: numberError(form.maxPlayers, 1, MAX_PLAYERS) }),
+  read: ({ name, maxPlayers, password, autoStart, launchArgs }) => ({
+    name,
+    maxPlayers: String(maxPlayers),
+    password,
+    autoStart,
+    fpsLimit: argValue(launchArgs, FPS_LIMIT) ?? '',
+  }),
+  write: (form, instance) => ({
+    ...instance,
+    name: form.name.trim(),
+    maxPlayers: Number(form.maxPlayers),
+    password: form.password,
+    autoStart: form.autoStart,
+    launchArgs: withArgValue(instance.launchArgs, FPS_LIMIT, form.fpsLimit.trim() ? Number(form.fpsLimit) : undefined),
+  }),
+  problems: (form) => ({
+    name: form.name.trim() ? undefined : 'Required',
+    maxPlayers: numberError(form.maxPlayers, 1, MAX_PLAYERS),
+    fpsLimit: form.fpsLimit.trim() ? numberError(form.fpsLimit, 1, MAX_FPS) : undefined,
+  }),
 };
 
 /**
@@ -82,7 +106,7 @@ export function GameSettings() {
       snapshot?.saved();
       setMission({ base: mission.draft, draft: mission.draft });
     }
-    if (server.dirty) server.save();
+    if (server.dirty) await server.save();
   };
 
   const discard = () => {
@@ -126,6 +150,17 @@ export function GameSettings() {
         />
       </FormSection>
 
+      <FormSection title="Performance">
+        <Field
+          label="Server FPS limit"
+          help="A ceiling only: under load a server runs far below it. Empty means no limit: an empty server then renders thousands of frames per second and keeps a CPU core busy."
+          error={problems.fpsLimit}
+          width="xs"
+        >
+          <NumberInput value={draft.fpsLimit} min={1} max={MAX_FPS} unit="FPS" placeholder="None" onChange={(fpsLimit) => patch({ fpsLimit })} />
+        </Field>
+      </FormSection>
+
       <FormSection title="Mission" help="Mission and serverDZ.cfg belong to the content, which config packages carry from one instance to another.">
         <Field label="Mission folder" width="m">
           <select className="mono" value={mission.draft} onChange={(event) => setMission({ ...mission, draft: event.target.value })}>
@@ -140,7 +175,7 @@ export function GameSettings() {
 
       <FormSection
         title="serverDZ.cfg"
-        help="Server name, player limit, passwords, query port and mission come from the settings above and are not set here."
+        help="Server name, player limit, passwords, query port and mission come from the settings above and are not set here. The logging entries have switches under Backups and logs."
       >
         <Lazy>
           <CodeEditor label="serverDZ.cfg" path="serverDZ.cfg" initial={settingsText} handle={editor} onDirty={setEditorDirty} onSave={() => canSave && void save()} />

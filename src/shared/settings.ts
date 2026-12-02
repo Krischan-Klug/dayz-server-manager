@@ -26,6 +26,28 @@ export function renderSettings(settings: Record<string, CfgValue>): string {
     .join('\n');
 }
 
+const sameKey = (key: string) => (other: string) => other.toLowerCase() === key.toLowerCase();
+
+/** The value of an entry, its key matched in any case. */
+export function settingValue(settings: Record<string, CfgValue>, key: string): CfgValue | undefined {
+  const found = Object.keys(settings).find(sameKey(key));
+  return found === undefined ? undefined : settings[found];
+}
+
+/**
+ * The entries with one of them set, where it was and in its spelling, or at the end; without a
+ * value it is removed. The other entries stay as they are.
+ */
+export function withSetting(settings: Record<string, CfgValue>, key: string, value: CfgValue | undefined): Record<string, CfgValue> {
+  const found = Object.keys(settings).find(sameKey(key));
+  if (found === undefined) return value === undefined ? settings : { ...settings, [key]: value };
+  const entries = Object.entries(settings).flatMap(([other, old]): [string, CfgValue][] => {
+    if (other !== found) return [[other, old]];
+    return value === undefined ? [] : [[other, value]];
+  });
+  return Object.fromEntries(entries);
+}
+
 const STRING = '"(?:[^"]|"")*"';
 const NUMBER = '-?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?';
 const SCALAR = new RegExp(`^([A-Za-z_]\\w*)\\s*=\\s*(${STRING}|${NUMBER})\\s*;$`, 'i');

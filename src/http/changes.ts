@@ -17,7 +17,8 @@ const INSTANCE_SETTINGS: Record<keyof InstanceConfig, string> = {
   maxPlayers: 'max players',
   password: 'join password',
   autoStart: 'auto-start',
-  launchArgs: 'launch arguments',
+  // One list behind the switches of several cards, so the sentence names those cards.
+  launchArgs: 'launch options (logging, recovery, FPS limit)',
   keepLogs: 'kept logs',
   restart: 'restarts',
   updates: 'updates',

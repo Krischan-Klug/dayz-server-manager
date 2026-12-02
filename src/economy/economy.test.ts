@@ -271,6 +271,25 @@ describe('checkContent', () => {
       items: ['Apple (db/types.xml, extra/Dupes.xml)', 'Pear (db/types.xml, db/types.xml)'],
     });
   });
+
+  it('reports economy debug logs that are switched on, not the warnings that are on by default', () => {
+    const defaults = `<defaults>
+\t\t<default name="log_ce_loop" value="false"/>
+\t\t<default name="log_ce_dynamicevent" value="true"/>
+\t\t<default value="TRUE" name="log_storageinfo"/>
+\t\t<!-- <default name="log_ce_zombie" value="true"/> -->
+\t\t<default name="log_hivewarning" value="true"/>
+\t</defaults>`;
+    put(`install/mpmissions/${mission}/cfgeconomycore.xml`, CORE.replace('<classes>', `${defaults}\n\t<classes>`));
+    expect(checkContent(files, { ...DEFAULT_CONTENT, mission })).toEqual([
+      {
+        severity: 'warning',
+        file: `mpmissions/${mission}/cfgeconomycore.xml`,
+        message: expect.stringContaining('switch them off after debugging'),
+        items: ['log_ce_dynamicevent', 'log_storageinfo'],
+      },
+    ]);
+  });
 });
 
 describe('checkModOrder', () => {

@@ -127,6 +127,41 @@ function checkUnknownFlags(files: ConfigFiles, missionDir: string, core: string)
   });
 }
 
+/**
+ * Debug logs of the economy, switched in the `<defaults>` of cfgeconomycore.xml. The warnings
+ * `log_hivewarning` and `log_missionfilewarning` are on by default and not meant here.
+ */
+const ECONOMY_DEBUG_LOGS = new Set([
+  'log_ce_loop',
+  'log_ce_dynamicevent',
+  'log_ce_vehicle',
+  'log_ce_lootspawn',
+  'log_ce_lootcleanup',
+  'log_ce_lootrespawn',
+  'log_ce_statistics',
+  'log_ce_zombie',
+  'log_ce_animal',
+  'log_storageinfo',
+]);
+
+/** Economy debug logs left on; one of them alone can make up most of the server log. */
+function checkEconomyLogs(missionDir: string, core: string): Finding[] {
+  const on = [...withoutComments(core).matchAll(/<default\s[^>]*>/g)].flatMap(([element]) => {
+    const name = /\bname="([^"]*)"/.exec(element)?.[1];
+    const value = /\bvalue="([^"]*)"/.exec(element)?.[1];
+    return name && ECONOMY_DEBUG_LOGS.has(name.toLowerCase()) && value?.trim().toLowerCase() === 'true' ? [name] : [];
+  });
+  if (on.length === 0) return [];
+  return [
+    {
+      severity: 'warning',
+      file: `${missionDir}/cfgeconomycore.xml`,
+      message: 'Economy debug logs are switched on. They fill the server log quickly; switch them off after debugging.',
+      items: on,
+    },
+  ];
+}
+
 /** A shutdown message makes the game stop the server on its own, next to the manager's scheduled restarts. */
 function checkShutdownMessage(files: ConfigFiles, missionDir: string): Finding[] {
   const file = `${missionDir}/db/messages.xml`;
@@ -166,6 +201,7 @@ export function checkContent(files: ConfigFiles, content: ContentConfig): Findin
       ? [{ severity: 'error' as const, file: missionDir, message: 'Mission folder or its cfgeconomycore.xml not found' }]
       : [
           ...checkEconomyFiles(files, missionDir, core),
+          ...checkEconomyLogs(missionDir, core),
           ...checkDuplicateTypes(files, missionDir, core),
           ...checkUnknownFlags(files, missionDir, core),
         ]),

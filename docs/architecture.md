@@ -90,7 +90,7 @@ Defaults are in `src/config/defaults.ts`.
 | `maxPlayers` | `60` (1 to 127) | Game settings → Max players |
 | `password` | empty | Game settings → Join password |
 | `autoStart` | `true` | Game settings → Start automatically |
-| `launchArgs` | `-adminlog`, `-dologs`, `-freezecheck` | none; the kill feed needs `-adminlog` |
+| `launchArgs` | `-adminlog`, `-dologs`, `-freezecheck`, `-limitFPS=200` | Backups and logs → Logging (`-adminlog`, `-dologs`), Restarts → Recovery (`-freezecheck`), Game settings → Server FPS limit (`-limitFPS=<n>`); other arguments are kept as written |
 | `keepLogs` | `20` | Backups and logs → Logs to keep |
 | `restart.times` | `04:00`, `10:00`, `16:00`, `22:00` | Restarts → Times |
 | `restart.warnMinutes` | `15`, `5`, `1` | Restarts → Warnings |

@@ -7,7 +7,7 @@ export const DEFAULT_INSTANCE: InstanceConfig = {
   maxPlayers: 60,
   password: '',
   autoStart: true,
-  launchArgs: ['-adminlog', '-dologs', '-freezecheck'],
+  launchArgs: ['-adminlog', '-dologs', '-freezecheck', '-limitFPS=200'],
   keepLogs: 20,
   restart: { times: ['04:00', '10:00', '16:00', '22:00'], warnMinutes: [15, 5, 1], message: 'Server restart in {minutes} min: {reason}.' },
   updates: { checkMinutes: 10, game: true, mods: true, restartDelayMinutes: 5 },

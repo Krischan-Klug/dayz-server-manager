@@ -34,8 +34,8 @@ body with the secret. Compute it over the body exactly as received and compare i
 While a hook subscribes to `player-killed`, the manager reads the newest admin log
 (`profiles/*.ADM`) of the running server every 5 seconds for player deaths: killed by a player
 (with weapon and distance), by infected or animals, died otherwise, suicide. Positions and IDs are
-never sent. This is the only game log the manager parses. It needs the launch argument
-`-adminlog`, which is in the default `launchArgs`.
+never sent. This is the only game log the manager parses. It needs the admin log (launch argument
+`-adminlog`, on by default), see [Logging](server.md#logging).
 
 ## Delivery
 

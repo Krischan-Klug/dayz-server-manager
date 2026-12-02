@@ -12,7 +12,8 @@ The server state and the controls are in the header of every page. Beyond the ob
   instance.
 - **Not responding** replaces Running when the game answered RCon in this run and then has not for
   a minute. It is recorded as an event when it begins and when the game answers again. It only
-  reports: the game's own `-freezecheck` and the crash recovery deal with a frozen game.
+  reports: the game's own `-freezecheck` and the crash recovery deal with a frozen game, see
+  [Crash recovery](#crash-recovery).
 - **Unreachable**: the `server` container does not answer, see
   [Architecture](architecture.md#two-containers).
 - **Restart needed** (a badge next to the controls): settings were saved that the game reads only
@@ -105,6 +106,9 @@ While the server is wanted (started and not stopped on purpose), the manager kee
   10 s, 20 s, 40 s and so on, up to 5 minutes, and recorded as `start-failed`.
 - Crashes and failed starts count together: after five within ten minutes the manager stops trying
   and says so in one last event.
+- A frozen game is only restarted with **Restarts → Recovery → Restart a frozen server** (launch
+  argument `-freezecheck`, on by default): the game then ends itself when it freezes, which counts
+  as a crash. Without it a frozen server stays frozen and only shows as Not responding.
 
 ## Crash reports
 
@@ -113,6 +117,27 @@ newest 10 kept. It collects facts without interpreting them: time, uptime, exit 
 game build, mission, mods with Workshop IDs, the last 300 lines of that run's `.RPT`, its crash log
 if the game wrote one, and the names of dump files written during the run. The `crashed` event in
 the Activity card offers the report while it is kept. The manager does not analyse game logs.
+
+## Logging
+
+**Backups and logs → Logging** switches what the game logs. Like every launch option it takes
+effect at the next start (the server shows Restart needed).
+
+- **Write the admin log** (launch argument `-adminlog`, on by default): the `.ADM` file with
+  connections, hits and kills; the [kill feed](hooks.md#kill-feed) needs it. Its details are
+  `serverDZ.cfg` entries, written as `1` when on and left out when off: **Player hits only**
+  (`adminLogPlayerHitsOnly`, no hits on infected and animals), **Placed items**
+  (`adminLogPlacement`), **Base building** (`adminLogBuildActions`: build, dismantle, destroy),
+  **Player list every 5 minutes** (`adminLogPlayerList`, with positions).
+- **Write the detailed server log** (`-dologs`, on by default): the `.RPT` file that
+  [crash reports](#crash-reports) quote. **Average FPS every**, **Memory every** and **Player count
+  every** write that statistic into it every so many seconds (`logAverageFps`, `logMemory`,
+  `logPlayers`, 1 to 3600); empty leaves the entry out, which is off.
+
+The detail switches are disabled while their log is off. The `serverDZ.cfg` entries belong to the
+content and also show in Game settings → serverDZ.cfg. Debug logs of the economy are switched in
+the mission's `cfgeconomycore.xml`; the [config check](mods-and-config.md#config-check) warns while
+one is on.
 
 ## Activity and performance
 
