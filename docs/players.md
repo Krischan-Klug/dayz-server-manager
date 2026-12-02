@@ -15,9 +15,9 @@ is marked "Lobby". The field above the list sends a message to everyone in game.
 - **Ban**: opens the ban dialog for this player.
 
 The list comes from RCon's `players` command every 15 seconds and is kept current in between by
-the messages BattlEye sends when a player's GUID is verified and when a player leaves. A player
-counts as online once BattlEye has verified the GUID. Kick, ban and a message to one player first
-check that the slot still holds that player, since slots are reused.
+the messages BattlEye sends when it names a player's GUID and when a player leaves. A player
+counts as online once BattlEye has named the GUID, verified or not. Kick, ban and a message to one
+player first check that the slot still holds that player, since slots are reused.
 
 ## Known players
 

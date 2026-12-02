@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Transform, type Readable } from 'node:stream';
@@ -17,13 +18,11 @@ const MAX_META_BYTES = 1024 * 1024;
 /**
  * Runs the system `tar` (GNU tar) on `archive` and resolves with its stdout. The archive is
  * addressed relative to its folder, because GNU tar reads a colon in the name as a remote host.
- * With `live`, files that change or vanish while they are read only produce a warning.
  */
-export function tar(mode: string, archive: string, args: string[] = [], { live = false } = {}): Promise<string> {
-  const quiet = live ? ['--warning=no-file-changed', '--warning=no-file-removed'] : [];
+export function tar(mode: string, archive: string, args: string[] = []): Promise<string> {
   return new Promise((resolve, reject) => {
     // Names and folders are taken literally, without escape sequences.
-    const child = spawn('tar', [mode, path.basename(archive), '--no-unquote', ...quiet, ...args], {
+    const child = spawn('tar', [mode, path.basename(archive), '--no-unquote', ...args], {
       cwd: path.dirname(archive),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -32,10 +31,7 @@ export function tar(mode: string, archive: string, args: string[] = [], { live =
     child.stdout.on('data', (chunk) => (stdout += chunk));
     child.stderr.on('data', (chunk) => (stderr += chunk));
     child.once('error', reject);
-    // Exit code 1 means "some files differ": expected while the game writes.
-    child.once('close', (code) =>
-      code === 0 || (live && code === 1) ? resolve(stdout) : reject(new Error(`tar: ${stderr.trim() || code}`)),
-    );
+    child.once('close', (code) => (code === 0 ? resolve(stdout) : reject(new Error(`tar: ${stderr.trim() || code}`))));
   });
 }
 
@@ -247,7 +243,7 @@ export class ArchiveDir<M extends { createdAt: string }> {
     private readonly dir: string,
     private readonly layout: Layout<M>,
   ) {
-    // Work folders left behind by an interrupted operation.
+    // Work folders and half-written archives left behind by an interrupted operation.
     if (fs.existsSync(dir)) {
       for (const entry of fs.readdirSync(dir)) {
         if (entry.startsWith(TEMP_PREFIX)) fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
@@ -285,9 +281,26 @@ export class ArchiveDir<M extends { createdAt: string }> {
     return file;
   }
 
-  /** Path for a new archive named after the local time, e.g. `2026-11-30_16-00-21_label.tar.gz`. */
-  newFile(label = ''): string {
+  /**
+   * The one way to add an archive: `write` creates it at the temporary path it is given, next to
+   * the archives, and only a complete one is renamed to its final name, after the local time and
+   * `label`, e.g. `2026-11-30_16-00-21_label.tar.gz`. Until then it is neither listed nor offered
+   * for download, and an interrupted write is removed with the next start.
+   */
+  async create(label: string, write: (file: string) => Promise<unknown>): Promise<Archive<M>> {
     fs.mkdirSync(this.dir, { recursive: true });
+    const temp = path.join(this.dir, `${TEMP_PREFIX}${randomBytes(6).toString('hex')}.tar.gz`);
+    try {
+      await write(temp);
+      const file = this.newFile(label);
+      fs.renameSync(temp, file);
+      return await this.info(file);
+    } finally {
+      fs.rmSync(temp, { force: true });
+    }
+  }
+
+  private newFile(label: string): string {
     // sv-SE formats as "YYYY-MM-DD HH:MM:SS".
     const stamp = new Date().toLocaleString('sv-SE').replace(' ', '_').replaceAll(':', '-');
     const suffix = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -307,9 +320,16 @@ export class ArchiveDir<M extends { createdAt: string }> {
     fs.rmSync(this.fileOf(name));
   }
 
-  /** Deletes all but the newest `keep` of the archives `counted` selects. */
-  async prune(keep: number, counted: (archive: Archive<M>) => boolean = () => true): Promise<void> {
-    for (const old of (await this.list()).filter(counted).slice(keep)) fs.rmSync(path.join(this.dir, old.name), { force: true });
+  /**
+   * Deletes old archives among those `candidate` selects: the newest `keep` that `counts` accepts
+   * stay, and so does every candidate newer than the oldest of them; older candidates are deleted.
+   */
+  async prune(keep: number, candidate: (archive: Archive<M>) => boolean, counts: (archive: Archive<M>) => boolean = () => true): Promise<void> {
+    let counted = 0;
+    for (const archive of (await this.list()).filter(candidate)) {
+      if (counted >= keep) fs.rmSync(path.join(this.dir, archive.name), { force: true });
+      else if (counts(archive)) counted++;
+    }
   }
 
   /**

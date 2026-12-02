@@ -209,6 +209,18 @@ export class SteamCmd {
     return installed;
   }
 
+  /**
+   * Whether anything in a downloaded Workshop item, a file or a folder, changed after `since`.
+   * SteamCMD replaces a changed file with a new one instead of rewriting it, so a version downloaded
+   * after the game started shows up here, while the game keeps running the files it linked.
+   */
+  modChangedSince(id: string, since: Date): boolean {
+    const dir = this.modDir(id);
+    const changed = (file: string) => (fs.lstatSync(file, { throwIfNoEntry: false })?.ctimeMs ?? 0) > since.getTime();
+    if (!fs.existsSync(dir)) return false;
+    return changed(dir) || fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).some((entry) => changed(path.join(dir, entry)));
+  }
+
   /** The latest public build of the server, asked anonymously. */
   async latestBuild(): Promise<string> {
     const output = await this.run([['login', 'anonymous'], ['app_info_update', '1'], ['app_info_print', SERVER_APP], ['quit']], {

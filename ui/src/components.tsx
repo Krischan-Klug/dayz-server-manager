@@ -230,11 +230,21 @@ interface NumberInputProps {
   onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
 }
 
-/** A whole number with steppers and its unit. Its text goes through `numberError` before saving. */
+/**
+ * A whole number with steppers and its unit. A value above `max` is taken as `max`; anything else
+ * stays as typed and goes through `numberError` before saving.
+ */
 export function NumberInput({ unit, onChange, ...props }: NumberInputProps) {
+  const { max } = props;
   return (
     <span className="number-input">
-      <input type="number" inputMode="numeric" step={1} {...props} onChange={(event) => onChange(event.target.value)} />
+      <input
+        type="number"
+        inputMode="numeric"
+        step={1}
+        {...props}
+        onChange={({ target: { value } }) => onChange(max !== undefined && Number(value) > max ? String(max) : value)}
+      />
       {unit && <span className="unit">{unit}</span>}
     </span>
   );
@@ -418,6 +428,7 @@ export function viewOf(status: Status | undefined, reachable: boolean): StatusVi
   if (!status.runnerConnected) return { tone: 'error', label: 'Unreachable', detail: 'The server container does not answer', busy: false };
   switch (status.state) {
     case 'running':
+      if (status.unresponsiveSince) return { tone: 'warn', label: 'Not responding', detail: `Since ${formatWhen(status.unresponsiveSince)}`, busy: false };
       return { tone: 'ok', label: 'Running', detail: status.rconConnected ? null : 'RCon not connected', busy: false };
     case 'starting':
     case 'stopping':

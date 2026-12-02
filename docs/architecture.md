@@ -25,9 +25,11 @@ memory, the container's memory limit and the CPU count. RCon goes from the manag
 - **The runner image rarely changes**: Node and the game's runtime libraries, nothing else.
   Rebuilding the manager does not touch it. Only changes under `runner/` restart the game.
 - **Stopping the `server` container** (also `docker compose down`, which stops it before the
-  manager) announces the shutdown to the manager, which shuts the game down cleanly through RCon.
-  If the game still runs after 30 seconds, the runner sends SIGTERM, after another 30 seconds
-  SIGKILL. Once the runner is back, the manager decides as on boot whether to start the server.
+  manager) announces the shutdown to the manager, which stops the game as on Stop (see
+  [Stopping](#stopping)). If the game still runs after a minute, the runner sends SIGTERM itself,
+  and SIGKILL only 10.5 minutes after the shutdown began, half a minute after the manager's own
+  kill, so it acts alone only when the manager is gone. `stop_grace_period` is 11 minutes. Once
+  the runner is back, the manager decides as on boot whether to start the server.
 - **While the runner does not answer**, the status shows **Unreachable** and start and stop fail
   with that message. When the answer to a start gets lost although the runner started the game,
   or the runner already runs one, the manager asks the runner and takes that game over.
@@ -50,7 +52,7 @@ mounts, so the game process, which runs mods and their scripts, cannot read them
 | `/secrets/hooks.json` | The hooks, see [Hooks](hooks.md). Kept here because their URLs carry tokens. Never exported; URLs and secrets are never sent to the browser. |
 | `instance.yaml` | Settings of this installation: name, player limit, join password, automatic start, launch arguments, restarts, messages, updates, backups, logs to keep. Never exported. Keys this version does not know are ignored when it is read and are gone from the file with the next save. |
 | `content/content.yaml` | What the server is: mission, mods, server mods, `serverDZ.cfg` entries. |
-| `events.jsonl` | Event history, the newest 500 events. |
+| `events.jsonl` | Event history, the newest 2000 events. |
 | `metrics.jsonl` | One sample a minute of players, CPU load and memory, seven days. |
 | `players.json` | Players who have been on the server, see [Players](players.md). |
 | `crashes/` | Crash reports, the newest 10, see [Logs and monitoring](logs-and-monitoring.md#crash-reports). |
@@ -82,7 +84,9 @@ Every start, whether from the Start button, a planned restart or crash recovery,
    again, see [Logs and monitoring](logs-and-monitoring.md#log-files).
 2. Install or update the server and the mods through SteamCMD, as the update settings say.
    Missing mods and a missing server are always downloaded. A game update leaves the current
-   mission folder as it was, see [Files](config-files-and-economy.md#files).
+   mission folder as it was, see [Files](config-files-and-economy.md#files). Mod updates that
+   were [downloaded ahead](configuration.md#updates) while the previous run went on are found
+   on disk already; the `updated` event names them now, with the start that loads them.
 3. Mirror each mod into the server folder as `@<folder name>`, with every path in lowercase
    (the Linux server cannot resolve mixed-case mod files), copy its signing keys to `keys/`, and
    remove `@` folders of mods that are no longer in the list.
@@ -95,20 +99,58 @@ the UI shows a **Restart needed** badge next to the server controls. The state i
 answers, at most three minutes; players can join from then on. When RCon does not connect, the
 reason is logged once per run, a wrong password for instance.
 
+Once RCon has answered in a run, a running server whose RCon stays lost for a minute shows as
+**Not responding** (status field `unresponsiveSince`), with one event when that begins and one when
+it answers again. This only reports: the game's own `-freezecheck` and the crash recovery deal with
+a frozen game.
+
 The game can write to the data volume, so the manager reads what it finds there with care: it
 never follows a symbolic link below `profiles/` or the mission, and it deletes only files inside
 the server folder.
+
+## Stopping
+
+A stop saves the world first; a hard kill while the game saves can corrupt it. Both RCon
+`#shutdown` and SIGTERM make the game save and exit, usually within about 12 seconds; the log then
+ends with `Termination successfully completed`. So the manager asks through RCon (SIGTERM at once
+when RCon is not connected), sends SIGTERM as a second clean request if the game still runs a
+minute later, and SIGKILL only when it still runs 10 minutes after the stop began. A kill is
+recorded as a `killed` event. A large world can take minutes to save, so the state can read
+**Stopping** for a while.
 
 ## Events
 
 Everything that happens to the server goes through one event source (`src/events.ts`): the
 Activity card on the Overview, the manager log and the [hooks](hooks.md) all receive the same events.
 
-Kept in the history: starts, stops, restarts, crashes, failed starts, updates, failed updates,
-backups, restores, config package imports, low disk space, and the admin actions kick, ban, unban
-and wipe. Each event caused by a request names its user, see
+Kept in the history: starts, stops, restarts, crashes, failed starts, kills at the end of a stop,
+a server that stops responding and responds again, updates, failed updates, backups, restores,
+config package imports, low disk space, and the admin actions kick, ban, unban and wipe. Each event caused by a request names its user, see
 [Users and roles](users-and-roles.md#audit). Players joining, leaving and dying are not kept;
 hooks can subscribe to them separately.
+
+Every other change a user makes through the manager is a `changed` event, one sentence that says
+what changed but never a value (no setting, password, key or hook URL). The sentences are built in
+`src/http/changes.ts` and the routes:
+
+| Change | Sentence |
+| --- | --- |
+| Instance settings saved | `Server settings changed: restarts, join password` (the settings that changed) |
+| Content saved | `Mods added: CF, Dabs Framework; mods removed: …; mod order changed; server mods added: …; mission set to …; game settings changed` (the parts that apply; `mod details changed` when only a title or requirement was refreshed) |
+| Config file saved, deleted | `File saved: <path>`, `File deleted: <path>` |
+| Economy files | `Economy file added: <folder>/<name>`, `Economy file added from <mod>: <name>`, `Economy file removed: <folder>/<name>`, `Economy folder <from> moved to <folder>`, `Vanilla types added: <count> in <file>` |
+| RCon command from the console | `RCon command: <command>`, on one line and cut to 100 characters; a `#login` or any command mentioning a password as `RCon command: <first word> (arguments hidden)` |
+| Restart with countdown | `Restart planned in <n> minutes`, `Planned restart cancelled` |
+| Backups | `Backup uploaded: <name>`, `Backup deleted: <name>` |
+| Config packages | `Config package created: <name>`, `Config package deleted: <name>` |
+| Players | `Whitelist changed: 2 added, 1 removed`, `Whitelist switched on`/`off`, `Priority queue changed: 1 added` |
+| Hooks | `Hook added: <name>`, `Hook changed: <name>` (`<old>, now <new>` when renamed), `Hook removed: <name>` |
+| Users | `User <name> added as <role>`, `User <name>: role set to <role>, password reset`, `User <name> removed`, `Own password changed` |
+| Accounts | `Accounts changed: Steam account set, Steam Web API key removed, admin password set` (the entries given) |
+
+A save that changes nothing records nothing. Not recorded: sign-ins and sign-outs, messages to
+players, staging or discarding a config package import, hook tests and the
+first-run setup.
 
 When the history cannot be written, for instance on a full disk, it lives on in memory and the
 hooks still get every event; the write failure is logged once.

@@ -516,11 +516,32 @@ fieldset.checks legend {
   padding: 0;
 }
 
-/* The events of a hook, one group of checkboxes under another. */
+/* The events of a hook: "All events", then one row per group that opens to its single events. */
 .hook-events {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-1);
+}
+
+.hook-event-row {
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--line);
+}
+
+.hook-event-row:last-child {
+  border-bottom: 0;
+}
+
+/* Single events, indented under their group's checkbox. */
+fieldset.checks.hook-event-list {
+  padding: var(--space-1) 0 var(--space-2) var(--space-5);
+}
+
+/* A hook's name with the host it sends to below. */
+.hook-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
 /* A fieldset only for disabling a group of fields together. */

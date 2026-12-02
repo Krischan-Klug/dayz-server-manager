@@ -189,7 +189,7 @@ export type ServerState = 'stopped' | 'updating' | 'starting' | 'running' | 'sto
 export type ServerAction = 'start' | 'stop' | 'restart';
 export type LogSource = 'manager' | 'steam' | 'server';
 
-/** A player online, with a verified BattlEye GUID. */
+/** A player online, with the BattlEye GUID. */
 export interface Player {
   /** BattlEye's slot number; reused once the player leaves */
   slot: number;
@@ -256,7 +256,7 @@ export interface MetricSample {
 export interface DiskSpace {
   free: number;
   total: number;
-  /** Less than 10 % or 5 GB free, whichever is smaller */
+  /** 90 % or more used */
   low: boolean;
 }
 
@@ -300,13 +300,18 @@ export interface ModUpdate extends WorkshopRef {
   /** Workshop update time of the downloaded version, null when not downloaded */
   installedAt: string | null;
   latestAt: string | null;
+  /** The running game does not run the latest version yet */
   available: boolean;
+  /** The latest version is downloaded; the next start loads it */
+  downloaded: boolean;
   held: string | null;
 }
 
 export interface UpdateState {
   checkedAt: string | null;
   checking: boolean;
+  /** Mod updates are being downloaded ahead of their restart */
+  downloading: boolean;
   /** What went wrong in the last check */
   error: string | null;
   game: GameUpdate;
@@ -327,6 +332,11 @@ export interface Status {
   /** Whether the server container, which runs the game process, answers */
   runnerConnected: boolean;
   rconConnected: boolean;
+  /**
+   * Since when a running server has not answered RCon, after it had answered in this run; null
+   * while it answers. Set once the answer has been missing for a minute.
+   */
+  unresponsiveSince: string | null;
   startedAt: string | null;
   lastError: string | null;
   /** Something was changed while the server was up that only the next start applies */
@@ -366,6 +376,12 @@ export const EVENT_TYPES = [
   'crashed',
   /** A start nobody waited for failed: auto-start, a crash restart, the start after a restart */
   'start-failed',
+  /** The game did not shut down cleanly in time and got SIGKILL */
+  'killed',
+  /** A running server stopped answering RCon; recorded again only after it answered */
+  'unresponsive',
+  /** It answers RCon again */
+  'responsive',
   'updated',
   'update-failed',
   'backup',
@@ -375,10 +391,15 @@ export const EVENT_TYPES = [
   'banned',
   'unbanned',
   'wiped',
+  /** A user changed the configuration, the users, the hooks or the restart plan, or sent an RCon command */
+  'changed',
   /** The data volume ran low on space; recorded again only after it recovered */
   'disk-low',
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
+
+/** The history keeps the newest this many events: a busy week of config work and more. */
+export const EVENT_HISTORY = 2000;
 
 /** Something that happened to the server. */
 export interface ServerEvent {
@@ -432,8 +453,11 @@ export interface BackupManifest extends Origin {
   format: 1;
   createdAt: string;
   reason: BackupReason;
-  /** The game was running while the backup was taken, so files may have been mid-write */
-  live: boolean;
+  /**
+   * The game had last ended on its own before the backup; false after a kill or a crash signal,
+   * when the world in it may be incomplete. Missing (true) in older backups.
+   */
+  cleanStop: boolean;
   /** What the archive contains */
   parts: BackupPart[];
 }
@@ -443,6 +467,8 @@ export interface PackageManifest extends Origin {
   format: 1;
   createdAt: string;
   label: string;
+  /** Made by the manager before an import and pruned with the oldest; packages a person made stay. Missing (false) in older packages. */
+  automatic: boolean;
   managerVersion: string;
 }
 

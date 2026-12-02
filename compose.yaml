@@ -18,6 +18,10 @@ services:
     init: true
     restart: unless-stopped
     stop_grace_period: 90s
+    # The game comes first on a shared machine: a quarter of the default CPU weight, and the first
+    # process the kernel ends when memory runs out.
+    cpu_shares: 512
+    oom_score_adj: 500
     logging: *logging
     environment:
       UI_PASSWORD: ${UI_PASSWORD:-}
@@ -40,8 +44,11 @@ services:
     build: runner
     init: true
     restart: unless-stopped
-    # Time for a clean shutdown that saves the world state
-    stop_grace_period: 90s
+    # Longer than the whole shutdown of the runner: a minute for the manager's clean shutdown
+    # through RCon, then SIGTERM, SIGKILL only after 10.5 minutes. Saving a large world takes time.
+    stop_grace_period: 11m
+    # Four times the default CPU weight: the game gets the CPU when backups or downloads want it too.
+    cpu_shares: 4096
     logging: *logging
     # `docker compose down` stops the server first, while the manager is still there to shut the
     # game down cleanly through RCon. Recreating the manager does not touch this container.

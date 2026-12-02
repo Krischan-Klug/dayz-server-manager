@@ -26,6 +26,16 @@ The game ports are published by the `server` service. Open in the firewall:
 
 RCon is never published.
 
+The game has priority over the manager: `compose.yaml` gives the `server` service eight times the
+CPU weight of the `manager` (`cpu_shares` 4096 against 512), and makes the manager the first
+process the kernel ends when memory runs out (`oom_score_adj`). This only matters when the machine
+is short of CPU or memory, for instance while a backup compresses or SteamCMD downloads.
+
+A stop of the `server` container can take up to 11 minutes (`stop_grace_period`), because the
+game gets up to 10 minutes to save before it is killed, see
+[Architecture](architecture.md#stopping). A platform that stops containers with a shorter timeout
+of its own cuts that short.
+
 ## Coolify
 
 1. Create a resource with the build pack **Docker Compose** and the file `compose.yaml`.

@@ -1,13 +1,11 @@
 import { useId, useState } from 'react';
-import type { EventType, Finding, ServerEvent } from '../../../../src/shared/types';
+import { EVENT_HISTORY, type EventType, type Finding, type ServerEvent } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { Badge, Button, Card, Empty, formatWhen, Help, IconButton, Loading, plural, RetryBanner, type Tone } from '../../components';
 import { useAction, useCan, useLoad } from '../../hooks';
 import { DownloadIcon, HistoryIcon, RefreshIcon } from '../../icons';
 
 const PAGE = 20;
-/** The server keeps at most this many. */
-const MAX = 500;
 const REFRESH_MS = 15_000;
 
 const EVENT_TONES: Record<EventType, Tone> = {
@@ -16,6 +14,9 @@ const EVENT_TONES: Record<EventType, Tone> = {
   restarted: 'info',
   crashed: 'error',
   'start-failed': 'error',
+  killed: 'error',
+  unresponsive: 'warn',
+  responsive: 'ok',
   updated: 'info',
   'update-failed': 'error',
   backup: 'muted',
@@ -25,6 +26,7 @@ const EVENT_TONES: Record<EventType, Tone> = {
   banned: 'warn',
   unbanned: 'muted',
   wiped: 'warn',
+  changed: 'muted',
   'disk-low': 'warn',
 };
 
@@ -70,8 +72,8 @@ export function ActivityCard({ startedAt }: { startedAt: string | null }) {
       ) : (
         <div className="scroll-list">
           <EventList events={events.data} />
-          {events.data.length === limit && limit < MAX && (
-            <Button variant="ghost" className="show-more" onClick={() => setLimit(Math.min(limit + PAGE, MAX))}>
+          {events.data.length === limit && limit < EVENT_HISTORY && (
+            <Button variant="ghost" className="show-more" onClick={() => setLimit(Math.min(limit + PAGE, EVENT_HISTORY))}>
               Show more
             </Button>
           )}

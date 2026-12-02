@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { DiskSpace, MetricRange, MetricSample } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { Chart } from '../../Chart';
-import { Card, Chip, Loading, RetryBanner } from '../../components';
+import { Badge, Card, Chip, Loading, RetryBanner } from '../../components';
 import { useLoad, useStatusOf } from '../../hooks';
 import { ChartIcon } from '../../icons';
 
@@ -15,6 +15,7 @@ const REFRESH_MS = 60_000;
 const GB = 1024 ** 3;
 
 const gigabytes = (bytes: number) => `${(bytes / GB).toFixed(1)} GB`;
+const wholeGigabytes = (bytes: number) => `${Math.round(bytes / GB)} GB`;
 const percent = (value: number) => `${Math.round(value)} %`;
 
 /** The smallest of 1, 2 and 5 times a power of ten that holds `value`. */
@@ -27,7 +28,7 @@ const clock = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-d
 const dayAndClock = new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 
 /**
- * Players, CPU load and memory of the game over the chosen range, and the free space of the data
+ * Players, CPU load and memory of the game over the chosen range, and the used space of the data
  * volume. Loads its own data, every minute while the page is visible.
  */
 export function PerformanceCard() {
@@ -101,15 +102,17 @@ export function PerformanceCard() {
   );
 }
 
+/** Used space of the data volume, in the warning colour once it is low. */
 function DiskMeter({ disk }: { disk: DiskSpace }) {
   const used = disk.total - disk.free;
+  const text = `${wholeGigabytes(used)} of ${wholeGigabytes(disk.total)}`;
   return (
     <div className={`meter ${disk.low ? 'tone-warn low' : ''}`}>
       <div className="meter-head">
         <span className="hint">Disk</span>
-        <span>
-          {gigabytes(disk.free)} free of {gigabytes(disk.total)}
-          {disk.low && <span className="warn-text"> · low</span>}
+        <span className="row">
+          <span className={disk.low ? 'warn-text' : undefined}>{text}</span>
+          {disk.low && <Badge tone="warn">Almost full</Badge>}
         </span>
       </div>
       <div
@@ -119,7 +122,7 @@ function DiskMeter({ disk }: { disk: DiskSpace }) {
         aria-valuemin={0}
         aria-valuemax={disk.total}
         aria-valuenow={used}
-        aria-valuetext={`${gigabytes(disk.free)} free of ${gigabytes(disk.total)}`}
+        aria-valuetext={text}
       >
         <span style={{ width: `${disk.total > 0 ? (used / disk.total) * 100 : 0}%` }} />
       </div>

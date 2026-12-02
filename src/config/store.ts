@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import YAML from 'yaml';
 import { z } from 'zod';
+import { writeAtomic } from '../atomic.js';
 import { HttpError } from '../errors.js';
 import type { ConfigState } from '../shared/types.js';
 import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from './defaults.js';
@@ -15,10 +15,7 @@ import { contentSchema, instanceSchema, type ContentConfig, type InstanceConfig 
  */
 const storedInstance = z.object(instanceSchema.shape);
 
-function write(file: string, value: object): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, YAML.stringify(value));
-}
+const write = (file: string, value: object) => writeAtomic(file, YAML.stringify(value));
 
 /** Parses YAML text of a config file. Missing keys fall back to the defaults. */
 const parse = <T extends object>(text: string, schema: z.ZodType<T>, defaults: T): T =>

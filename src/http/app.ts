@@ -23,6 +23,7 @@ import type { SecretStore } from '../secrets.js';
 import type { ServerController } from '../server/controller.js';
 import {
   BACKUP_PARTS,
+  EVENT_HISTORY,
   METRIC_RANGES,
   WIPE_SCOPES,
   type ApplyRequest,
@@ -46,6 +47,7 @@ import type { Workshop } from '../steam/workshop.js';
 import type { UserStore } from '../users.js';
 import { accessControl, allow } from './access.js';
 import type { Auth } from './auth.js';
+import { contentChange, instanceChange, rconText } from './changes.js';
 import { hookRoutes } from './hooks.js';
 import { playerRoutes, type PlayerOptions } from './players.js';
 import { securityHooks } from './security.js';
@@ -122,6 +124,7 @@ const data = allow('data');
 export function buildApp(options: AppOptions): FastifyInstance {
   const { store, files, economy, packages, controller, maintenance, workshop, events, backups, crashes, log, logFiles, metrics } = options;
   const { trustProxy, users, secrets } = options;
+  const { record } = events;
   const app = Fastify({
     bodyLimit: BODY_LIMIT,
     // A number trusts that many proxies in front of the manager.
@@ -163,8 +166,9 @@ export function buildApp(options: AppOptions): FastifyInstance {
     store,
     server: controller,
     start: () => maintenance.act('start'),
+    record,
   });
-  userRoutes(app, users);
+  userRoutes(app, users, record);
 
   app.get('/api/health', allow('public'), async () => ({ ok: true }));
 
@@ -186,32 +190,37 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   app.post('/api/restart/plan', server, async (request) => {
     const { minutes } = z.object({ minutes: z.number().int().min(1).max(24 * 60) }).parse(request.body);
-    return { restart: maintenance.planManual(minutes) };
+    const restart = maintenance.planManual(minutes);
+    record('changed', `Restart planned in ${minutes} minute${minutes === 1 ? '' : 's'}`);
+    return { restart };
   });
 
   app.delete('/api/restart/plan', server, async () => {
     await maintenance.cancel();
+    record('changed', 'Planned restart cancelled');
     return { ok: true };
   });
 
   app.post('/api/updates/check', server, async () => maintenance.checkUpdates());
 
-  app.post('/api/updates/apply', server, async () => ({ restart: maintenance.applyUpdates() }));
+  app.post('/api/updates/apply', server, async () => maintenance.applyUpdates());
 
   app.get('/api/events', view, async (request) => {
-    const { limit } = z.object({ limit: z.coerce.number().int().min(1).max(500).default(50) }).parse(request.query);
+    const { limit } = z.object({ limit: z.coerce.number().int().min(1).max(EVENT_HISTORY).default(50) }).parse(request.query);
     // A crash keeps its report only while the report is kept.
     return events.list(limit).map(({ report, ...event }) => (report && crashes.has(report) ? { ...event, report } : event));
   });
 
-  hookRoutes(app, options.hooks);
+  hookRoutes(app, options.hooks, record);
 
   app.post('/api/rcon', server, async (request) => {
     const { command } = z.object({ command: text }).parse(request.body);
-    return { response: await controller.command(command) };
+    const response = await controller.command(command);
+    record('changed', rconText(command));
+    return { response };
   });
 
-  playerRoutes(app, { ...options.players, command: (command) => controller.command(command), store, restartNeeded, record: events.record });
+  playerRoutes(app, { ...options.players, command: (command) => controller.command(command), store, restartNeeded, record });
 
   app.get('/api/metrics', view, async (request): Promise<MetricsView> => {
     const { range } = z.object({ range: z.enum(METRIC_RANGES).default('1h') }).parse(request.query);
@@ -267,13 +276,18 @@ export function buildApp(options: AppOptions): FastifyInstance {
     const before = store.load().instance;
     const saved = store.saveInstance(instance, revision);
     if (START_SETTINGS.some((key) => !same(before[key], saved[key]))) restartNeeded();
+    const change = instanceChange(before, saved);
+    if (change) record('changed', change);
     return store.load();
   });
 
   app.put('/api/config/content', config, async (request): Promise<ConfigState> => {
     const { revision, content } = z.object({ revision: revisionField, content: z.unknown() }).parse(request.body);
     const before = store.load().content;
-    if (!same(before, store.saveContent(content, revision))) restartNeeded();
+    const saved = store.saveContent(content, revision);
+    if (!same(before, saved)) restartNeeded();
+    const change = contentChange(before, saved);
+    if (change) record('changed', change);
     return store.load();
   });
 
@@ -309,12 +323,15 @@ export function buildApp(options: AppOptions): FastifyInstance {
     }
     files.write(file, content);
     restartNeeded();
+    record('changed', `File saved: ${file}`);
     return { ok: true };
   });
 
   app.delete('/api/files', config, async (request) => {
-    files.remove(pathQuery.parse(request.query).path);
+    const { path: file } = pathQuery.parse(request.query);
+    files.remove(file);
     restartNeeded();
+    record('changed', `File deleted: ${file}`);
     return { ok: true };
   });
 
@@ -328,14 +345,19 @@ export function buildApp(options: AppOptions): FastifyInstance {
     const { folder, name, content } = economyFile.extend({ content: z.string() }).parse(request.body);
     const type = economy.addFile(folder, name, content);
     restartNeeded();
+    record('changed', `Economy file added: ${folder}/${name}`);
     return { type };
   });
 
   /** Adds a file from a mod's Workshop download. */
   app.post('/api/economy/mods/:id/files', config, async (request) => {
     const { id } = z.object({ id: z.string() }).parse(request.params);
-    const type = economy.addShipped(id, pathQuery.parse(request.body).path);
+    const { path: file } = pathQuery.parse(request.body);
+    const type = economy.addShipped(id, file);
     restartNeeded();
+    const { mods, serverMods } = store.load().content;
+    const mod = [...mods, ...serverMods].find((candidate) => candidate.id === id);
+    record('changed', `Economy file added from ${mod?.title ?? mod?.name ?? id}: ${path.posix.basename(file)}`);
     return { type };
   });
 
@@ -343,6 +365,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
     const { folder, name } = economyFile.parse(request.query);
     economy.removeFile(folder, name);
     restartNeeded();
+    record('changed', `Economy file removed: ${folder}/${name}`);
     return { ok: true };
   });
 
@@ -351,6 +374,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
     const { from, modId } = z.object({ from: z.string().min(1), modId: z.string().min(1) }).parse(request.body);
     const moved = economy.moveFolder(from, modId);
     restartNeeded();
+    record('changed', `Economy folder ${from} moved to ${moved.folder}`);
     return moved;
   });
 
@@ -359,6 +383,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
   app.post('/api/economy/vanilla', config, async () => {
     const added = economy.addMissingVanilla();
     restartNeeded();
+    record('changed', `Vanilla types added: ${added.count} in ${added.file}`);
     return added;
   });
 
@@ -380,13 +405,17 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   app.post('/api/packages', data, async (request): Promise<ConfigPackage> => {
     const { label } = z.object({ label: z.string().max(40).optional() }).parse(request.body ?? {});
-    return packages.create(label);
+    const created = await packages.create(label);
+    record('changed', `Config package created: ${created.name}`);
+    return created;
   });
 
   app.get('/api/packages/:name/download', data, async (request, reply) => download(reply, packages.fileOf(nameParams.parse(request.params).name)));
 
   app.delete('/api/packages/:name', data, async (request) => {
-    packages.remove(nameParams.parse(request.params).name);
+    const { name } = nameParams.parse(request.params);
+    packages.remove(name);
+    record('changed', `Config package deleted: ${name}`);
     return { ok: true };
   });
 
@@ -418,12 +447,17 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   app.get('/api/backups', data, async (): Promise<Backup[]> => backups.list());
 
-  app.post('/api/backups', data, async (): Promise<Backup> => {
-    if (controller.busy) throw new HttpError(409, 'Another operation is in progress');
-    return backups.create('manual', controller.state !== 'stopped');
+  /** Long-running: the outcome shows up in the status. */
+  app.post('/api/backups', data, async (_request, reply) => {
+    maintenance.manual(() => backups.backUp(controller)).catch(() => {});
+    return reply.status(202).send({ ok: true });
   });
 
-  app.post('/api/backups/upload', data, async (request): Promise<Backup> => backups.upload(uploaded(request)));
+  app.post('/api/backups/upload', data, async (request): Promise<Backup> => {
+    const backup = await backups.upload(uploaded(request));
+    record('changed', `Backup uploaded: ${backup.name}`);
+    return backup;
+  });
 
   app.get('/api/backups/:name/download', data, async (request, reply) => download(reply, backups.fileOf(nameParams.parse(request.params).name)));
 
@@ -437,7 +471,9 @@ export function buildApp(options: AppOptions): FastifyInstance {
   });
 
   app.delete('/api/backups/:name', data, async (request) => {
-    backups.remove(nameParams.parse(request.params).name);
+    const { name } = nameParams.parse(request.params);
+    backups.remove(name);
+    record('changed', `Backup deleted: ${name}`);
     return { ok: true };
   });
 

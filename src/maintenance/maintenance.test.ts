@@ -4,6 +4,7 @@ import type { InstanceConfig, ModRef } from '../config/schema.js';
 import type { RestartOptions } from '../server/controller.js';
 import { reasonText } from '../shared/restart.js';
 import type { RestartReason, ServerState } from '../shared/types.js';
+import type { UpdateRequest } from '../steam/steamcmd.js';
 import { Maintenance, type MaintainedServer } from './maintenance.js';
 import { nextOccurrence, RestartPlanner, type PlanSettings, type ServerView } from './plan.js';
 import { UpdateWatcher } from './updates.js';
@@ -11,6 +12,8 @@ import { UpdateWatcher } from './updates.js';
 const at = (time: string, day = 1) => new Date(`2026-12-0${day}T${time}:00`);
 const minutes = (count: number) => count * 60_000;
 const later = (date: Date, count: number) => new Date(date.getTime() + minutes(count));
+/** Lets a download that runs in the background finish. */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 const SAHRANI = { id: '2', title: 'Sahrani' };
 const CF = { id: '1', title: 'CF' };
@@ -144,9 +147,26 @@ class FakeSteam {
   modTimes = new Map<string, number>([['2', 1000]]);
   fail: Error | null = null;
   checks = 0;
+  /** The mod ids of each download ahead of a restart */
+  downloads: string[][] = [];
+  downloadFail: Error | null = null;
+  /** Holds a download until it resolves */
+  gate: Promise<void> | null = null;
+  /** When the files of each mod last changed on disk */
+  changedAt = new Map<string, number>();
 
   installedBuild = () => this.installed;
   installedMods = () => new Map(this.installedModTimes);
+  modChangedSince = (id: string, since: Date) => (this.changedAt.get(id) ?? 0) > since.getTime();
+  update = async ({ modIds }: UpdateRequest) => {
+    this.downloads.push(modIds);
+    await this.gate;
+    if (this.downloadFail) throw this.downloadFail;
+    for (const id of modIds) {
+      this.installedModTimes.set(id, this.modTimes.get(id)!);
+      this.changedAt.set(id, now.getTime());
+    }
+  };
   latestBuild = async () => {
     this.checks++;
     if (this.fail) throw this.fail;
@@ -167,11 +187,20 @@ function setup(settings: Partial<InstanceConfig> = {}, mods: ModRef[] = [{ id: '
   const logs: string[] = [];
   const events: string[] = [];
   const instance: InstanceConfig = { ...DEFAULT_INSTANCE, restart: { ...SETTINGS, times: [] }, ...settings };
-  const watcher = new UpdateWatcher({ steam, workshop: steam, mods: () => mods, busy: () => server.busy, log: (text) => logs.push(text), now: clock });
+  const watcher = new UpdateWatcher({
+    steam,
+    workshop: steam,
+    mods: () => mods,
+    startedAt: () => server.startedAt,
+    busy: () => server.busy,
+    log: (text) => logs.push(text),
+    now: clock,
+  });
   const maintenance = new Maintenance({
     server,
     announcer: server,
     watcher,
+    steam,
     settings: () => instance,
     log: (text) => logs.push(text),
     record: (type, text) => events.push(`${type}: ${text}`),
@@ -239,6 +268,8 @@ describe('Maintenance', () => {
     steam.modTimes.set('2', 2000);
     steam.latest = '101';
     await maintenance.checkUpdates();
+    await settle();
+    expect(steam.downloads).toEqual([['2']]);
     // Game updates are off: reported, not planned.
     expect(maintenance.status().restart).toEqual({ at: later(now, 5).toISOString(), reasons: [{ kind: 'mods', mods: [SAHRANI] }] });
     expect(logs).toContain('Restart planned for 14:05: mod update (Sahrani)');
@@ -300,7 +331,10 @@ describe('Maintenance', () => {
     await maintenance.checkUpdates();
     expect(maintenance.updates().mods[1]).toMatchObject({ id: '3', installedAt: null, available: true });
     expect(maintenance.status().restart).toBeNull();
-    expect(maintenance.applyUpdates()?.reasons).toEqual([{ kind: 'mods', mods: [{ id: '3', title: 'Mod 3' }] }]);
+    maintenance.applyUpdates();
+    expect(maintenance.status().restart?.reasons).toEqual([{ kind: 'mods', mods: [{ id: '3', title: 'Mod 3' }] }]);
+    // It is not downloaded ahead: the restart downloads it.
+    expect(steam.downloads).toEqual([]);
   });
 
   it('applies held updates when asked explicitly', async () => {
@@ -308,13 +342,15 @@ describe('Maintenance', () => {
     steam.latest = '101';
     await maintenance.checkUpdates();
     expect(maintenance.status().restart).toBeNull();
-    expect(maintenance.applyUpdates()?.reasons).toEqual([{ kind: 'game', build: '101' }]);
+    maintenance.applyUpdates();
+    expect(maintenance.status().restart?.reasons).toEqual([{ kind: 'game', build: '101' }]);
   });
 
   it('skips the updates of a cancelled plan until a newer one appears', async () => {
     const { steam, server, maintenance, advance } = setup();
     steam.modTimes.set('2', 2000);
     await maintenance.checkUpdates();
+    await settle();
     await advance(1);
     expect(server.said).toHaveLength(1);
 
@@ -322,12 +358,15 @@ describe('Maintenance', () => {
     expect(server.said.at(-1)).toBe('Server restart cancelled.');
     await maintenance.checkUpdates();
     expect(maintenance.status().restart).toBeNull();
-    expect(maintenance.updates().mods[0]?.held).toBe('Skipped until a newer version');
+    // Downloaded, it simply loads with the next start.
+    expect(maintenance.updates().mods[0]).toMatchObject({ downloaded: true, held: 'Skipped until a newer version' });
     await expect(maintenance.cancel()).rejects.toThrow('No restart is planned');
 
     steam.modTimes.set('2', 3000);
     await maintenance.checkUpdates();
+    await settle();
     expect(maintenance.status().restart).not.toBeNull();
+    expect(steam.downloads).toEqual([['2'], ['2']]);
   });
 
   it('plans manual restarts only for a running server, and manual actions drop the plan', async () => {
@@ -338,5 +377,101 @@ describe('Maintenance', () => {
     server.state = 'stopped';
     server.startedAt = null;
     expect(() => maintenance.planManual(10)).toThrow('not running');
+  });
+});
+
+describe('Mod updates downloaded ahead', () => {
+  it('downloads while the game runs, then plans one restart for the game and the mods', async () => {
+    const { steam, server, maintenance, logs, advance } = setup();
+    steam.modTimes.set('2', 2000);
+    steam.latest = '101';
+    let open = () => {};
+    steam.gate = new Promise((resolve) => (open = resolve));
+
+    await maintenance.checkUpdates();
+    await advance(10);
+    expect(steam.downloads).toEqual([['2']]);
+    expect(maintenance.updates()).toMatchObject({ downloading: true, mods: [{ available: true, downloaded: false }] });
+    expect(maintenance.status().restart).toBeNull();
+    expect(server.restarts).toEqual([]);
+    expect(server.said).toEqual([]);
+
+    open();
+    await settle();
+    expect(maintenance.updates()).toMatchObject({ downloading: false, mods: [{ available: true, downloaded: true }] });
+    expect(maintenance.status().restart).toEqual({
+      at: later(now, 5).toISOString(),
+      reasons: [{ kind: 'game', build: '101' }, { kind: 'mods', mods: [SAHRANI] }],
+    });
+    expect(logs).toEqual(
+      expect.arrayContaining([
+        'Downloading mod updates ahead of the restart: Sahrani',
+        'Mod updates downloaded, planning the restart: Sahrani',
+        'Restart planned for 14:15: game update, mod update (Sahrani)',
+      ]),
+    );
+
+    // The restart loads them; nothing is left.
+    server.onRestart = steam.install;
+    await advance(5);
+    expect(server.restarts).toHaveLength(1);
+    await advance(1);
+    expect(maintenance.updates().mods[0]).toMatchObject({ available: false, downloaded: false, held: null });
+  });
+
+  it('requests a game update alone at once', async () => {
+    const { steam, maintenance } = setup();
+    steam.latest = '101';
+    await maintenance.checkUpdates();
+    expect(maintenance.status().restart?.reasons).toEqual([{ kind: 'game', build: '101' }]);
+    expect(steam.downloads).toEqual([]);
+  });
+
+  it('plans the restart also when the download failed', async () => {
+    const { steam, maintenance, logs } = setup();
+    steam.modTimes.set('2', 2000);
+    steam.downloadFail = new Error('Mod download failed: 2');
+    await maintenance.checkUpdates();
+    await settle();
+    expect(logs).toContain('Mod update download failed, the restart tries again: Mod download failed: 2');
+    expect(maintenance.status().restart?.reasons).toEqual([{ kind: 'mods', mods: [SAHRANI] }]);
+    expect(maintenance.updates()).toMatchObject({ downloading: false, mods: [{ available: true, downloaded: false }] });
+  });
+
+  it('downloads once, and repeated checks neither download again nor move the plan', async () => {
+    const { steam, maintenance, advance } = setup();
+    steam.modTimes.set('2', 2000);
+    let open = () => {};
+    steam.gate = new Promise((resolve) => (open = resolve));
+    await maintenance.checkUpdates();
+    await maintenance.checkUpdates();
+    open();
+    await settle();
+    expect(steam.downloads).toEqual([['2']]);
+    const plan = maintenance.status().restart;
+    expect(plan?.at).toBe(later(now, 5).toISOString());
+
+    await advance(2);
+    await maintenance.checkUpdates();
+    await settle();
+    expect(steam.downloads).toEqual([['2']]);
+    expect(maintenance.status().restart).toEqual(plan);
+  });
+
+  it('keeps a downloaded mod available after a manager restart and plans its restart right away', async () => {
+    const { steam, server, maintenance } = setup();
+    // On disk since 12:00, the game runs since 10:00: downloaded before the manager restarted.
+    steam.modTimes.set('2', 2000);
+    steam.installedModTimes.set('2', 2000);
+    steam.changedAt.set('2', at('12:00').getTime());
+    await maintenance.checkUpdates();
+    expect(maintenance.updates().mods[0]).toMatchObject({ available: true, downloaded: true });
+    expect(maintenance.status().restart?.reasons).toEqual([{ kind: 'mods', mods: [SAHRANI] }]);
+    expect(steam.downloads).toEqual([]);
+
+    // Once a start has loaded it, it is up to date.
+    server.startedAt = at('13:00').toISOString();
+    await maintenance.checkUpdates();
+    expect(maintenance.updates().mods[0]).toMatchObject({ available: false, downloaded: false });
   });
 });

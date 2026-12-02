@@ -2,9 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { actor } from './actor.js';
 import { messageOf } from './errors.js';
-import type { EventData, EventType, ServerEvent } from './shared/types.js';
-
-const CAPACITY = 500;
+import { EVENT_HISTORY, type EventData, type EventType, type ServerEvent } from './shared/types.js';
 
 /**
  * Records an event: one sentence for the event history and the manager log alike. `data` goes to
@@ -45,7 +43,7 @@ export class EventLog {
               return [];
             }
           })
-          .slice(-CAPACITY)
+          .slice(-EVENT_HISTORY)
       : [];
   }
 
@@ -56,7 +54,7 @@ export class EventLog {
     const data = by ? { ...fields, by } : fields;
     this.log(text);
     this.entries.push(event);
-    const trimmed = this.entries.length > CAPACITY;
+    const trimmed = this.entries.length > EVENT_HISTORY;
     if (trimmed) this.entries.shift();
     this.write(event, trimmed);
     for (const listener of this.listeners) {

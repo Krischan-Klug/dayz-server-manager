@@ -92,18 +92,19 @@ describe('Metrics', () => {
 
   it('records the disk running low once, and again only after it recovered', async () => {
     const { metrics, state, events } = setup();
-    // On a volume of 100 GB, low means less than 5 GB free; on one of 20 GB, less than 2 GB.
-    state.space = { free: 6 * GB, total: 100 * GB };
+    // Low means 90 % or more used.
+    state.space = { free: 10.5 * GB, total: 100 * GB };
     await metrics.sample();
-    state.space = { free: 4.5 * GB, total: 100 * GB };
+    expect(metrics.disk().low).toBe(false);
+    state.space = { free: 10 * GB, total: 100 * GB };
     await metrics.sample();
     await metrics.sample();
-    expect(metrics.disk()).toEqual({ free: 4.5 * GB, total: 100 * GB, low: true });
-    state.space = { free: 5 * GB, total: 100 * GB };
+    expect(metrics.disk()).toEqual({ free: 10 * GB, total: 100 * GB, low: true });
+    state.space = { free: 11 * GB, total: 100 * GB };
     await metrics.sample();
     state.space = { free: 1.5 * GB, total: 20 * GB };
     await metrics.sample();
-    expect(events).toEqual(['disk-low: Low disk space: 4.5 GB free of 100.0 GB', 'disk-low: Low disk space: 1.5 GB free of 20.0 GB']);
+    expect(events).toEqual(['disk-low: Low disk space: 10.0 GB free of 100.0 GB', 'disk-low: Low disk space: 1.5 GB free of 20.0 GB']);
   });
 
   it('samples without a reachable host', async () => {

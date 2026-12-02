@@ -562,6 +562,42 @@ describe('audit', () => {
     }
     expect(events).toEqual(['kicked: Kicked Survivor: Rule 3 (by mona)']);
   });
+
+  it('records each change once with its user, and never a password, key or hook URL', async () => {
+    const { call, cookie, store, events } = await setUp();
+    const { content, revisions } = store.load();
+    const mods = [{ id: '1559212036', name: 'cf', title: 'CF' }];
+    await call('PUT', '/api/config/content', { revision: revisions.content, content: { ...content, mods } }, cookie);
+    await call('PUT', '/api/config/content', { revision: store.load().revisions.content, content: { ...content, mods } }, cookie);
+    await call('POST', '/api/rcon', { command: '#login admin-pass-1' }, cookie);
+    await call('PUT', '/api/accounts', { steamApiKey: GOOD_KEY, adminPassword: '' }, cookie);
+    const hook = await call('POST', '/api/hooks', { name: 'Team', kind: 'discord', url: 'https://hooks.test/api/webhooks/1/token-part', events: [], enabled: true }, cookie);
+    await call('DELETE', `/api/hooks/${(hook.body as { id: string }).id}`, undefined, cookie);
+    await call('POST', '/api/users', { name: 'Mia', role: 'moderator', password: 'mia-pass-123' }, cookie);
+    await call('PUT', '/api/users/mia', { role: 'moderator', password: 'mia-pass-456' }, cookie);
+    await call('PUT', '/api/files/content?path=profiles/notes.txt', { content: 'x' }, cookie);
+    await call('PUT', '/api/players/whitelist', [{ id: STEAM_ID, note: 'Friend' }], cookie);
+    await call('PUT', '/api/players/priority', [STEAM_ID], cookie);
+    await call('PUT', '/api/players/priority', [STEAM_ID], cookie);
+    await call('PUT', '/api/account/password', { current: 'owner-pass-1', next: 'new-pass-123' }, cookie);
+
+    expect(events).toEqual(
+      [
+        'Mods added: CF',
+        'RCon command: #login (arguments hidden)',
+        'Accounts changed: Steam Web API key set, admin password removed',
+        'Hook added: Team',
+        'Hook removed: Team',
+        'User mia added as moderator',
+        'User mia: password reset',
+        'File saved: profiles/notes.txt',
+        'Whitelist changed: 1 added',
+        'Priority queue changed: 1 added',
+        'Own password changed',
+      ].map((text) => `changed: ${text} (by boss)`),
+    );
+    expect(events.join('\n')).not.toMatch(/admin-pass|test-key|token-part|hooks\.test|mia-pass|new-pass/);
+  });
 });
 
 describe('login throttling', () => {

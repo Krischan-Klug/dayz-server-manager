@@ -92,15 +92,31 @@ Config → Updates controls game and mod updates.
   updates are only reported.
 - **Check every**: how often the manager asks Steam for the latest server build and mod
   versions, at least every 2 minutes.
-- **Restart delay**: time between finding an update and the restart that installs it.
+- **Restart delay**: time between finding an update and the restart that installs it. For mod
+  updates it counts from the end of their download, see below.
+
+Mod updates are downloaded ahead, while the game keeps running: SteamCMD puts changed files next
+to the ones the game has loaded instead of rewriting them. Only once the download is done (or has
+failed) is the restart planned, with its countdown; the restart itself then has little left to
+download and keeps the downtime short. A failed download is tried again during the restart, which
+reports the failure. Game updates are not downloaded ahead, since SteamCMD updates the server
+folder in place; a check that finds both plans one restart for both once the mods are downloaded.
+
+A mod update counts as available until the running game has loaded it: also when it is already
+downloaded, which the manager tells from the files (anything in the mod changed after the game
+started), so this holds across a restart of the manager as well. Such a mod plans its restart at
+the next check without downloading again. A cancelled restart skips its updates until a newer
+version; a mod that was downloaded already simply loads with the next start.
 
 Missing mods and a missing server are always downloaded at the next start, whatever the
-switches say; a newly added mod plans no restart on its own.
+switches say; a newly added mod plans no restart on its own and is not downloaded ahead.
 
 The **Updates** card on the Overview shows the installed and the latest game build and the mods
-with updates. **Check** asks Steam now; **Update and restart** plans a restart that installs what
-was found, also when automatic installation is off. A note under an entry says when an update is
-held back because the restart meant to install it did not.
+with updates; a mod already downloaded for the next start shows **Downloaded**, and the header
+reads **Downloading mods** while a download runs. **Check** asks Steam now; **Update and restart**
+requests a restart that installs what was found, also when automatic installation is off (mod
+updates are downloaded first, then the restart is planned). A note under an entry says when an
+update is held back because the restart meant to install it did not.
 
 ## Backups and logs
 
@@ -109,7 +125,8 @@ Config → Backups and logs:
 - **Back up on every planned restart**: takes a world backup while the game is stopped for a
   planned restart.
 - **Automatic backups to keep**: counts the backups of planned restarts and those taken before a
-  restore or a wipe. Manual and uploaded backups stay until deleted.
+  restore or a wipe, clean ones only (see [Backups](backups-and-config-packages.md#world-backups)).
+  Manual and uploaded backups stay until deleted.
 - **Logs to keep**: logs and crash dumps of this many server starts are kept, per kind of file.
 
 See [Backups and config packages](backups-and-config-packages.md) and

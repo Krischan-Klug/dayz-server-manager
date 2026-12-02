@@ -33,7 +33,7 @@ const manifestSchema = z.object({
   format: z.literal(1),
   createdAt: z.iso.datetime(),
   reason: z.enum(BACKUP_REASONS),
-  live: z.boolean(),
+  cleanStop: z.boolean().default(true),
   ...originFields,
   parts: z.array(z.enum(BACKUP_PARTS)).min(1),
 }) satisfies z.ZodType<BackupManifest>;
@@ -92,12 +92,31 @@ export class Backups {
     this.archives.remove(name);
   }
 
-  /** `live`: the game is running, so files may change while they are read. */
-  async create(reason: BackupReason, live: boolean): Promise<Backup> {
-    const backup = await this.take(reason, live);
+  /**
+   * Takes a backup and records it. The game must be stopped; `cleanStop` says whether it last
+   * ended cleanly. After an unclean end the backup is still taken: it may be the only copy.
+   */
+  async create(reason: BackupReason, cleanStop: boolean): Promise<Backup> {
+    const backup = await this.take(reason, cleanStop);
     await this.prune();
     if (!backup) throw new HttpError(409, 'Nothing to back up yet');
+    this.options.record('backup', `Backup created: ${backup.name}${cleanStop ? '' : ' (after an unclean stop)'}`, { backup: backup.name });
     return backup;
+  }
+
+  /**
+   * A manual backup as one operation, like a restore: the game is stopped when it runs, the
+   * backup is taken, and the game starts again when it ran. A backup changes nothing on the
+   * server, so the game starts again also when it fails.
+   */
+  backUp(server: Downtime): Promise<void> {
+    return server.whileStopped(
+      'Creating backup',
+      async () => {
+        await this.create('manual', server.cleanEnd);
+      },
+      { startOnFailure: true },
+    );
   }
 
   /** Takes over an uploaded backup after checking every entry. It is listed as `upload`. */
@@ -111,9 +130,7 @@ export class Backups {
       fs.mkdirSync(unpacked);
       await extract(received, unpacked);
       fs.writeFileSync(path.join(unpacked, MANIFEST), JSON.stringify({ ...manifest, reason: 'upload' } satisfies BackupManifest, null, 2));
-      const file = this.archives.newFile('upload');
-      await tar('-czf', file, ['-C', unpacked, MANIFEST, ...manifest.parts]);
-      return await this.archives.info(file);
+      return await this.archives.create('upload', (file) => tar('-czf', file, ['-C', unpacked, MANIFEST, ...manifest.parts]));
     } finally {
       fs.rmSync(work, { recursive: true, force: true });
     }
@@ -143,7 +160,7 @@ export class Backups {
   restore(name: string, parts: BackupPart[], server: Downtime): Promise<void> {
     return server.whileStopped('Restoring backup', async () => {
       await this.check(name, parts);
-      const safety = await this.take('before-restore', false);
+      const safety = await this.take('before-restore', server.cleanEnd);
       const saved = safety ? ` The previous state is saved as ${safety.name}.` : '';
       try {
         await this.unpack(this.archives.fileOf(name), parts);
@@ -163,7 +180,7 @@ export class Backups {
    */
   wipe(scope: WipeScope, server: Downtime): Promise<void> {
     return server.whileStopped('Wiping', async () => {
-      const safety = await this.take('before-wipe', false);
+      const safety = await this.take('before-wipe', server.cleanEnd);
       await this.prune();
       const saved = safety ? ` The previous state is saved as ${safety.name}.` : '';
       wipeWorld(this.options.serverDir, this.options.origin().mission, scope);
@@ -172,7 +189,7 @@ export class Backups {
   }
 
   /** Null when there is nothing to back up. */
-  private async take(reason: BackupReason, live: boolean): Promise<Backup | null> {
+  private async take(reason: BackupReason, cleanStop: boolean): Promise<Backup | null> {
     const { serverDir } = this.options;
     const origin = this.options.origin();
     const sources: Record<BackupPart, string[]> = {
@@ -183,15 +200,12 @@ export class Backups {
     const parts = BACKUP_PARTS.filter((part) => sources[part].length > 0);
     if (parts.length === 0) return null;
 
-    const manifest: BackupManifest = { format: 1, createdAt: new Date().toISOString(), reason, live, ...origin, parts };
+    const manifest: BackupManifest = { format: 1, createdAt: new Date().toISOString(), reason, cleanStop, ...origin, parts };
     const work = this.archives.tempDir();
-    const file = this.archives.newFile(reason);
     try {
       fs.writeFileSync(path.join(work, MANIFEST), JSON.stringify(manifest, null, 2));
-      await tar(
-        '-czf',
-        file,
-        [
+      return await this.archives.create(reason, (file) =>
+        tar('-czf', file, [
           '--ignore-case',
           ...RUNTIME_EXTENSIONS.map((extension) => `--exclude=profiles/*.${extension}`),
           // Paths in the server folder become the archive layout.
@@ -199,20 +213,20 @@ export class Backups {
           ...sources.access.map((access) => `--transform=s,^${access.replaceAll('.', '\\.')}$,access/${access},`),
           '-C', work, MANIFEST,
           '-C', serverDir, ...sources.world, ...sources.profiles, ...sources.access,
-        ],
-        { live },
+        ]),
       );
-    } catch (error) {
-      fs.rmSync(file, { force: true });
-      throw error;
     } finally {
       fs.rmSync(work, { recursive: true, force: true });
     }
-    return this.archives.info(file);
   }
 
+  /** Unclean automatic backups never count toward `keep`, so they cannot push out a clean one. */
   private prune(): Promise<void> {
-    return this.archives.prune(this.options.keep(), (backup) => backup.manifest !== null && AUTOMATIC.includes(backup.manifest.reason));
+    return this.archives.prune(
+      this.options.keep(),
+      (backup) => backup.manifest !== null && AUTOMATIC.includes(backup.manifest.reason),
+      (backup) => backup.manifest!.cleanStop,
+    );
   }
 
   /** Validates an archive as a backup; throws 400 with the reason. */

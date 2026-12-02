@@ -12,13 +12,18 @@ export type TrackerEvent = 'joined' | 'left';
 type Listener = (player: PlayerRef) => void;
 
 // Server messages BattlEye sends over RCon. Connects are not read: they carry the IP address.
-const VERIFIED = /^Verified GUID \(([0-9a-f]{32})\) of player #(\d+) (.+)$/;
+// A player joins once either message names the GUID: real servers were seen never to send the
+// verification.
+const JOINS = [
+  /^Player #(?<slot>\d+) (?<name>.+) - BE GUID: (?<guid>[0-9a-f]{32})$/,
+  /^Verified GUID \((?<guid>[0-9a-f]{32})\) of player #(?<slot>\d+) (?<name>.+)$/,
+];
 const DISCONNECTED = /^Player #(\d+) (.+) disconnected$/;
 const KICKED = /^Player #(\d+) (.+) \([0-9a-f]{32}\) has been kicked by BattlEye/;
 
 /**
  * Who is online: kept current by BattlEye's server messages between `players` polls, which
- * correct whatever a lost message got wrong. Emits `joined` once a player's GUID is verified and
+ * correct whatever a lost message got wrong. Emits `joined` once BattlEye names a player's GUID and
  * `left` when the player is gone. Players already online when the manager starts are taken over
  * without an event.
  */
@@ -39,28 +44,25 @@ export class PlayerTracker {
     return [...this.online.values()].sort((a, b) => a.slot - b.slot);
   }
 
-  /** Reads a server message; anything but a verified join or a leave is ignored. */
+  /** Reads a server message; anything but a join with GUID or a leave is ignored. */
   message(text: string): void {
-    const verified = VERIFIED.exec(text);
-    if (verified) {
-      const [, guid, slot, name] = verified;
-      return this.join({ slot: Number(slot), name: name!, guid: guid!, ping: 0, lobby: true });
-    }
+    const joined = JOINS.map((pattern) => pattern.exec(text)?.groups).find(Boolean);
+    if (joined) return this.join({ slot: Number(joined.slot), name: joined.name!, guid: joined.guid!, ping: 0, lobby: true });
     const gone = DISCONNECTED.exec(text) ?? KICKED.exec(text);
     if (gone) this.leave(Number(gone[1]));
   }
 
-  /** Takes the `players` list as the truth: verified players not known yet join, others leave. */
+  /** Takes the `players` list as the truth: players not known yet join, others leave. */
   sync(players: RconPlayer[]): void {
     const adopt = !this.adopted;
     this.adopted = true;
     for (const { slot, guid } of this.online.values()) {
       if (!players.some((player) => player.slot === slot && player.guid === guid)) this.leave(slot);
     }
-    for (const { verified, ...player } of players) {
+    for (const player of players) {
       const known = this.online.get(player.slot);
       if (known) this.online.set(player.slot, { ...known, ping: player.ping, lobby: player.lobby, name: player.name });
-      else if (verified) this.join(player, adopt);
+      else this.join(player, adopt);
     }
   }
 

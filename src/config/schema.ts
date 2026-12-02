@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MAX_MESSAGE } from '../shared/messages.js';
+import { MAX_PLAYERS } from '../shared/settings.js';
 
 const workshopId = z.string().regex(/^\d+$/, 'Workshop id must be numeric');
 
@@ -31,7 +32,7 @@ const settingValue = z.union([z.string(), z.number(), z.array(z.string())]);
 export const instanceSchema = z.strictObject({
   /** Server name in the browser (hostname) */
   name: z.string().min(1),
-  maxPlayers: z.number().int().min(1).max(127),
+  maxPlayers: z.number().int().min(1).max(MAX_PLAYERS),
   /** Password to join, empty for a public server */
   password: z.string(),
   autoStart: z.boolean(),

@@ -17,6 +17,9 @@ The server status and, for admins and owners, the controls (Start, or Restart an
 the header on every page. The state reads
 Running, Starting, Updating, Stopping, Stopped, Not installed or Failed; **Unreachable** means the
 `server` container does not answer, **Manager unreachable** that the browser lost the manager.
+**Not responding** (amber, with the time it began) replaces Running when the game, after it had
+answered RCon in this run, has not answered for a minute; it is recorded as an event when it
+begins and when the game answers again, see [Architecture](architecture.md#what-a-start-does).
 
 ## Console
 
@@ -54,7 +57,7 @@ Container logs are separate: Docker rotates them at five files of 10 MB per cont
 ## Performance
 
 The **Performance** card shows players, the game's CPU load and its memory over the last hour,
-24 hours or 7 days, and the disk space used on the data volume.
+24 hours or 7 days, and the disk space used on the data volume ("41 GB of 1007 GB").
 
 - CPU is in percent of one core, so it goes above 100 % with several cores busy.
 - The memory scale is the `server` container's memory limit, else the machine's memory.
@@ -63,14 +66,15 @@ The **Performance** card shows players, the game's CPU load and its memory over 
 The manager samples once a minute into `metrics.jsonl`, keeps seven days and compacts the file
 once a day. The longer ranges are averaged into fewer than 300 points, players at their highest.
 
-When free space falls below 10 % or 5 GB, whichever is smaller, a "Low disk space" event is
-recorded once, and again only after the space has recovered.
+When 90 % or more of the data volume is used, the disk is shown in the warning colour with an
+**Almost full** badge, and a "Low disk space" event is recorded once, and again only after the
+space has recovered.
 
 ## Activity
 
 The **Activity** card lists the events of the server, newest first, each with the user who caused
 it ("· by name"). About eight fit; the list scrolls, and **Show more** loads earlier ones into it.
-The newest 500 events are kept. What is recorded is listed under
+The newest 2000 events are kept, a busy week of config changes and more. What is recorded is listed under
 [Architecture](architecture.md#events); the same events can be sent elsewhere with
 [hooks](hooks.md).
 
@@ -111,7 +115,7 @@ whose report has been pruned, show no actions.
 | Route | Permission | Purpose |
 | --- | --- | --- |
 | `GET /api/status` | view | Server state, players, plan and updates. |
-| `GET /api/events?limit=` | view | The history, newest first, at most 500; a crash with the file name of its report while it is kept. |
+| `GET /api/events?limit=` | view | The history, newest first, at most 2000; a crash with the file name of its report while it is kept. |
 | `GET /api/metrics?range=1h\|24h\|7d` | view | Performance samples. |
 | `GET /api/logs/live` | view | Manager log and game output as Server-Sent Events: the retained lines first, then live. |
 | `GET /api/logs` | view | The log files. |

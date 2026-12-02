@@ -11,7 +11,7 @@ export function UpdatesCard() {
   const control = useCan('server');
   if (!view) return null;
   const { up } = view;
-  const { checkedAt, checking, error, game, mods } = view.updates;
+  const { checkedAt, checking, downloading, error, game, mods } = view.updates;
   const available = mods.filter((mod) => mod.available);
   const anything = game.available || available.length > 0;
 
@@ -19,7 +19,7 @@ export function UpdatesCard() {
     if (await run(api.checkUpdates)) await refresh();
   };
   const apply = async () => {
-    if (await run(api.applyUpdates, 'Restart planned for the updates')) await refresh();
+    if (await run(api.applyUpdates, 'Restart requested for the updates')) await refresh();
   };
 
   return (
@@ -28,7 +28,9 @@ export function UpdatesCard() {
       icon={DownloadIcon}
       actions={
         <>
-          <span className="hint">{checking ? 'Checking …' : checkedAt ? `Checked ${formatWhen(checkedAt)}` : 'Not checked'}</span>
+          <span className="hint">
+            {checking ? 'Checking …' : downloading ? 'Downloading mods …' : checkedAt ? `Checked ${formatWhen(checkedAt)}` : 'Not checked'}
+          </span>
           {control && (
             <Button variant="ghost" icon={RefreshIcon} disabled={pending || checking} onClick={() => void check()}>
               Check
@@ -63,7 +65,15 @@ export function UpdatesCard() {
               <div>{mod.title}</div>
               {mod.held && <div className="hint warn-text">{mod.held}</div>}
             </div>
-            {mod.installedAt ? <Badge tone="warn">Update available</Badge> : <Badge tone="info">Not downloaded</Badge>}
+            {mod.downloaded ? (
+              <Badge tone="muted" title="Loads with the next start">
+                Downloaded
+              </Badge>
+            ) : mod.installedAt ? (
+              <Badge tone="warn">Update available</Badge>
+            ) : (
+              <Badge tone="info">Not downloaded</Badge>
+            )}
           </li>
         ))}
       </ul>

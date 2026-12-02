@@ -8,6 +8,9 @@ export type CfgValue = string | number | string[];
 export const MANAGED_KEYS = ['hostname', 'password', 'passwordAdmin', 'maxPlayers', 'steamQueryPort'] as const;
 export type ManagedKey = (typeof MANAGED_KEYS)[number];
 
+/** The most players a DayZ server takes (`maxPlayers`). */
+export const MAX_PLAYERS = 127;
+
 export const quote = (value: string) => `"${value.replaceAll('"', '""')}"`;
 const unquote = (text: string) => text.slice(1, -1).replaceAll('""', '"');
 

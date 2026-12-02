@@ -24,7 +24,8 @@ import type {
 } from './shared/types.js';
 import { moveWorld } from './world.js';
 
-const KEEP = 30;
+/** Only the automatic `before-import` snapshots are pruned; packages a person made stay until deleted. */
+const KEEP_AUTOMATIC = 30;
 const MANIFEST = 'manifest.json';
 const SETTINGS = 'content.yaml';
 const FILES = 'files';
@@ -35,6 +36,7 @@ const manifestSchema = z.object({
   format: z.literal(1),
   createdAt: z.iso.datetime(),
   label: z.string(),
+  automatic: z.boolean().default(false),
   managerVersion: z.string(),
   ...originFields,
 }) satisfies z.ZodType<PackageManifest>;
@@ -53,7 +55,8 @@ function allows(entry: string, type: 'file' | 'directory'): boolean {
 
 const readSettings = (dir: string) => readContent(path.join(dir, SETTINGS));
 
-function listChange(current: ModRef[], next: ModRef[]): ModListChange {
+/** How a mod list changes from `current` to `next`. */
+export function listChange(current: ModRef[], next: ModRef[]): ModListChange {
   const info = ({ id, name, title }: ModRef): ModInfo => ({ id, name, title: title ?? name });
   const ids = (mods: ModRef[]) => new Set(mods.map((mod) => mod.id));
   const [before, after] = [ids(current), ids(next)];
@@ -120,14 +123,19 @@ export class Packages {
     this.archives.remove(name);
   }
 
-  /** Saves the current configuration as a package. */
-  async create(label = ''): Promise<ConfigPackage> {
+  /** Saves the current configuration as a package a person made; it stays until deleted. */
+  create(label = ''): Promise<ConfigPackage> {
+    return this.save(label, false);
+  }
+
+  private async save(label: string, automatic: boolean): Promise<ConfigPackage> {
     const work = this.archives.tempDir();
     try {
       const manifest: PackageManifest = {
         format: 1,
         createdAt: new Date().toISOString(),
         label,
+        automatic,
         managerVersion: this.options.managerVersion,
         ...this.options.origin(),
       };
@@ -136,10 +144,9 @@ export class Packages {
       if (fs.existsSync(settings)) fs.copyFileSync(settings, path.join(work, SETTINGS));
       this.options.files.snapshot(path.join(work, FILES));
       const entries = [MANIFEST, SETTINGS, FILES].filter((entry) => fs.existsSync(path.join(work, entry)));
-      const file = this.archives.newFile(label);
-      await tar('-czf', file, ['-C', work, ...entries]);
-      await this.archives.prune(KEEP);
-      return await this.archives.info(file);
+      const created = await this.archives.create(label, (file) => tar('-czf', file, ['-C', work, ...entries]));
+      await this.archives.prune(KEEP_AUTOMATIC, (archive) => archive.manifest?.automatic === true);
+      return created;
     } finally {
       fs.rmSync(work, { recursive: true, force: true });
     }
@@ -211,7 +218,7 @@ export class Packages {
 
     return server.whileStopped('Applying config package', async () => {
       const { stagingDir, contentDir, serverDir, files } = this.options;
-      await this.create('before-import');
+      await this.save('before-import', true);
       files.restore(path.join(stagingDir, FILES), readSettings(stagingDir).mission, profiles);
       fs.mkdirSync(contentDir, { recursive: true });
       fs.copyFileSync(path.join(stagingDir, SETTINGS), path.join(contentDir, SETTINGS));

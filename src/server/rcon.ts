@@ -144,19 +144,18 @@ export class RconClient {
 }
 
 /** A line of the `players` output. The address is left out: the manager keeps no IP addresses. */
-export interface RconPlayer extends Omit<Player, 'since'> {
-  /** BattlEye has verified the GUID: `(OK)` rather than `(?)` */
-  verified: boolean;
-}
+export type RconPlayer = Omit<Player, 'since'>;
 
-// `players` output: "0   127.0.0.1:2304    32   0123...cdef(OK) Name (Lobby)"
-const PLAYER_LINE = /^(\d+)\s+\S+:\d+\s+(-?\d+)\s+(\S+?)\(([^)]*)\)\s+(.*?)(\s+\(Lobby\))?$/;
+// `players` output: "0   127.0.0.1:2304    32   0123...cdef(OK) Name (Lobby)". The check after the
+// GUID, `(OK)` or `(?)`, is not read: BattlEye may never verify it. A player still connecting has
+// `-` and no check instead of a GUID, so the line does not match until the GUID is there.
+const PLAYER_LINE = /^(\d+)\s+\S+:\d+\s+(-?\d+)\s+(\S+?)\([^)]*\)\s+(.*?)(\s+\(Lobby\))?$/;
 
 export function parsePlayers(output: string): RconPlayer[] {
   return output.split('\n').flatMap((line) => {
     const match = PLAYER_LINE.exec(line.trim());
     if (!match) return [];
-    const [, slot, ping, guid, check, name, lobby] = match;
-    return [{ slot: Number(slot), ping: Number(ping), guid: guid!, verified: check === 'OK', name: name!, lobby: Boolean(lobby) }];
+    const [, slot, ping, guid, name, lobby] = match;
+    return [{ slot: Number(slot), ping: Number(ping), guid: guid!, name: name!, lobby: Boolean(lobby) }];
   });
 }

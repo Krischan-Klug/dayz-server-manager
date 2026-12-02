@@ -272,6 +272,7 @@ describe('Packages', () => {
         await task();
         if (running) steps.push('start');
       },
+      cleanEnd: true,
     };
     return { server, steps };
   };
@@ -283,7 +284,7 @@ describe('Packages', () => {
   it('writes a manifest as the first entry and lists packages with it', async () => {
     put('content/content.yaml', 'mission: m');
     const created = await packages().create('export');
-    expect(created.manifest).toMatchObject({ format: 1, label: 'export', instance: 'Dev', managerVersion: '1.2.3', mission: 'm', gameBuild: '100' });
+    expect(created.manifest).toMatchObject({ format: 1, label: 'export', automatic: false, instance: 'Dev', managerVersion: '1.2.3', mission: 'm', gameBuild: '100' });
     const entries: string[] = [];
     await scanTar(packages().fileOf(created.name), (entry) => void entries.push(entry.path));
     expect(entries[0]).toBe('manifest.json');
@@ -380,7 +381,30 @@ describe('Packages', () => {
     expect(steps).toEqual(['stop', 'Applying config package', 'start']);
     expect(text(`${mission}/a.xml`)).toBe('v1');
     const history = await packages().list();
-    expect(history[0]!.manifest?.label).toBe('before-import');
+    expect(history[0]!.manifest).toMatchObject({ label: 'before-import', automatic: true });
+  });
+
+  it('prunes only the automatic snapshots; packages a person made stay until deleted', async () => {
+    put('content/content.yaml', 'mission: m');
+    const { manifest } = await packages().create('export');
+    // 30 automatic snapshots, and a package of an older version (no `automatic`) older than all of them.
+    const { automatic: _, ...withoutField } = manifest!;
+    const write = async (name: string, fields: object) => {
+      put(`${name}/manifest.json`, JSON.stringify({ ...withoutField, ...fields }));
+      put(`${name}/content.yaml`, 'mission: m');
+      await tar('-czf', at(`${name}.tar.gz`), ['-C', at(name), 'manifest.json', 'content.yaml']);
+    };
+    await write('auto', { createdAt: '2020-01-01T00:00:00.000Z', label: 'before-import', automatic: true });
+    await write('older', { createdAt: '2019-01-01T00:00:00.000Z', label: 'kept' });
+    for (let n = 10; n < 40; n++) fs.copyFileSync(at('auto.tar.gz'), at(`packages/2020-01-01_00-00-${n}_before-import.tar.gz`));
+    fs.copyFileSync(at('older.tar.gz'), at('packages/2019-01-01_00-00-00_kept.tar.gz'));
+
+    await stageLatest();
+    await packages().apply({ profiles: [], keepWorld: false }, fakeServer(false).server);
+    const history = await packages().list();
+    expect(history.filter((item) => item.manifest?.automatic)).toHaveLength(30);
+    expect(history.map((item) => item.name)).not.toContain('2020-01-01_00-00-10_before-import.tar.gz');
+    expect(history.filter((item) => !item.manifest?.automatic).map((item) => item.manifest?.label)).toEqual(['export', 'kept']);
   });
 
   it('moves the world to a renamed mission on the same map, and leaves it on another map', async () => {

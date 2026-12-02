@@ -15,7 +15,7 @@ export type HookKind = (typeof HOOK_KINDS)[number];
 /** Colour of a Discord embed: `good` green, `warning` amber, `failure` red. */
 export type Severity = 'neutral' | 'good' | 'warning' | 'failure';
 
-export const HOOK_GROUPS = ['Server', 'Updates', 'Data', 'Players', 'System'] as const;
+export const HOOK_GROUPS = ['Server', 'Updates', 'Data', 'Players', 'Config', 'System'] as const;
 export type HookGroup = (typeof HOOK_GROUPS)[number];
 
 interface EventInfo {
@@ -32,6 +32,9 @@ export const HOOK_EVENT_INFO: Record<HookEventType, EventInfo> = {
   restarted: { group: 'Server', label: 'Server restarted', severity: 'good' },
   crashed: { group: 'Server', label: 'Server crashed', severity: 'failure' },
   'start-failed': { group: 'Server', label: 'Start failed', severity: 'failure' },
+  killed: { group: 'Server', label: 'Server killed', severity: 'failure' },
+  unresponsive: { group: 'Server', label: 'Server not responding', severity: 'warning' },
+  responsive: { group: 'Server', label: 'Server responds again', severity: 'good' },
   updated: { group: 'Updates', label: 'Updated', severity: 'good' },
   'update-failed': { group: 'Updates', label: 'Update failed', severity: 'failure' },
   backup: { group: 'Data', label: 'Backup created', severity: 'neutral' },
@@ -44,6 +47,7 @@ export const HOOK_EVENT_INFO: Record<HookEventType, EventInfo> = {
   'player-joined': { group: 'Players', label: 'Player joined', severity: 'neutral' },
   'player-left': { group: 'Players', label: 'Player left', severity: 'neutral' },
   'player-killed': { group: 'Players', label: 'Player killed', severity: 'warning' },
+  changed: { group: 'Config', label: 'Config changed', severity: 'neutral' },
   'disk-low': { group: 'System', label: 'Low disk space', severity: 'warning' },
 };
 

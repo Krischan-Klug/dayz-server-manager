@@ -4,6 +4,7 @@ import { actingAs } from '../actor.js';
 import { instanceSchema } from '../config/schema.js';
 import type { ConfigStore } from '../config/store.js';
 import { HttpError, messageOf } from '../errors.js';
+import type { RecordEvent } from '../events.js';
 import type { SecretStore } from '../secrets.js';
 import type { ServerController } from '../server/controller.js';
 import type { Accounts, PasswordChange, Session, SetupInfo } from '../shared/types.js';
@@ -25,6 +26,8 @@ export interface SessionOptions {
   server: Pick<ServerController, 'installed' | 'busy' | 'state' | 'markRestartNeeded'>;
   /** Starts the server as the Start button does, installing it first when needed */
   start: () => Promise<void>;
+  /** For changes of the own password and the accounts; never with a value */
+  record: RecordEvent;
 }
 
 /** Body limit of the routes that anyone may reach */
@@ -44,7 +47,7 @@ const setupBody = z.object({
   steamPassword: z.string(),
   steamApiKey: z.string().trim(),
   adminPassword: z.string(),
-  server: z.object({ name: z.string().trim().min(1), maxPlayers: z.number().int().min(1).max(127), password: z.string() }),
+  server: z.object({ name: z.string().trim().min(1), maxPlayers: instanceSchema.shape.maxPlayers, password: z.string() }),
 });
 
 const accountsBody = z.object({
@@ -97,6 +100,7 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
     if (user.builtIn) throw new HttpError(409, 'Your password is UI_PASSWORD in the environment; change it there');
     if (!(await auth.authenticate(user.name, current, request.ip))) throw new HttpError(403, 'The current password is wrong');
     await users.update(user.name, { password: next }, user.name);
+    options.record('changed', 'Own password changed');
     return reply.header('set-cookie', auth.issue(users.find(user.name)!, isSecure(request))).send({ ok: true });
   });
 
@@ -163,6 +167,9 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
     const adminChanged = adminPassword !== undefined && adminPassword !== secrets.values.adminPassword;
     secrets.update({ steamUsername: account?.username, steamPassword: account?.password, steamApiKey, adminPassword });
     if (adminChanged) server.markRestartNeeded();
+    const what = (entry: string, value: string | undefined) => (value === undefined ? [] : [`${entry} ${value ? 'set' : 'removed'}`]);
+    const parts = [...what('Steam account', account?.username), ...what('Steam Web API key', steamApiKey), ...what('admin password', adminPassword)];
+    if (parts.length > 0) options.record('changed', `Accounts changed: ${parts.join(', ')}`);
     return secrets.summary();
   });
 }

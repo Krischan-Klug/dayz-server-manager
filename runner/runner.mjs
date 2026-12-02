@@ -16,8 +16,8 @@
  *                             no game runs; memoryTotal is the container's memory limit, else the
  *                             machine's memory.
  *
- * On SIGTERM it announces `stopping`, gives the manager 30 s to shut the game down cleanly, then
- * sends SIGTERM, then SIGKILL after another 30 s, and exits.
+ * On SIGTERM it announces `stopping` and gives the manager a minute to shut the game down cleanly,
+ * then sends SIGTERM, SIGKILL only once the game still runs 10.5 minutes after the stop began, and exits.
  */
 import { spawn } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -33,6 +33,14 @@ const RING_SIZE = 2000;
 const PING_MS = 15_000;
 const BODY_LIMIT = 64 * 1024;
 const SIGNALS = ['SIGTERM', 'SIGKILL'];
+/** The manager's clean shutdown through RCon comes first; after this, SIGTERM, on which the game also saves and exits. */
+const GRACE_MS = 60_000;
+/**
+ * SIGKILL only this long after the stop began: a kill while the game saves can corrupt the world,
+ * and a large world takes minutes. Half a minute after the manager's own kill, which it records as
+ * an event, so this one only acts when the manager is gone.
+ */
+const KILL_AFTER_MS = 10.5 * 60_000;
 /** Linux counts CPU time in ticks of 1/100 s (USER_HZ) on every common platform. */
 const CLOCK_TICKS = 100;
 /** cgroup v2, then v1; a limit that is not set reads `max` or a huge number. */
@@ -122,10 +130,11 @@ async function readJson(request) {
  * @param {object} [options]
  * @param {string} [options.dataDir]
  * @param {Launch} [options.launch] Replaces the server binary. For tests only.
- * @param {number} [options.graceMs] How long each shutdown step waits.
+ * @param {number} [options.graceMs] How long a shutdown waits for the manager before it sends SIGTERM.
+ * @param {number} [options.killAfterMs] How long after its start a shutdown sends SIGKILL.
  * @param {number} [options.sampleMs] How often the game's CPU time is sampled.
  */
-export function createRunner({ dataDir = DATA_DIR, launch, graceMs = 30_000, sampleMs = 5000 } = {}) {
+export function createRunner({ dataDir = DATA_DIR, launch, graceMs = GRACE_MS, killAfterMs = KILL_AFTER_MS, sampleMs = 5000 } = {}) {
   const serverDir = path.join(dataDir, 'server');
   const homeDir = path.join(dataDir, 'home');
   const binary = launch ?? { command: path.join(serverDir, 'DayZServer'), args: [] };
@@ -304,7 +313,10 @@ export function createRunner({ dataDir = DATA_DIR, launch, graceMs = 30_000, sam
     if (current) {
       // The manager reacts to `stopping` with a clean shutdown through RCon; escalate only after that.
       if (!(await within(exited, graceMs))) current.kill('SIGTERM');
-      if (!(await within(exited, graceMs))) current.kill('SIGKILL');
+      if (!(await within(exited, killAfterMs - graceMs))) {
+        console.log(`Server still running ${killAfterMs / 60_000} minutes after the stop began, killing it`);
+        current.kill('SIGKILL');
+      }
       await exited;
     }
     clearInterval(ping);

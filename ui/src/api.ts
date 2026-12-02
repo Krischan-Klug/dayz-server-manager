@@ -115,7 +115,7 @@ export const api = {
   planRestart: (minutes: number) => request<{ restart: RestartPlan | null }>('POST', '/restart/plan', { minutes }),
   cancelRestart: () => request('DELETE', '/restart/plan'),
   checkUpdates: () => request<UpdateState>('POST', '/updates/check'),
-  applyUpdates: () => request<{ restart: RestartPlan | null }>('POST', '/updates/apply'),
+  applyUpdates: () => request<UpdateState>('POST', '/updates/apply'),
   events: (limit: number) => request<ServerEvent[]>('GET', `/events?limit=${limit}`),
   rcon: (command: string) => request<{ response: string }>('POST', '/rcon', { command }),
   metrics: (range: MetricRange) => request<Metrics>('GET', `/metrics?range=${range}`),
@@ -196,7 +196,7 @@ export const api = {
   discardStaged: () => request('DELETE', '/packages/staged'),
 
   backups: () => request<Backup[]>('GET', '/backups'),
-  createBackup: () => request<Backup>('POST', '/backups'),
+  createBackup: () => request('POST', '/backups'),
   uploadBackup: (file: File) => upload<Backup>('/backups/upload', file),
   restoreBackup: (name: string, restore: RestoreRequest) => request('POST', `/backups/${name}/restore`, restore),
   deleteBackup: (name: string) => request('DELETE', `/backups/${name}`),

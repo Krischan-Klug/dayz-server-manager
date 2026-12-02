@@ -124,6 +124,7 @@ const watcher = new UpdateWatcher({
     const { content } = store.load();
     return [...content.mods, ...content.serverMods];
   },
+  startedAt: () => controller.status().startedAt,
   busy: () => controller.busy,
   log: logManager,
 });
@@ -137,6 +138,7 @@ const maintenance = new Maintenance({
   server: controller,
   announcer,
   watcher,
+  steam,
   settings: () => store.load().instance,
   log: logManager,
   record: events.record,

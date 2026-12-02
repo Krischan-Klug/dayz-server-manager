@@ -47,8 +47,8 @@ Without a key, mods are added without their requirements; add those by hand.
 
 Each mod shows **Update available** when the Workshop has a newer version than the one
 installed, and **Not downloaded** until its first download. The help next to the badge gives the
-date of the installed version. Mod updates follow Config → Updates, see
-[Configuration](configuration.md#updates).
+date of the installed version. Mod updates follow Config → Updates and are downloaded while the
+server runs, before their restart, see [Configuration](configuration.md#updates).
 
 ## Remove a mod
 

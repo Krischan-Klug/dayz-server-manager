@@ -1,6 +1,6 @@
 import { lazy, useEffect, useRef, useState } from 'react';
 import { DEFAULT_INSTANCE } from '../../../../src/config/defaults';
-import { parseSettings, renderSettings } from '../../../../src/shared/settings';
+import { MAX_PLAYERS, parseSettings, renderSettings } from '../../../../src/shared/settings';
 import type { EditorHandle } from '../../CodeEditor';
 import { api } from '../../api';
 import { Card, Field, Fields, FormSection, Lazy, Loading, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
@@ -21,7 +21,7 @@ interface ServerForm {
 const SERVER: FormSpec<ServerForm> = {
   read: ({ name, maxPlayers, password, autoStart }) => ({ name, maxPlayers: String(maxPlayers), password, autoStart }),
   write: (form, instance) => ({ ...instance, name: form.name.trim(), maxPlayers: Number(form.maxPlayers), password: form.password, autoStart: form.autoStart }),
-  problems: (form) => ({ name: form.name.trim() ? undefined : 'Required', maxPlayers: numberError(form.maxPlayers, 1, 127) }),
+  problems: (form) => ({ name: form.name.trim() ? undefined : 'Required', maxPlayers: numberError(form.maxPlayers, 1, MAX_PLAYERS) }),
 };
 
 /**
@@ -110,7 +110,7 @@ export function GameSettings() {
             <NumberInput
               value={draft.maxPlayers}
               min={1}
-              max={127}
+              max={MAX_PLAYERS}
               placeholder={String(DEFAULT_INSTANCE.maxPlayers)}
               onChange={(maxPlayers) => patch({ maxPlayers })}
             />

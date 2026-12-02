@@ -26,13 +26,13 @@ afterEach(async () => {
   await Promise.all(runners.splice(0).map((runner) => runner.shutdown()));
 });
 
-async function setup({ mode = 'normal', graceMs = 100, sampleMs = 5000 } = {}) {
+async function setup({ mode = 'normal', graceMs = 100, killAfterMs = 200, sampleMs = 5000 } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dzr-'));
   fs.mkdirSync(path.join(root, 'server'));
   const game = path.join(root, 'game.cjs');
   const flag = path.join(root, 'exit');
   fs.writeFileSync(game, GAME);
-  const runner = createRunner({ dataDir: root, launch: { command: process.execPath, args: [game, flag, mode] }, graceMs, sampleMs });
+  const runner = createRunner({ dataDir: root, launch: { command: process.execPath, args: [game, flag, mode] }, graceMs, killAfterMs, sampleMs });
   runners.push(runner);
   const port = await runner.listen(0);
   const token = fs.readFileSync(path.join(root, 'runner-token'), 'utf8');
@@ -154,7 +154,7 @@ describe('runner', () => {
   });
 
   it('on shutdown announces stopping and waits for the server to end on its own', async () => {
-    const { runner, call, collect, flag } = await setup({ graceMs: 10_000 });
+    const { runner, call, collect, flag } = await setup({ graceMs: 10_000, killAfterMs: 20_000 });
     await call('POST', '/start', { args: [] });
     const shutdown = runner.shutdown();
     expect((await call('GET', '/status')).body.stopping).toBe(true);
@@ -187,10 +187,12 @@ describe('runner', () => {
     expect(await shutdownExit(instance)).toMatchObject({ signal: 'SIGTERM' });
   });
 
-  it.skipIf(process.platform === 'win32')('on shutdown kills a server that ignores SIGTERM', async () => {
-    const instance = await setup({ mode: 'stubborn', graceMs: 50 });
+  it.skipIf(process.platform === 'win32')('on shutdown kills a server that ignores SIGTERM, only after the kill time', async () => {
+    const instance = await setup({ mode: 'stubborn', graceMs: 50, killAfterMs: 300 });
     await instance.call('POST', '/start', { args: [] });
     await instance.collect(0, (events) => events.length >= 2);
+    const begun = Date.now();
     expect(await shutdownExit(instance)).toMatchObject({ signal: 'SIGKILL' });
+    expect(Date.now() - begun).toBeGreaterThanOrEqual(300);
   });
 });

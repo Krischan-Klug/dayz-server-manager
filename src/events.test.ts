@@ -4,12 +4,12 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { actingAs, unattended } from './actor.js';
 import { EventLog } from './events.js';
-import type { EventData, ServerEvent } from './shared/types.js';
+import { EVENT_HISTORY, type EventData, type ServerEvent } from './shared/types.js';
 
 const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-')), 'events.jsonl');
 
 describe('EventLog', () => {
-  it('records events to the log and the file, lists newest first and keeps the newest 500', () => {
+  it('records events to the log and the file, lists newest first and keeps only the newest', () => {
     const file = tmpFile();
     const logs: string[] = [];
     const heard: [ServerEvent, EventData][] = [];
@@ -28,11 +28,11 @@ describe('EventLog', () => {
     expect(events.list(1)).toEqual([{ at: '2026-12-01T00:00:01.000Z', type: 'wiped', text: 'Wiped: world and players.' }]);
     expect(new EventLog(file, () => {}).list(50).map((event) => event.type)).toEqual(['wiped', 'started']);
 
-    for (let i = 0; i < 500; i++) events.record('backup', `Backup created: ${i}`);
+    for (let i = 0; i < EVENT_HISTORY; i++) events.record('backup', `Backup created: ${i}`);
     const reloaded = new EventLog(file, () => {});
-    expect(reloaded.list(1000)).toHaveLength(500);
-    expect(reloaded.list(1)[0]?.text).toBe('Backup created: 499');
-    expect(fs.readFileSync(file, 'utf8').trim().split('\n')).toHaveLength(500);
+    expect(reloaded.list(EVENT_HISTORY * 2)).toHaveLength(EVENT_HISTORY);
+    expect(reloaded.list(1)[0]?.text).toBe(`Backup created: ${EVENT_HISTORY - 1}`);
+    expect(fs.readFileSync(file, 'utf8').trim().split('\n')).toHaveLength(EVENT_HISTORY);
   });
 
   it('names the user of the work that caused an event, also after awaits and timers, but not the manager\'s own work', async () => {

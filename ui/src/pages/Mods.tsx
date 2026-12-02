@@ -156,7 +156,13 @@ function ModList({ title, icon, mods, pending, updates, problems, onMove, onRemo
                     {label(mod)}
                   </span>
                   <span className="mod-folder mono">@{mod.name}</span>
-                  {update?.available && update.installedAt && <Badge tone="warn">Update available</Badge>}
+                  {update?.downloaded ? (
+                    <Badge tone="muted" title="Loads with the next start">
+                      Downloaded
+                    </Badge>
+                  ) : (
+                    update?.available && update.installedAt && <Badge tone="warn">Update available</Badge>
+                  )}
                   {update && !update.installedAt && <Badge tone="info">Not downloaded</Badge>}
                   {issues.length > 0 && <Badge tone="warn">Load order</Badge>}
                   {(update?.installedAt || issues.length > 0) && (

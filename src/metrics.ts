@@ -14,9 +14,8 @@ const RANGES: Record<MetricRange, { ms: number; buckets: number }> = {
   '24h': { ms: DAY, buckets: 288 },
   '7d': { ms: 7 * DAY, buckets: 288 },
 };
-/** Space is low below 10 % or 5 GB free, whichever is smaller. */
-const LOW_SHARE = 0.1;
-const LOW_BYTES = 5 * 1024 ** 3;
+/** Space is low from this share of the volume used: the Overview warns and `disk-low` is recorded. */
+const LOW_USED_SHARE = 0.9;
 
 type Space = Pick<DiskSpace, 'free' | 'total'>;
 
@@ -153,7 +152,7 @@ export class Metrics {
   /** The data volume's space, read fresh. Records `disk-low` once when it runs low, again only after it recovered. */
   disk(): DiskSpace {
     const { free, total } = (this.options.space ?? statfs)(this.options.dataDir);
-    const low = free < Math.min(total * LOW_SHARE, LOW_BYTES);
+    const low = total > 0 && total - free >= total * LOW_USED_SHARE;
     if (low && !this.diskLow) this.options.record('disk-low', `Low disk space: ${gigabytes(free)} free of ${gigabytes(total)}`);
     this.diskLow = low;
     return { free, total, low };

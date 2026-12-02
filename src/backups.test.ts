@@ -5,9 +5,9 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { receive, scanTar } from './archives.js';
+import { ArchiveDir, receive, scanTar } from './archives.js';
 import { Backups } from './backups.js';
-import type { Downtime } from './server/controller.js';
+import type { Downtime, WhileStoppedOptions } from './server/controller.js';
 import type { BackupManifest, Origin } from './shared/types.js';
 
 let root: string;
@@ -56,25 +56,35 @@ function tarGz(entries: { name: string; type?: string; content?: string; link?: 
 }
 
 const manifest = (changes: Partial<BackupManifest> = {}): string =>
-  JSON.stringify({ format: 1, createdAt: '2026-11-01T10:00:00.000Z', reason: 'manual', live: false, ...origin, parts: ['world'], ...changes });
+  JSON.stringify({ format: 1, createdAt: '2026-11-01T10:00:00.000Z', reason: 'manual', ...origin, parts: ['world'], ...changes });
 
 const upload = (archive: Buffer) => backups().upload(Readable.from([archive]));
 
 /** Runs the task like the controller: stops a running game, starts it again only after success. */
 class FakeServer implements Downtime {
   readonly steps: string[] = [];
-  constructor(public running: boolean) {}
+  constructor(
+    public running: boolean,
+    readonly cleanEnd = true,
+  ) {}
 
-  async whileStopped(activity: string, task: () => Promise<void>): Promise<void> {
+  async whileStopped(activity: string, task: () => Promise<void>, { startOnFailure = false }: WhileStoppedOptions = {}): Promise<void> {
     const wasRunning = this.running;
     if (wasRunning) this.steps.push('stop');
     this.running = false;
     this.steps.push(activity);
-    await task();
-    if (wasRunning) {
+    const start = () => {
+      if (!wasRunning) return;
       this.steps.push('start');
       this.running = true;
+    };
+    try {
+      await task();
+    } catch (error) {
+      if (startOnFailure) start();
+      throw error;
     }
+    start();
   }
 }
 
@@ -93,9 +103,45 @@ beforeEach(() => {
 });
 
 describe('Backups', () => {
+  it('takes a manual backup with the game stopped, starts it again and records it', async () => {
+    const server = new FakeServer(true);
+    await backups().backUp(server);
+    expect(server.steps).toEqual(['stop', 'Creating backup', 'start']);
+    const [backup] = await backups().list();
+    expect(backup!.manifest).toEqual({ format: 1, createdAt: expect.any(String), reason: 'manual', cleanStop: true, ...origin, parts: ['world', 'profiles', 'access'] });
+    expect(events).toEqual([`backup: Backup created: ${backup!.name}`]);
+  });
+
+  it('marks every backup taken after an unclean end of the game, and an upload keeps the mark', async () => {
+    await backups().backUp(new FakeServer(true, false));
+    await backups().create('restart', false);
+    const [restart, manual] = await backups().list();
+    expect([manual!.manifest, restart!.manifest]).toMatchObject([
+      { reason: 'manual', cleanStop: false },
+      { reason: 'restart', cleanStop: false },
+    ]);
+    expect(events).toEqual([`backup: Backup created: ${manual!.name} (after an unclean stop)`, `backup: Backup created: ${restart!.name} (after an unclean stop)`]);
+
+    await backups().restore(manual!.name, ['world'], new FakeServer(false, false));
+    await backups().wipe('players', new FakeServer(true, false));
+    const safeties = (await backups().list()).filter((backup) => backup.manifest!.reason.startsWith('before-'));
+    expect(safeties.map((backup) => backup.manifest!.cleanStop)).toEqual([false, false]);
+
+    const uploaded = await upload(fs.readFileSync(backups().fileOf(manual!.name)));
+    expect(uploaded.manifest).toMatchObject({ reason: 'upload', cleanStop: false });
+  });
+
+  it('starts the game again when a manual backup fails, and still fails', async () => {
+    fs.rmSync(at('server'), { recursive: true });
+    const server = new FakeServer(true);
+    await expect(backups().backUp(server)).rejects.toThrow('Nothing to back up yet');
+    expect(server.steps).toEqual(['stop', 'Creating backup', 'start']);
+    expect(events).toEqual([]);
+  });
+
   it('writes the manifest first and the world, profiles/ without logs and the access lists', async () => {
     const backup = await backups().create('manual', true);
-    expect(backup.manifest).toMatchObject({ format: 1, reason: 'manual', live: true, ...origin, parts: ['world', 'profiles', 'access'] });
+    expect(backup.manifest).toMatchObject({ format: 1, reason: 'manual', ...origin, parts: ['world', 'profiles', 'access'] });
     const entries = await entriesOf(backups().fileOf(backup.name));
     expect(entries[0]).toBe('backup.json');
     expect(entries).toEqual(
@@ -111,7 +157,7 @@ describe('Backups', () => {
   });
 
   it('lists archives without a valid manifest as invalid', async () => {
-    await backups().create('manual', false);
+    await backups().create('manual', true);
     put('backups/2020-01-01_00-00-00.tar.gz', 'not an archive');
     fs.utimesSync(at('backups/2020-01-01_00-00-00.tar.gz'), 1_577_836_800, 1_577_836_800);
     const list = await backups().list();
@@ -119,13 +165,65 @@ describe('Backups', () => {
     await expect(backups().check('2020-01-01_00-00-00.tar.gz', ['world'])).rejects.toThrow('invalid');
   });
 
+  it('lists and restores backups of older versions, whose manifest still says `live`', async () => {
+    put(
+      'backups/2026-11-01_10-00-00_manual.tar.gz',
+      tarGz([
+        { name: 'backup.json', content: JSON.stringify({ ...JSON.parse(manifest()), live: true }) },
+        { name: 'world/storage_1/', type: '5' },
+        { name: 'world/storage_1/players.db', content: 'old players' },
+      ]),
+    );
+    const [old] = await backups().list();
+    expect(old!.manifest).toEqual({ ...JSON.parse(manifest()), cleanStop: true });
+    await backups().restore(old!.name, ['world'], new FakeServer(false));
+    expect(text(`${world()}/players.db`)).toBe('old players');
+  });
+
+  it('lists only complete archives; an interrupted write leaves nothing behind after the next start', async () => {
+    const archives = new ArchiveDir(at('backups'), { manifest: 'backup.json', parse: (value) => value as BackupManifest, allows: () => true, maxUnpackedBytes: 1e6 });
+    let finish!: () => void;
+    const writing = archives.create('manual', async (file) => {
+      fs.writeFileSync(file, 'half an archive');
+      await new Promise<void>((resolve) => (finish = resolve));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(await archives.list()).toEqual([]);
+    const [partial] = fs.readdirSync(at('backups'));
+    expect(() => archives.fileOf(partial!)).toThrow('not found');
+    // A new start, as after the manager died mid-write.
+    backups();
+    expect(fs.readdirSync(at('backups'))).toEqual([]);
+
+    finish();
+    await expect(writing).rejects.toThrow();
+    await expect(archives.create('manual', async (file) => {
+      fs.writeFileSync(file, 'half an archive');
+      throw new Error('tar failed');
+    })).rejects.toThrow('tar failed');
+    expect(fs.readdirSync(at('backups'))).toEqual([]);
+  });
+
   it('keeps only the newest automatic backups; manual and uploaded ones stay', async () => {
-    await backups(1).create('manual', false);
-    await backups(1).create('restart', false);
-    await backups(1).create('restart', false);
-    await backups(1).create('manual', false);
+    await backups(1).create('manual', true);
+    await backups(1).create('restart', true);
+    await backups(1).create('restart', true);
+    await backups(1).create('manual', true);
     await upload(fs.readFileSync(backups().fileOf((await backups().list())[0]!.name)));
     expect((await backups(1).list()).map((backup) => backup.manifest!.reason).sort()).toEqual(['manual', 'manual', 'restart', 'upload']);
+  });
+
+  it('never counts unclean automatic backups toward the limit, and deletes all older than the oldest clean one kept', async () => {
+    for (const clean of [true, false, true, false, true, false]) await backups(2).create('restart', clean);
+    await backups(2).create('manual', false);
+    const list = await backups(2).list();
+    expect(list.map((backup) => `${backup.manifest!.reason} ${backup.manifest!.cleanStop}`)).toEqual([
+      'manual false',
+      'restart false',
+      'restart true',
+      'restart false',
+      'restart true',
+    ]);
   });
 
   it('takes an upload over as `upload` and keeps its other fields', async () => {
@@ -172,7 +270,7 @@ describe('Backups', () => {
   });
 
   it('restores each part: the world, profiles/ entry by entry and the access lists', async () => {
-    const backup = await backups().create('manual', false);
+    const backup = await backups().create('manual', true);
     put(`${world()}/players.db`, 'players v2');
     fs.rmSync(at(`${world()}/data`), { recursive: true });
     put('server/mpmissions/empty.sahrani/storage_2/players.db', 'another instance id');
@@ -201,7 +299,7 @@ describe('Backups', () => {
   });
 
   it('restores the world into another mission on the same map, but refuses another map', async () => {
-    const backup = await backups().create('manual', false);
+    const backup = await backups().create('manual', true);
     origin = { ...origin, mission: 'custom.sahrani' };
     await backups().restore(backup.name, ['world'], new FakeServer(false));
     expect(text(`${world('custom.sahrani')}/players.db`)).toBe('players v1');
@@ -213,7 +311,7 @@ describe('Backups', () => {
   });
 
   it('stops a running game, saves the current state, restores and starts again', async () => {
-    const backup = await backups().create('manual', false);
+    const backup = await backups().create('manual', true);
     put(`${world()}/players.db`, 'players v2');
     const server = new FakeServer(true);
     await backups().restore(backup.name, ['world'], server);
@@ -221,7 +319,7 @@ describe('Backups', () => {
     expect(server.steps).toEqual(['stop', 'Restoring backup', 'start']);
     expect(text(`${world()}/players.db`)).toBe('players v1');
     const safety = (await backups().list()).find((candidate) => candidate.manifest?.reason === 'before-restore')!;
-    expect(safety.manifest).toMatchObject({ live: false, parts: ['world', 'profiles', 'access'] });
+    expect(safety.manifest).toMatchObject({ parts: ['world', 'profiles', 'access'] });
     // The safety backup holds the state from before the restore.
     origin = { ...origin };
     await backups().restore(safety.name, ['world'], new FakeServer(false));
@@ -256,7 +354,7 @@ describe('Backups', () => {
 
   it('leaves the game stopped and names the safety backup when the restore fails', async () => {
     put(`${world()}/data/big.bin`, randomBytes(400_000));
-    const backup = await backups().create('manual', false);
+    const backup = await backups().create('manual', true);
     const file = backups().fileOf(backup.name);
     // Damaged after the manifest: the check passes, unpacking fails.
     fs.truncateSync(file, Math.floor(fs.statSync(file).size * 0.6));

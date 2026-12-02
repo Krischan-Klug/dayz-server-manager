@@ -6,9 +6,9 @@ send, the live status message, the kill feed, and the payload for your own servi
 
 ## Set up a hook
 
-Config → Hooks lists the hooks with their kind, the host they send to, their events, the last
-delivery since the manager started and a switch to turn each on or off. **Add hook** opens the
-form:
+Config → Hooks lists the hooks, one row each: kind, name and the host it sends to, what it is sent
+for in short ("All events", "Server, Player kicked and 2 more"), the last delivery since the
+manager started and a switch to turn it on or off. **Add hook** and **Edit** open the form:
 
 - **Name**: for the list.
 - **Kind**: **Discord** or **Webhook**.
@@ -17,10 +17,11 @@ form:
 - **Secret** (webhook only): signs each request, see [Signature](#signature). **Remove secret**
   removes it.
 - **Live status message** (Discord only): see [below](#live-status-message).
-- **Events**: the events to send, grouped as Server, Updates, Data, Players and System.
+- **Events**: **All events**, or by group (Server, Updates, Data, Players, Config, System): a group's
+  checkbox takes all of its events, **Choose** opens it to pick single ones.
 
-**Send test** sends a test event through the hook and shows the outcome. **Edit** and **Remove**
-change or delete a hook. After saving, the URL and the secret are never shown again, only the URL's
+**Test** in a row sends a test event through the hook and shows the outcome, also as the row's
+last delivery. **Remove** deletes a hook. After saving, the URL and the secret are never shown again, only the URL's
 host; they are kept in the manager's secrets volume because Discord webhook URLs carry a token.
 
 ## Events
@@ -35,6 +36,9 @@ does not keep.
 | `restarted` | Server restarted | Server | green |
 | `crashed` | Server crashed | Server | red |
 | `start-failed` | Start failed | Server | red |
+| `killed` | Server killed | Server | red |
+| `unresponsive` | Server not responding | Server | amber |
+| `responsive` | Server responds again | Server | green |
 | `updated` | Updated | Updates | green |
 | `update-failed` | Update failed | Updates | red |
 | `backup` | Backup created | Data | grey |
@@ -47,6 +51,7 @@ does not keep.
 | `player-joined` | Player joined | Players | grey |
 | `player-left` | Player left | Players | grey |
 | `player-killed` | Player killed | Players | amber |
+| `changed` | Config changed | Config | grey |
 | `disk-low` | Low disk space | System | amber |
 
 `player-joined` and `player-left` come from RCon, `player-killed` from the admin log, see
@@ -116,6 +121,7 @@ contains an IP address.
 | `restored` | `backup`, `parts` |
 | `wiped` | `scope`: `players`, `world` or `all` |
 | `updated` | `build` for a game update, `mods` (Workshop IDs) for mod updates |
+| `changed` | nothing but `by`: the text says what changed, never a value such as a password, key or URL |
 | any | `by`: the user whose request caused the event, see [Users and roles](users-and-roles.md#audit) |
 
 ### Signature

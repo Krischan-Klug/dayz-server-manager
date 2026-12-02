@@ -9,17 +9,33 @@ to an earlier one. This page covers both, and the wipe.
 
 The Backups page lists every backup with its time, reason, mission, game build and size.
 
-- **Create backup** takes a backup now. While the game is running, the backup is marked as taken
-  live, since files may have been mid-write.
+- **Create backup** takes a backup now, as one operation like a restore: a running game is stopped
+  cleanly (after a confirmation), the backup is taken, and the game starts again. While the game is
+  stopped the backup is simply taken. It is recorded in the history like a restart backup. A
+  backup changes nothing on the server, so the game starts again also when the backup fails; the
+  failure is still reported.
 - **Back up on every planned restart** (Config → Backups and logs) takes one while the game is
   stopped for a planned restart.
 - **Download** saves a backup as one `.tar.gz` file; **Upload** adds such a file, for instance
   from another instance.
 - **Delete** removes a backup.
 
-Reasons shown in the list: Restart, Manual, Before restore, Before wipe and Upload. **Automatic
-backups to keep** (Config → Backups and logs) counts only the automatic ones: Restart, Before
-restore and Before wipe. Manual and uploaded backups stay until deleted.
+Reasons shown in the list: Restart, Manual, Before restore, Before wipe and Upload.
+
+A backup is always taken after the game has ended. When it last ended by a signal rather than on
+its own (killed at the end of a stop that took too long, or a crash), the world on disk may be
+half-written: the backup is still taken, since it may be the only copy, but it is marked **Unclean
+stop** in the list, the restore dialog and the history. The manager judges this from the process
+exit only, never from game logs.
+
+**Automatic backups to keep** (Config → Backups and logs) counts only the automatic ones: Restart,
+Before restore and Before wipe, and of those only the clean ones. The newest clean ones are kept,
+together with any unclean ones newer than the oldest of them; older automatic backups are deleted.
+So an unclean backup never pushes out a good one. Manual and uploaded backups stay until deleted.
+
+Backups and config packages are written under a temporary name and get their final name only when
+complete. A write the manager did not finish is never listed or offered for download, and is
+removed with the next start.
 
 ### Restore
 
@@ -58,6 +74,9 @@ A wipe runs like a restore: a running game is stopped, the current state is save
 wipe" backup, the files are deleted, and the game starts again if it was running. If that backup
 fails, nothing is deleted.
 
+A wipe does not touch `profiles/`. Mods keep their own data there, for example bank balances;
+check per mod what should be cleared and do that by hand.
+
 ## Config packages
 
 A config package carries the whole configuration: the mission, the mod lists, the
@@ -71,8 +90,9 @@ The Export / Import page has two cards:
   and shows a preview of what applying it would change.
 - **History**: the packages on this instance, newest first, with label, origin, mission, mods and
   size. **Create snapshot** saves the current configuration. **Preview** stages a package from the
-  history, **Download** saves it, **Delete** removes it. The newest 30 packages are kept, exports
-  and the automatic `before-import` snapshots included.
+  history, **Download** saves it, **Delete** removes it. The automatic `before-import` snapshots
+  are marked Automatic, and only the newest 30 of them are kept. Packages a person made (snapshots
+  and exports) stay until deleted.
 
 The typical flow: export on a test instance, import on production.
 
@@ -109,8 +129,9 @@ stay importable.
 A world backup is one `.tar.gz`, independent of the mission folder's name:
 
 ```text
-backup.json          manifest, first entry: format, createdAt, reason, live, instance,
-                     mission, gameBuild, mods, parts
+backup.json          manifest, first entry: format, createdAt, reason, cleanStop, instance,
+                     mission, gameBuild, mods, parts. Without cleanStop (older backups) it
+                     counts as clean.
 world/storage_<n>/…  every storage_* folder of the current mission: world, players, mod data
 profiles/…           mod data and config, without logs and dumps
 access/…             ban.txt, whitelist.txt, priority.txt, battleye/bans.txt, those that exist
@@ -121,8 +142,9 @@ Backup reasons in `backup.json`: `restart`, `manual`, `before-restore`, `before-
 A config package:
 
 ```text
-manifest.json   first entry: format, createdAt, label, instance, managerVersion, gameBuild,
-                mission, mods. Missing in packages of older versions, whose origin is unknown.
+manifest.json   first entry: format, createdAt, label, automatic, instance, managerVersion,
+                gameBuild, mission, mods. Missing in packages of older versions, whose origin is
+                unknown. Without `automatic` a package counts as made by a person.
 content.yaml    mission, mods, server mods, serverDZ.cfg entries
 files/…         laid out like the server folder: a snapshot of the mission folder and the
                 profiles/ config files as they are on the server, without runtime data
@@ -136,7 +158,7 @@ Backups, wipes and packages need the data permission, see
 | Route | Purpose |
 | --- | --- |
 | `GET /api/backups` | List backups. |
-| `POST /api/backups` | Create a manual backup. |
+| `POST /api/backups` | Create a manual backup. Answers `202`; the outcome shows in the status. |
 | `POST /api/backups/upload` | Upload a backup, raw `application/gzip` body. |
 | `GET /api/backups/<name>/download` | Download a backup. |
 | `POST /api/backups/<name>/restore` | `{ parts }`, any of `world`, `profiles`, `access`. Answers `202`; the outcome shows in the status. |

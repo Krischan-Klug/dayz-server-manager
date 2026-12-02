@@ -123,6 +123,18 @@ describe('SteamCmd', () => {
     expect(runs[0]).toEqual(['@NoPromptForPassword 1', 'login anonymous', 'app_info_update 1', 'app_info_print 223350', 'quit']);
   });
 
+  it('tells whether anything in a downloaded mod changed after a time', () => {
+    const serverDir = tmp();
+    const { cmd } = steam(serverDir, () => '');
+    const hour = 60 * 60_000;
+    expect(cmd.modChangedSince('7', new Date(Date.now() - hour))).toBe(false);
+
+    fs.mkdirSync(path.join(cmd.modDir('7'), 'addons'), { recursive: true });
+    fs.writeFileSync(path.join(cmd.modDir('7'), 'addons', 'a.pbo'), 'x');
+    expect(cmd.modChangedSince('7', new Date(Date.now() - hour))).toBe(true);
+    expect(cmd.modChangedSince('7', new Date(Date.now() + hour))).toBe(false);
+  });
+
   it('updates the game only when asked or missing, and retries mods', async () => {
     const serverDir = tmp();
     let modRuns = 0;

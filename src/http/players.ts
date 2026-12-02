@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { ConfigStore } from '../config/store.js';
@@ -11,6 +12,7 @@ import { parsePlayers } from '../server/rcon.js';
 import { MAX_MESSAGE } from '../shared/messages.js';
 import type { Ban, BanRequest, KickRequest, KnownPlayer, TellRequest, Whitelist, WhitelistInput } from '../shared/types.js';
 import { allow } from './access.js';
+import { counted } from './changes.js';
 
 export interface PlayerOptions {
   /** Runs an RCon command; 409 while RCon is not connected */
@@ -33,6 +35,7 @@ const reason = z.string().trim().max(MAX_MESSAGE).default('');
 /** Bans last at most ten years; 0 is permanent */
 const minutes = z.number().int().min(0).max(10 * 365 * 24 * 60);
 const KNOWN_LIMIT = 100;
+const idOf = (entry: { id: string }) => entry.id;
 
 /** "1 hour", "7 days", "90 minutes": the duration of a ban for the history. */
 function duration(minutes: number): string {
@@ -119,7 +122,9 @@ export function playerRoutes(app: FastifyInstance, options: PlayerOptions): void
 
   app.put('/api/players/whitelist', players, async (request): Promise<Whitelist> => {
     const entries: WhitelistInput[] = z.array(z.object({ id: z.string(), note: z.string().max(MAX_MESSAGE) })).max(10_000).parse(request.body);
-    access.setWhitelist(entries);
+    const before = access.whitelist();
+    const after = access.setWhitelist(entries);
+    if (!isDeepStrictEqual(before, after)) record('changed', `Whitelist changed${counted(before.map(idOf), after.map(idOf))}`);
     return whitelist();
   });
 
@@ -130,13 +135,17 @@ export function playerRoutes(app: FastifyInstance, options: PlayerOptions): void
       const { content } = store.load();
       store.saveContent({ ...content, settings: { ...content.settings, enableWhitelist: enabled ? 1 : 0 } });
       options.restartNeeded();
+      record('changed', `Whitelist switched ${enabled ? 'on' : 'off'}`);
     }
     return whitelist();
   });
 
   app.get('/api/players/priority', players, async (): Promise<string[]> => access.priority());
 
-  app.put('/api/players/priority', players, async (request): Promise<string[]> =>
-    access.setPriority(z.array(z.string().trim()).max(10_000).parse(request.body)),
-  );
+  app.put('/api/players/priority', players, async (request): Promise<string[]> => {
+    const before = access.priority();
+    const after = access.setPriority(z.array(z.string().trim()).max(10_000).parse(request.body));
+    if (!isDeepStrictEqual(before, after)) record('changed', `Priority queue changed${counted(before, after)}`);
+    return after;
+  });
 }

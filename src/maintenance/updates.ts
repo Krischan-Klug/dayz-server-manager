@@ -6,17 +6,19 @@ import type { SteamCmd } from '../steam/steamcmd.js';
 /** The first check runs this long after the manager starts. */
 const FIRST_CHECK_DELAY_MS = 30_000;
 
-/** Update state without the hold reasons, which the maintenance runner adds. */
-export type WatchedUpdates = Omit<UpdateState, 'game' | 'mods'> & {
+/** Update state without the hold reasons and the download, which the maintenance runner adds. */
+export type WatchedUpdates = Omit<UpdateState, 'game' | 'mods' | 'downloading'> & {
   game: Omit<GameUpdate, 'held'>;
   mods: Omit<ModUpdate, 'held'>[];
 };
 
 export interface WatcherOptions {
-  steam: Pick<SteamCmd, 'latestBuild' | 'installedBuild' | 'installedMods'>;
+  steam: Pick<SteamCmd, 'latestBuild' | 'installedBuild' | 'installedMods' | 'modChangedSince'>;
   workshop: { details(ids: string[]): Promise<Map<string, { title: string; timeUpdated: number }>> };
   /** The mods of the content, in load order */
   mods: () => ModRef[];
+  /** When the running game was started, null while it is not running */
+  startedAt: () => string | null;
   /** No check while the server is being updated or restarted */
   busy: () => boolean;
   log: (text: string) => void;
@@ -32,6 +34,8 @@ export class UpdateWatcher {
   private modList: ModRef[] = [];
   private installedBuild: string | null = null;
   private installedMods = new Map<string, number>();
+  /** Mods whose files on disk changed since the running game started: it still runs the version before */
+  private notLoaded = new Set<string>();
   private latestBuild: string | null = null;
   private latestMods = new Map<string, { title: string; timeUpdated: number }>();
   private checkedAt: Date | null = null;
@@ -58,12 +62,14 @@ export class UpdateWatcher {
         const latest = this.latestMods.get(mod.id);
         const installedAt = iso(this.installedMods.get(mod.id));
         const latestAt = iso(latest?.timeUpdated);
+        const downloaded = latestAt !== null && latestAt === installedAt && this.notLoaded.has(mod.id);
         return {
           id: mod.id,
           title: latest?.title ?? mod.title ?? mod.name,
           installedAt,
           latestAt,
-          available: latestAt !== null && latestAt !== installedAt,
+          available: downloaded || (latestAt !== null && latestAt !== installedAt),
+          downloaded,
         };
       }),
     };
@@ -76,9 +82,12 @@ export class UpdateWatcher {
     return now.getTime() - this.checkedAt.getTime() >= checkMinutes * 60_000;
   }
 
-  /** Re-reads the installed versions and the mod list. */
+  /**
+   * Re-reads the installed versions, the mod list and which downloaded mods the running game has
+   * not loaded yet. From the files, so it holds across a restart of the manager as well.
+   */
   refreshInstalled(): void {
-    const { steam, mods } = this.options;
+    const { steam, mods, startedAt } = this.options;
     try {
       this.modList = mods();
     } catch {
@@ -86,6 +95,10 @@ export class UpdateWatcher {
     }
     this.installedBuild = steam.installedBuild();
     this.installedMods = steam.installedMods();
+    // The mods are linked right before the launch, so nothing in them is newer than a start.
+    const started = startedAt();
+    const changed = started === null ? [] : this.modList.filter((mod) => steam.modChangedSince(mod.id, new Date(started)));
+    this.notLoaded = new Set(changed.map((mod) => mod.id));
   }
 
   /** Asks Steam for the latest versions. Resolves false when skipped because the server is busy. */

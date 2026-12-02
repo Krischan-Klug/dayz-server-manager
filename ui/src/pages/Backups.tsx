@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { mapOf } from '../../../src/shared/missions';
-import type { Backup, BackupManifest, BackupPart, BackupReason, ServerConfig, WipeScope } from '../../../src/shared/types';
+import type { Backup, BackupPart, BackupReason, ServerConfig, WipeScope } from '../../../src/shared/types';
 import { api } from '../api';
 import { Badge, Button, Card, Check, Empty, formatBytes, formatDateTime, Loading, RetryBanner } from '../components';
 import { Dialog, useConfirm } from '../confirm';
@@ -21,7 +21,9 @@ const PARTS: Record<BackupPart, string> = {
   access: 'Bans and whitelist',
 };
 
-const modIds = (mods: { id: string }[]) => mods.map((mod) => mod.id).join();
+const UNCLEAN = 'The game did not shut down cleanly before this backup; the world in it may be incomplete.';
+
+const modIds =(mods: { id: string }[]) => mods.map((mod) => mod.id).join();
 
 export function Backups() {
   const server = useStatusOf(({ status }) => ({
@@ -40,6 +42,13 @@ export function Backups() {
 
   const act = async (action: () => Promise<unknown>, message: string) => {
     if (await run(action, message)) await reload();
+  };
+
+  const create = async () => {
+    const confirmed =
+      !server.running ||
+      (await confirm({ title: 'Create a backup?', message: 'The server is stopped for the backup and started again.', action: 'Create backup' }));
+    if (confirmed) void operation.start(api.createBackup, 'Backup created');
   };
 
   const remove = async (backup: Backup) => {
@@ -65,7 +74,7 @@ export function Backups() {
             <Button icon={UploadIcon} disabled={busy} onClick={() => fileInput.current?.click()}>
               Upload
             </Button>
-            <Button variant="primary" icon={PlusIcon} disabled={busy} onClick={() => void act(api.createBackup, 'Backup created')}>
+            <Button variant="primary" icon={PlusIcon} disabled={busy} onClick={() => void create()}>
               Create backup
             </Button>
           </>
@@ -105,7 +114,20 @@ export function Backups() {
                   <tr key={backup.name}>
                     <td>{formatDateTime(backup.createdAt)}</td>
                     <td>
-                      <BackupBadges manifest={backup.manifest} />
+                      {backup.manifest ? (
+                        <span className="row">
+                          <Badge tone="muted">{REASONS[backup.manifest.reason]}</Badge>
+                          {!backup.manifest.cleanStop && (
+                            <Badge tone="warn" title={UNCLEAN}>
+                              Unclean stop
+                            </Badge>
+                          )}
+                        </span>
+                      ) : (
+                        <Badge tone="error" title="No valid backup.json; it can only be deleted">
+                          Invalid
+                        </Badge>
+                      )}
                     </td>
                     <td>{backup.manifest?.mission ?? '–'}</td>
                     <td className="mono">{backup.manifest?.gameBuild ?? '–'}</td>
@@ -191,27 +213,11 @@ function WipeCard({ busy, running, onWipe }: { busy: boolean; running: boolean; 
         ))}
       </ul>
       <p className="hint">A backup is made first.</p>
+      <p className="hint">
+        A wipe does not touch <code>profiles/</code>. Mods keep their own data there, for example bank balances; check per
+        mod what should be cleared and do that by hand.
+      </p>
     </Card>
-  );
-}
-
-function BackupBadges({ manifest }: { manifest: BackupManifest | null }) {
-  if (!manifest) {
-    return (
-      <Badge tone="error" title="No valid backup.json; it can only be deleted">
-        Invalid
-      </Badge>
-    );
-  }
-  return (
-    <span className="row">
-      <Badge tone="muted">{REASONS[manifest.reason]}</Badge>
-      {manifest.live && (
-        <Badge tone="warn" title="Taken while the game was running">
-          Live
-        </Badge>
-      )}
-    </span>
   );
 }
 
@@ -254,6 +260,7 @@ function RestoreDialog({ backup, config, installedBuild, running, onClose, onRes
       </fieldset>
       {otherMap && <p className="hint">The world is from another map and cannot be restored here.</p>}
       {differs.length > 0 && <p className="warn-text">Made with a different {differs.join(' and ')}.</p>}
+      {!manifest.cleanStop && <p className="warn-text">{UNCLEAN}</p>}
       <p className="hint">{running ? 'Stops the server, saves the current state as a backup, restores, starts again.' : 'Saves the current state as a backup, then restores.'}</p>
       <div className="row right">
         <Button data-autofocus onClick={onClose}>

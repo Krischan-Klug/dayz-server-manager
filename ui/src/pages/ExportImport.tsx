@@ -124,7 +124,16 @@ export function ExportImport() {
                 {packages.map(({ name, size, createdAt, manifest }) => (
                   <tr key={name}>
                     <td>{formatDateTime(createdAt)}</td>
-                    <td>{manifest?.label || '–'}</td>
+                    <td>
+                      <span className="row">
+                        {manifest?.label || '–'}
+                        {manifest?.automatic && (
+                          <Badge tone="muted" title="Made before an import; only the newest 30 are kept">
+                            Automatic
+                          </Badge>
+                        )}
+                      </span>
+                    </td>
                     <td>{manifest?.instance ?? <span className="hint">Unknown</span>}</td>
                     <td>{manifest?.mission ?? '–'}</td>
                     <td className="num">{manifest?.mods.length ?? '–'}</td>

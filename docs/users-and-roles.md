@@ -66,7 +66,13 @@ Set `UI_PASSWORD`, recreate the manager container (`docker compose up -d`) and s
 Every event a request causes names its user: in the Activity card on the Overview as "· by name", and
 in the [hooks](hooks.md) as `data.by` and as a "By" field in Discord. What the manager does on its
 own, such as scheduled restarts, crash recovery and update checks, names nobody. A restart
-planned with a countdown is carried out by the restart coordinator and also names nobody.
+planned with a countdown is carried out by the restart coordinator and also names nobody; planning
+and cancelling it are recorded with the user.
+
+Changes made through the manager are recorded as well: settings, mods, config and economy files,
+RCon commands, backups and config packages, whitelist and priority queue, hooks, users and
+accounts, each as a `changed` event that says what changed but never a value. The full list is
+under [Architecture](architecture.md#events). Sign-ins are not recorded.
 
 ## Reference: roles in code
 

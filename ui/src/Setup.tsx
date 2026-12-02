@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { MIN_PASSWORD_LENGTH, USER_NAME, USER_NAME_RULE } from '../../src/shared/roles';
+import { MAX_PLAYERS } from '../../src/shared/settings';
 import type { SetupInfo, SetupServer } from '../../src/shared/types';
 import { api } from './api';
 import { Banner, Button, Check, Field, Loading } from './components';
@@ -39,7 +40,7 @@ function isValid(step: Step, form: Form): boolean {
     case 'steam':
       return form.withoutSteam || (form.steamUsername.trim() !== '' && form.steamPassword !== '');
     case 'server':
-      return form.server.name.trim() !== '' && Number.isInteger(form.server.maxPlayers) && form.server.maxPlayers >= 1 && form.server.maxPlayers <= 127;
+      return form.server.name.trim() !== '' && Number.isInteger(form.server.maxPlayers) && form.server.maxPlayers >= 1;
     default:
       return true;
   }
@@ -274,9 +275,9 @@ function StepContent({ step, form, info, askOwner, patch }: StepProps) {
               <input
                 type="number"
                 min={1}
-                max={127}
+                max={MAX_PLAYERS}
                 value={Number.isNaN(server.maxPlayers) ? '' : server.maxPlayers}
-                onChange={(event) => patchServer({ maxPlayers: event.target.valueAsNumber })}
+                onChange={(event) => patchServer({ maxPlayers: Math.min(event.target.valueAsNumber, MAX_PLAYERS) })}
               />
             </Field>
             <Field label="Join password" help="Empty means anyone can join.">

@@ -19,18 +19,23 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'dzm-'));
 /**
  * A BattlEye RCon server that answers `players` in two parts and echoes everything else. Like the
  * real one it numbers commands per session from 0 and ignores a command with another number.
+ * `refuse` makes it reject every login, like a game that no longer lets RCon in.
  */
-function fakeRconServer(password: string, onCommand?: (command: string) => void): Promise<{ port: number; acks: number[]; close: () => void }> {
+function fakeRconServer(
+  password: string,
+  onCommand?: (command: string) => void,
+): Promise<{ port: number; acks: number[]; close: () => void; refuse: (value: boolean) => void }> {
   const socket = dgram.createSocket('udp4');
   const acks: number[] = [];
   const expected = new Map<number, number>();
+  let refusing = false;
   socket.on('message', (data, peer) => {
     const packet = decodePacket(data)!;
     const reply = (type: number, payload: number[] | Buffer) =>
       socket.send(encodePacket(type, Buffer.from(payload)), peer.port, peer.address);
     if (packet.type === 0) {
       expected.set(peer.port, 0);
-      reply(0, [packet.payload.toString() === password ? 1 : 0]);
+      reply(0, [!refusing && packet.payload.toString() === password ? 1 : 0]);
       // Sent twice, as BattlEye does when the acknowledgement does not arrive.
       reply(2, [7, ...Buffer.from('hello')]);
       reply(2, [7, ...Buffer.from('hello')]);
@@ -47,7 +52,9 @@ function fakeRconServer(password: string, onCommand?: (command: string) => void)
     }
   });
   return new Promise((resolve) =>
-    socket.bind(0, '127.0.0.1', () => resolve({ port: socket.address().port, acks, close: () => socket.close() })),
+    socket.bind(0, '127.0.0.1', () =>
+      resolve({ port: socket.address().port, acks, close: () => socket.close(), refuse: (value) => (refusing = value) }),
+    ),
   );
 }
 
@@ -63,7 +70,7 @@ describe('RconClient', () => {
 
     expect(await client.command('say -1 hi')).toBe('ok:say -1 hi');
     expect(parsePlayers(await client.command('players'))).toEqual([
-      { slot: 0, ping: 42, guid: '0123456789abcdef', verified: true, name: 'Survivor', lobby: true },
+      { slot: 0, ping: 42, guid: '0123456789abcdef', name: 'Survivor', lobby: true },
     ]);
     expect(messages).toEqual(['hello']);
     expect(server.acks).toEqual([7, 7]);
@@ -112,6 +119,8 @@ class FakeHost implements ProcessHost {
   failStarts = 0;
   /** The next start starts the game, but its answer is lost */
   loseAnswer = false;
+  /** Signals the game ignores, like a game that hangs while saving */
+  ignored: StopSignal[] = [];
 
   current(): HostStatus {
     return { running: Boolean(this.game), pid: this.game?.pid ?? null, startedAt: this.game?.startedAt ?? null, exit: null, stopping: false };
@@ -160,7 +169,8 @@ class FakeHost implements ProcessHost {
     if (!this.reachable) throw new HttpError(503, 'The server container is not reachable');
     this.signals.push(signal);
     if (!this.game) throw new HttpError(409, 'The server is not running');
-    setTimeout(() => this.exit({ signal }), 1);
+    // The game shuts down cleanly on SIGTERM and exits with a code (measured: 255); a kill ends it by the signal.
+    if (!this.ignored.includes(signal)) setTimeout(() => this.exit(signal === 'SIGKILL' ? { signal } : { code: 255 }), 1);
   }
 
   async stats(): Promise<HostStats> {
@@ -198,11 +208,14 @@ describe('ServerController', () => {
 
     const updates: UpdateRequest[] = [];
     const events: string[] = [];
+    /** When a mod was last downloaded ahead of its restart */
+    const downloadedAt = new Map<string, number>();
     const steam: ServerSteam = {
       configured: true,
       modDir,
       installedBuild: () => '100',
       installedMods: () => new Map(),
+      modChangedSince: (id, since) => (downloadedAt.get(id) ?? 0) > since.getTime(),
       update: async (request) => {
         updates.push(request);
         options.onUpdate?.();
@@ -228,7 +241,15 @@ describe('ServerController', () => {
       record: (type, text, data) => events.push(`${type}: ${text}${data?.report ? ` (${data.report})` : ''}`),
       tracker: new PlayerTracker(),
       checkContent: () => [],
-      timing: { rconPollMs: 10, readyTimeoutMs: options.readyTimeoutMs ?? 60_000, stopStepMs: 50, crashRestartMs: 10 },
+      timing: {
+        rconPollMs: 10,
+        readyTimeoutMs: options.readyTimeoutMs ?? 60_000,
+        unresponsiveMs: 50,
+        stopRepeatMs: 50,
+        killAfterMs: 150,
+        killWaitMs: 50,
+        crashRestartMs: 10,
+      },
     });
     controller.attach();
     controllers.push(controller);
@@ -242,6 +263,7 @@ describe('ServerController', () => {
       crashes,
       managerLog: () => log.history().filter((entry) => entry.source === 'manager').map((entry) => entry.text),
       rmMod: () => fs.rmSync(modDir('2'), { recursive: true }),
+      downloadAhead: (id: string) => downloadedAt.set(id, Date.now()),
       setAdminPassword: (value: string) => (adminPassword = value),
     };
   }
@@ -312,6 +334,20 @@ describe('ServerController', () => {
     await enabled.controller.stop();
   });
 
+  it('records a mod downloaded ahead as updated when the next start loads it, also for a server taken over', async () => {
+    const { controller, host, events, downloadAhead } = setup({ updates: { game: false, mods: false } });
+    host.game = { pid: 42, startedAt: new Date(Date.now() - 5000).toISOString() };
+    host.connect();
+    downloadAhead('1');
+    await controller.restart({ backup: false });
+    expect(events).toEqual(['updated: Mod updated: here']);
+
+    // Loaded now: the next start has nothing new.
+    await controller.restart({ backup: false });
+    expect(events).toEqual(['updated: Mod updated: here']);
+    await controller.stop();
+  });
+
   it('leaves files a mod wrote into the mission as they are across a start', async () => {
     const { controller, host, serverDir } = setup();
     const settings = path.join(serverDir, 'mpmissions', DEFAULT_CONTENT.mission, 'expansion/settings/General.json');
@@ -336,11 +372,82 @@ describe('ServerController', () => {
     rcon.close();
   });
 
+  it('escalates a stop with clean requests and kills the game only at the end, recording the kill', async () => {
+    const { controller, host, events } = setup();
+    host.connect();
+    await controller.start();
+    host.ignored = ['SIGTERM'];
+    const begun = Date.now();
+    await controller.stop();
+    expect(Date.now() - begun).toBeGreaterThanOrEqual(150);
+    expect(host.signals).toEqual(['SIGTERM', 'SIGTERM', 'SIGKILL']);
+    expect(controller.status()).toMatchObject({ state: 'stopped', startedAt: null });
+    expect(events).toEqual(['started: Server started', 'killed: Server did not shut down within 0 minutes and was killed', 'stopped: Server stopped']);
+  });
+
+  it('knows whether the game last ended cleanly: by an exit code, not by a signal, also after a takeover', async () => {
+    const { controller, host } = setup();
+    expect(controller.cleanEnd).toBe(true);
+    host.connect();
+    await controller.start();
+    await controller.stop();
+    expect(controller.cleanEnd).toBe(true);
+
+    // Killed at the end of a stop.
+    await controller.start();
+    host.ignored = ['SIGTERM'];
+    await controller.stop();
+    expect(controller.cleanEnd).toBe(false);
+
+    // Ended on its own with a code, then by a crash signal.
+    host.ignored = [];
+    await controller.start();
+    host.exit({ code: 255 });
+    await vi.waitFor(() => expect(controller.state).toBe('stopped'));
+    expect(controller.cleanEnd).toBe(true);
+    await controller.start();
+    host.exit({ signal: 'SIGSEGV' });
+    await vi.waitFor(() => expect(controller.state).toBe('stopped'));
+    expect(controller.cleanEnd).toBe(false);
+
+    // A new manager learns it from the host's last exit.
+    const restarted = setup();
+    restarted.host.connect({ exit: { code: null, signal: 'SIGKILL', at: new Date().toISOString() } });
+    expect(restarted.controller.cleanEnd).toBe(false);
+  });
+
+  it('reports a running server that stops answering RCon once, and once when it answers again', async () => {
+    const rcon = await fakeRconServer('rcon');
+    const { controller, host, events } = setup({ rconPort: rcon.port });
+    host.connect();
+    await controller.start();
+    await vi.waitFor(() => expect(controller.status()).toMatchObject({ state: 'running', rconConnected: true, unresponsiveSince: null }));
+
+    // The game drops the connection and lets nobody in again.
+    const lost = new Date().toISOString();
+    rcon.refuse(true);
+    controller['rcon'].close();
+    await vi.waitFor(() => expect(controller.status().unresponsiveSince).not.toBeNull());
+    expect(controller.status().unresponsiveSince! >= lost).toBe(true);
+    expect(controller.status().state).toBe('running');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(events).toEqual(['started: Server started', 'unresponsive: Server stopped responding']);
+
+    rcon.refuse(false);
+    await vi.waitFor(() => expect(controller.status()).toMatchObject({ rconConnected: true, unresponsiveSince: null }));
+    expect(events.at(-1)).toBe('responsive: Server responds again');
+    await controller.stop();
+    rcon.close();
+  });
+
   it('counts the server as running when RCon does not answer in time', async () => {
     const { controller, host } = setup({ readyTimeoutMs: 20 });
     host.connect();
     await controller.start();
     await vi.waitFor(() => expect(controller.status()).toMatchObject({ state: 'running', rconConnected: false }));
+    // It never answered in this run: still starting up, not a server that stopped responding.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(controller.status().unresponsiveSince).toBeNull();
     await controller.stop();
   });
 
@@ -527,6 +634,24 @@ describe('ServerController', () => {
     await controller.whileStopped('Applying config package', async () => {});
     expect(host.starts).toHaveLength(2);
     expect(events).toEqual(['started: Server started']);
+  });
+
+  it('with startOnFailure starts the game again after failed work and still reports the failure', async () => {
+    const { controller, host, events } = setup();
+    host.connect();
+    await controller.start();
+    const fail = () => controller.whileStopped('Creating backup', async () => Promise.reject(new Error('no space')), { startOnFailure: true });
+    await expect(fail()).rejects.toThrow('no space');
+    expect(host.starts).toHaveLength(2);
+    expect(controller.status()).toMatchObject({ state: 'starting', lastError: 'no space' });
+
+    // A failed start after it is retried as usual; the work's failure stays the outcome.
+    host.failStarts = 1;
+    await expect(fail()).rejects.toThrow('no space');
+    expect(controller.status().lastError).toBe('no space');
+    await vi.waitFor(() => expect(events.at(-1)).toBe('started: Server started'));
+    expect(events.filter((event) => event.startsWith('start-failed'))).toHaveLength(1);
+    await controller.stop();
   });
 
   it('deletes old logs first on each start, before downloads and config', async () => {

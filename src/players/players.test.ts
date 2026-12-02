@@ -42,7 +42,7 @@ describe('player IDs', () => {
 });
 
 describe('PlayerTracker', () => {
-  const rconPlayer = (slot: number, guid: string, name: string, verified = true): RconPlayer => ({ slot, guid, name, verified, ping: 30, lobby: false });
+  const rconPlayer = (slot: number, guid: string, name: string): RconPlayer => ({ slot, guid, name, ping: 30, lobby: false });
 
   function tracker() {
     const tracked = new PlayerTracker(() => new Date('2026-12-01T10:00:00Z'));
@@ -60,7 +60,7 @@ describe('PlayerTracker', () => {
 
     tracked.message('Player #1 Late (10.0.0.7:2304) connected');
     expect(seen).toEqual([]);
-    tracked.message(`Verified GUID (${GUID_B}) of player #1 Late`);
+    tracked.message(`Player #1 Late - BE GUID: ${GUID_B}`);
     tracked.message('Player #0 Early disconnected');
     tracked.message('Player #0 Early disconnected');
     expect(seen).toEqual(['joined 1 Late', 'left 0 Early']);
@@ -68,10 +68,8 @@ describe('PlayerTracker', () => {
 
     // The poll agrees, then corrects a lost message: Late is gone, someone else took the slot.
     tracked.sync([rconPlayer(1, GUID_B, 'Late')]);
-    tracked.sync([rconPlayer(1, GUID_A, 'Next', false)]);
-    expect(seen.slice(2)).toEqual(['left 1 Late']);
     tracked.sync([rconPlayer(1, GUID_A, 'Next')]);
-    expect(seen.slice(3)).toEqual(['joined 1 Next']);
+    expect(seen.slice(2)).toEqual(['left 1 Late', 'joined 1 Next']);
 
     tracked.message(`Player #1 Next (${GUID_A}) has been kicked by BattlEye: Admin Kick (Spam)`);
     tracked.message(`Verified GUID (${GUID_B}) of player #2 Again`);
@@ -80,10 +78,30 @@ describe('PlayerTracker', () => {
     expect(tracked.list()).toEqual([]);
   });
 
-  it('reads the players output without addresses', () => {
-    expect(parsePlayers(`Players on server:\n[#] [IP Address]:[Port] [Ping] [GUID] [Name]\n---\n3   10.0.0.5:2304    42   ${GUID_A}(?) New Guy (Lobby)\n(1 players in total)`)).toEqual([
-      { slot: 3, ping: 42, guid: GUID_A, verified: false, name: 'New Guy', lobby: true },
-    ]);
+  it('joins a player once, whether BattlEye only names the GUID or also verifies it', () => {
+    const { tracked, seen } = tracker();
+    tracked.sync([]);
+    tracked.message(`Player #4 Twice - BE GUID: ${GUID_A}`);
+    tracked.message(`Verified GUID (${GUID_A}) of player #4 Twice`);
+    expect(seen).toEqual(['joined 4 Twice']);
+  });
+
+  it('reads the players output without addresses, unverified GUIDs included', () => {
+    const output = [
+      'Players on server:',
+      '[#] [IP Address]:[Port] [Ping] [GUID] [Name]',
+      '---',
+      `3   10.0.0.5:2304    42   ${GUID_A}(?) New Guy (Lobby)`,
+      '4   10.0.0.6:2304    0    - Still Connecting (Lobby)',
+      '(2 players in total)',
+    ].join('\n');
+    const players = parsePlayers(output);
+    expect(players).toEqual([{ slot: 3, ping: 42, guid: GUID_A, name: 'New Guy', lobby: true }]);
+
+    const { tracked, seen } = tracker();
+    tracked.sync([]);
+    tracked.sync(players);
+    expect(seen).toEqual(['joined 3 New Guy']);
   });
 });
 
@@ -283,7 +301,7 @@ describe('ScheduledMessages', () => {
   it('welcomes a player who joins, by name and to him alone', async () => {
     const { sent, tracker } = setup([], 'Welcome {name}!');
     tracker.sync([]);
-    tracker.message(`Verified GUID (${GUID_A}) of player #5 Rookie`);
+    tracker.message(`Player #5 Rookie - BE GUID: ${GUID_A}`);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(sent).toEqual(['5: Welcome Rookie!']);
   });
