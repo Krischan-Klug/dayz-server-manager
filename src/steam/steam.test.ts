@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../errors.js';
 import { LogBus } from '../logs.js';
-import { tempDir, tempFile } from '../testing.js';
+import { settle, tempDir, tempFile } from '../testing.js';
 import { lookup, parseKeyValues, readBlock } from './acf.js';
 import type { SteamEvent } from './progress.js';
 import { installSteamCmd, parseLatestBuild, runProcess, scriptLine, steamAccountProblem, SteamCmd } from './steamcmd.js';
@@ -186,7 +186,7 @@ describe('SteamCmd', () => {
     const { cmd } = steam(tempDir(), async () => {
       most = Math.max(most, ++active);
       // Gives any other call the chance to start meanwhile.
-      await new Promise((resolve) => setImmediate(resolve));
+      await settle();
       active--;
       return APP_INFO;
     });

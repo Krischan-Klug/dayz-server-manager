@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { ArchiveDir, receive } from './archives.js';
 import { Backups } from './backups.js';
 import type { BackupManifest, Origin } from './shared/types.js';
-import { entriesOf, FakeServer, testFolder } from './testing.js';
+import { entriesOf, StoppedGame, testFolder } from './testing.js';
 
 const { at, put, text, exists } = testFolder();
 let origin: Origin;
@@ -44,6 +44,8 @@ const manifest = (changes: Partial<BackupManifest> = {}): string =>
   JSON.stringify({ format: 1, createdAt: '2026-11-01T10:00:00.000Z', reason: 'manual', cleanStop: true, ...origin, parts: ['world'], ...changes });
 
 const upload = (archive: Buffer) => backups().upload(Readable.from([archive]));
+/** How many safety backups of a kind are on disk right now */
+const safetyBackups = (reason: 'before-restore' | 'before-wipe') => fs.readdirSync(at('backups')).filter((name) => name.endsWith(`_${reason}.tar.gz`)).length;
 
 beforeEach(() => {
   events = [];
@@ -59,17 +61,17 @@ beforeEach(() => {
 });
 
 describe('Backups', () => {
-  it('takes a manual backup with the game stopped, starts it again and records it', async () => {
-    const server = new FakeServer(true);
-    await backups().backUp(server);
-    expect(server.steps).toEqual(['stop', 'Creating backup', 'start']);
+  it('takes a manual backup as one operation that changes nothing on the server, and records it', async () => {
+    const game = new StoppedGame();
+    await backups().backUp(game);
+    expect(game.ran).toEqual([{ operation: 'Creating backup', changing: false }]);
     const [backup] = await backups().list();
     expect(backup!.manifest).toEqual({ format: 1, createdAt: expect.any(String), reason: 'manual', cleanStop: true, ...origin, parts: ['world', 'profiles', 'access'] });
     expect(events).toEqual([`backup: Backup created: ${backup!.name}`]);
   });
 
   it('marks every backup taken after an unclean end of the game, and an upload keeps the mark', async () => {
-    await backups().backUp(new FakeServer(true, false));
+    await backups().backUp(new StoppedGame(false));
     await backups().create('restart', false);
     const [restart, manual] = await backups().list();
     expect([manual!.manifest, restart!.manifest]).toMatchObject([
@@ -78,8 +80,8 @@ describe('Backups', () => {
     ]);
     expect(events).toEqual([`backup: Backup created: ${manual!.name} (after an unclean stop)`, `backup: Backup created: ${restart!.name} (after an unclean stop)`]);
 
-    await backups().restore(manual!.name, ['world'], new FakeServer(false, false));
-    await backups().wipe('players', new FakeServer(true, false));
+    await backups().restore(manual!.name, ['world'], new StoppedGame(false));
+    await backups().wipe('players', new StoppedGame(false));
     const safeties = (await backups().list()).filter((backup) => backup.manifest!.reason.startsWith('before-'));
     expect(safeties.map((backup) => backup.manifest!.cleanStop)).toEqual([false, false]);
 
@@ -87,16 +89,16 @@ describe('Backups', () => {
     expect(uploaded.manifest).toMatchObject({ reason: 'upload', cleanStop: false });
   });
 
-  it('starts the game again when a manual backup fails, and still fails', async () => {
+  it('fails a manual backup without declaring a change: nothing to back up is only the answer, a failed backup also an event', async () => {
     fs.rmSync(at('server'), { recursive: true });
-    const server = new FakeServer(true);
-    await expect(backups().backUp(server)).rejects.toThrow('Nothing to back up yet');
-    expect(server.steps).toEqual(['stop', 'Creating backup', 'start']);
+    const game = new StoppedGame();
+    await expect(backups().backUp(game)).rejects.toThrow('Nothing to back up yet');
     expect(events).toEqual([]);
 
     const failing = new Backups({ dir: at('backups'), serverDir: at('server'), origin: () => { throw new Error('no space'); }, keep: () => 5, record: (type, line) => events.push(`${type}: ${line}`) });
-    await expect(failing.backUp(new FakeServer(true))).rejects.toThrow('no space');
+    await expect(failing.backUp(game)).rejects.toThrow('no space');
     expect(events).toEqual(['backup-failed: Backup failed: no space']);
+    expect(game.ran.map((run) => run.changing)).toEqual([false, false]);
   });
 
   it.skipIf(process.platform === 'win32')('takes no links into a backup: symbolic links stay out, hard links go in as copies', async () => {
@@ -107,7 +109,7 @@ describe('Backups', () => {
     expect(entries).toEqual(expect.arrayContaining(['profiles/Mod/config.json', 'profiles/Mod/config-copy.json']));
     expect(entries).not.toContain('profiles/Mod/planted');
     // It restores, which a backup with a link would not.
-    await backups().restore(backup.name, ['profiles'], new FakeServer(false));
+    await backups().restore(backup.name, ['profiles'], new StoppedGame());
     expect(text('server/profiles/Mod/config-copy.json')).toBe('mod v1');
   });
 
@@ -259,8 +261,8 @@ describe('Backups', () => {
     put('server/profiles/Other/data.json', 'stays');
     put('server/ban.txt', 'bans v2');
 
-    const server = new FakeServer(false);
-    await backups().restore(backup.name, ['world'], server);
+    const game = new StoppedGame();
+    await backups().restore(backup.name, ['world'], game);
     expect(text(`${world()}/players.db`)).toBe('players v1');
     expect(text(`${world()}/data/events.bin`)).toBe('world v1');
     expect(exists('server/mpmissions/empty.sahrani/storage_2')).toBe(false);
@@ -268,20 +270,20 @@ describe('Backups', () => {
     expect(text('server/profiles/Mod/config.json')).toBe('mod v2');
     expect(text('server/ban.txt')).toBe('bans v2');
 
-    await backups().restore(backup.name, ['profiles', 'access'], server);
+    await backups().restore(backup.name, ['profiles', 'access'], game);
     expect(text('server/profiles/Mod/config.json')).toBe('mod v1');
     expect(exists('server/profiles/Mod/created-later.json')).toBe(false);
     expect(text('server/profiles/Other/data.json')).toBe('stays');
     expect(text('server/profiles/DayZServer_x64.RPT')).toBe('rpt');
     expect(text('server/ban.txt')).toBe('bans v1');
-    expect(server.steps).toEqual(['Restoring backup', 'changing', 'Restoring backup', 'changing']);
+    expect(game.ran).toEqual([{ operation: 'Restoring backup', changing: true }, { operation: 'Restoring backup', changing: true }]);
     expect(events.at(-1)).toMatch(/^restored: Backup restored: .+ \(profiles, access\)\. The previous state is saved as .+before-restore/);
   });
 
   it('restores the world into another mission on the same map, but refuses another map', async () => {
     const backup = (await backups().create('manual', true))!;
     origin = { ...origin, mission: 'custom.sahrani' };
-    await backups().restore(backup.name, ['world'], new FakeServer(false));
+    await backups().restore(backup.name, ['world'], new StoppedGame());
     expect(text(`${world('custom.sahrani')}/players.db`)).toBe('players v1');
 
     origin = { ...origin, mission: 'dayzOffline.chernarusplus' };
@@ -290,64 +292,78 @@ describe('Backups', () => {
     await expect(backups().check(backup.name, ['world', 'nothing' as 'world'])).rejects.toThrow('does not contain');
   });
 
-  it('stops a running game, saves the current state, restores and starts again', async () => {
+  it('saves the current state as a safety backup before it declares the first change of a restore', async () => {
     const backup = (await backups().create('manual', true))!;
     put(`${world()}/players.db`, 'players v2');
-    const server = new FakeServer(true);
-    await backups().restore(backup.name, ['world'], server);
+    const whenChanging: string[] = [];
+    const game = new StoppedGame(true, () => whenChanging.push(`${safetyBackups('before-restore')} safety backup, ${text(`${world()}/players.db`)}`));
+    await backups().restore(backup.name, ['world'], game);
 
-    expect(server.steps).toEqual(['stop', 'Restoring backup', 'changing', 'start']);
+    expect(whenChanging).toEqual(['1 safety backup, players v2']);
     expect(text(`${world()}/players.db`)).toBe('players v1');
     const safety = (await backups().list()).find((candidate) => candidate.manifest?.reason === 'before-restore')!;
     expect(safety.manifest).toMatchObject({ parts: ['world', 'profiles', 'access'] });
     // The safety backup holds the state from before the restore.
-    origin = { ...origin };
-    await backups().restore(safety.name, ['world'], new FakeServer(false));
+    await backups().restore(safety.name, ['world'], new StoppedGame());
     expect(text(`${world()}/players.db`)).toBe('players v2');
   });
 
-  it('wipes the world, the players or both after a safety backup, and starts a running game again', async () => {
+  it('wipes the world, the players or both, each after a safety backup', async () => {
     put(`${world()}/backup/000/types.bin`, 'kept by the game');
     put(`${world()}/spawnpoints.bin`, 'spawns');
-    const server = new FakeServer(true);
-    await backups().wipe('players', server);
-    expect(server.steps).toEqual(['stop', 'Wiping', 'changing', 'start']);
+    const whenChanging: string[] = [];
+    const game = new StoppedGame(true, () => whenChanging.push(`${safetyBackups('before-wipe')} safety backup, ${text(`${world()}/players.db`)}`));
+    await backups().wipe('players', game);
+    expect(game.ran).toEqual([{ operation: 'Wiping', changing: true }]);
+    expect(whenChanging).toEqual(['1 safety backup, players v1']);
     expect(exists(`${world()}/players.db`)).toBe(false);
     expect(text(`${world()}/data/events.bin`)).toBe('world v1');
     expect(events.at(-1)).toMatch(/^wiped: Wiped: players, world kept\. The previous state is saved as .+before-wipe/);
 
     put(`${world()}/players.db`, 'players v2');
-    await backups().wipe('world', new FakeServer(false));
+    await backups().wipe('world', new StoppedGame());
     expect(fs.readdirSync(at(world()))).toEqual(['players.db']);
     expect(text('server/mpmissions/empty.sahrani/init.c')).toBe('mission file, not world');
 
-    await backups().wipe('all', new FakeServer(false));
+    await backups().wipe('all', new StoppedGame());
     expect(exists(world())).toBe(false);
     expect(text('server/profiles/Mod/config.json')).toBe('mod v1');
 
     // The safety backups count as automatic ones and hold what was there.
     const safeties = (await backups().list()).filter((backup) => backup.manifest?.reason === 'before-wipe');
     expect(safeties).toHaveLength(3);
-    await backups().restore(safeties[0]!.name, ['world'], new FakeServer(false));
+    await backups().restore(safeties[0]!.name, ['world'], new StoppedGame());
     expect(text(`${world()}/players.db`)).toBe('players v2');
   });
 
-  it('starts the game again when a restore fails before it changed anything, and records the failure', async () => {
+  it('deletes nothing when the safety backup of a wipe cannot be taken, and records the failure', async () => {
+    const blocked = backups();
+    // A file where the backups go: no archive can be written.
+    put('backups', 'in the way');
+    const game = new StoppedGame();
+    await expect(blocked.wipe('all', game)).rejects.toThrow();
+    expect(game.ran).toEqual([{ operation: 'Wiping', changing: false }]);
+    expect(text(`${world()}/players.db`)).toBe('players v1');
+    expect(text(`${world()}/data/events.bin`)).toBe('world v1');
+    expect(events).toEqual([expect.stringMatching(/^operation-failed: Wipe failed: /)]);
+  });
+
+  it('declares no change when a restore fails before it changed anything, and records the failure', async () => {
     put(`${world()}/data/big.bin`, randomBytes(400_000));
     const backup = (await backups().create('manual', true))!;
     const file = backups().fileOf(backup.name);
     // Damaged after the manifest: the check passes, unpacking fails.
     fs.truncateSync(file, Math.floor(fs.statSync(file).size * 0.6));
 
-    const server = new FakeServer(true);
-    await expect(backups().restore(backup.name, ['world'], server)).rejects.toThrow(/^Restore failed: .+ The previous state is saved as .+before-restore/);
-    expect(server.steps).toEqual(['stop', 'Restoring backup', 'start']);
+    const game = new StoppedGame();
+    await expect(backups().restore(backup.name, ['world'], game)).rejects.toThrow(/^Restore failed: .+ The previous state is saved as .+before-restore/);
+    expect(game.ran).toEqual([{ operation: 'Restoring backup', changing: false }]);
     expect(text(`${world()}/players.db`)).toBe('players v1');
     expect(events.filter((event) => event.startsWith('restored'))).toEqual([]);
     expect(events.at(-1)).toMatch(/^operation-failed: Restore failed: /);
   });
 
-  it('puts everything back and leaves the game stopped when a restore fails halfway', async () => {
+  it('puts everything back when a restore fails halfway, after it declared the change', async () => {
     const backup = (await backups().create('manual', true))!;
     put(`${world()}/players.db`, 'players v2');
     put('server/ban.txt', 'bans v2');
@@ -355,10 +371,9 @@ describe('Backups', () => {
     fs.rmSync(at('server/battleye'), { recursive: true });
     put('server/battleye', 'in the way');
 
-    const server = new FakeServer(true);
-    await expect(backups().restore(backup.name, ['world', 'access'], server)).rejects.toThrow('Restore failed');
-    expect(server.steps).toEqual(['stop', 'Restoring backup', 'changing']);
-    expect(server.running).toBe(false);
+    const game = new StoppedGame();
+    await expect(backups().restore(backup.name, ['world', 'access'], game)).rejects.toThrow('Restore failed');
+    expect(game.ran).toEqual([{ operation: 'Restoring backup', changing: true }]);
     expect(text(`${world()}/players.db`)).toBe('players v2');
     expect(text(`${world()}/data/events.bin`)).toBe('world v1');
     expect(text('server/ban.txt')).toBe('bans v2');

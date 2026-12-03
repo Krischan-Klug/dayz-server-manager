@@ -7,7 +7,7 @@ import { ConfigFiles } from './config/files.js';
 import { ConfigStore } from './config/store.js';
 import { Packages } from './packages.js';
 import type { Downtime } from './server/controller.js';
-import { entriesOf, FakeServer, testFolder } from './testing.js';
+import { entriesOf, StoppedGame, testFolder } from './testing.js';
 
 const { at, put, text } = testFolder();
 
@@ -89,11 +89,13 @@ describe('Packages', () => {
     expect(packages().compare('mpmissions/m/b.xml')).toEqual({ current: 'new', package: 'old' });
     expect(packages().compare('profiles/Mod/roles.json')).toEqual({ current: 'v2', package: 'v1' });
     expect(() => packages().compare('../instance.yaml')).toThrow('not a config file');
-    expect(() => packages().apply({ profiles: ['profiles/server.log'], keepWorld: false }, new FakeServer(false))).toThrow('not a profiles/ file');
+    const game = new StoppedGame();
+    // Refused before the operation begins.
+    expect(() => packages().apply({ profiles: ['profiles/server.log'], keepWorld: false }, game)).toThrow('not a profiles/ file');
+    expect(game.ran).toEqual([]);
 
-    const server = new FakeServer(false);
-    await packages().apply({ profiles: ['profiles/Mod/kept.json'], keepWorld: false }, server);
-    expect(server.steps).toEqual(['Applying config package', 'changing']);
+    await packages().apply({ profiles: ['profiles/Mod/kept.json'], keepWorld: false }, game);
+    expect(game.ran).toEqual([{ operation: 'Applying config package', changing: true }]);
     expect(text(`${mission}/b.xml`)).toBe('old');
     expect(text(`${mission}/c.xml`)).toBe('only in package');
     expect(fs.existsSync(at(`${mission}/d.xml`))).toBe(false);
@@ -119,16 +121,17 @@ describe('Packages', () => {
     expect(entries.filter((entry) => entry.includes('.'))).toEqual(['manifest.json', 'content.yaml', 'files/mpmissions/m/expansion/settings/General.json']);
   });
 
-  it('applies while the game runs as one operation: stop, save the current configuration, apply, start', async () => {
+  it('saves the current configuration to the history before it declares the first change', async () => {
     put('content/content.yaml', 'mission: m');
     put(`${mission}/a.xml`, 'v1');
     await packages().create('export');
     put(`${mission}/a.xml`, 'v2');
     await stageLatest();
 
-    const server = new FakeServer(true);
-    await packages().apply({ profiles: [], keepWorld: true }, server);
-    expect(server.steps).toEqual(['stop', 'Applying config package', 'changing', 'start']);
+    const whenChanging: string[] = [];
+    const saved = () => fs.readdirSync(at('packages')).filter((name) => name.endsWith('_before-import.tar.gz')).length;
+    await packages().apply({ profiles: [], keepWorld: true }, new StoppedGame(true, () => whenChanging.push(`${saved()} saved, a.xml ${text(`${mission}/a.xml`)}`)));
+    expect(whenChanging).toEqual(['1 saved, a.xml v2']);
     expect(text(`${mission}/a.xml`)).toBe('v1');
     const history = await packages().list();
     expect(history[0]!.manifest).toMatchObject({ label: 'before-import', automatic: true });
@@ -152,9 +155,7 @@ describe('Packages', () => {
       profiles: { added: ['profiles/Mod/settings.json'], changed: [] },
     });
 
-    const server = new FakeServer(false);
-    await packages().apply({ profiles: preview.profiles.added, keepWorld: false }, server);
-    expect(server.steps).toEqual(['Applying config package', 'changing']);
+    await packages().apply({ profiles: preview.profiles.added, keepWorld: false }, new StoppedGame());
     expect(store().load().content).toMatchObject({ mission: 'm', mods: [{ id: '1', name: 'a' }] });
     expect(text('install/profiles/Mod/settings.json')).toBe('tuned');
 
@@ -193,7 +194,7 @@ describe('Packages', () => {
     one.discard();
   });
 
-  it('records a failed import and deletes nothing before the new files are in place', async () => {
+  it('records an import that fails after it declared the change, and deletes nothing before the new files are in place', async () => {
     put('content/content.yaml', 'mission: m');
     put(`${mission}/a.xml`, 'v1');
     const { name } = await packages().create('export');
@@ -203,11 +204,30 @@ describe('Packages', () => {
     put(`${mission}/a.xml/inner.xml`, 'in the way');
     await stageLatest();
 
-    const server = new FakeServer(true);
-    await expect(packages().apply({ profiles: [], keepWorld: false }, server)).rejects.toThrow();
-    expect(server.steps).toEqual(['stop', 'Applying config package', 'changing']);
+    const game = new StoppedGame();
+    await expect(packages().apply({ profiles: [], keepWorld: false }, game)).rejects.toThrow();
+    expect(game.ran).toEqual([{ operation: 'Applying config package', changing: true }]);
     expect(text(`${mission}/obsolete.xml`)).toBe('not in the package');
     expect(events.at(-1)).toMatch(/^operation-failed: Config package import failed: /);
+  });
+
+  it('changes nothing when the current configuration cannot be saved first; the package stays staged', async () => {
+    put('content/content.yaml', 'mission: m');
+    put(`${mission}/a.xml`, 'v1');
+    await packages().create('export');
+    put(`${mission}/a.xml`, 'v2');
+    await stageLatest();
+    const blocked = packages();
+    // A file where the history goes: the before-import package cannot be written.
+    fs.rmSync(at('packages'), { recursive: true });
+    put('packages', 'in the way');
+
+    const game = new StoppedGame();
+    await expect(blocked.apply({ profiles: [], keepWorld: false }, game)).rejects.toThrow();
+    expect(game.ran).toEqual([{ operation: 'Applying config package', changing: false }]);
+    expect(text(`${mission}/a.xml`)).toBe('v2');
+    expect(blocked.preview()).toMatchObject({ files: { changed: ['mpmissions/m/a.xml'] } });
+    expect(events).toEqual([expect.stringMatching(/^operation-failed: Config package import failed: /)]);
   });
 
   it('refuses a package whose content.yaml a save would refuse', async () => {
@@ -245,7 +265,7 @@ describe('Packages', () => {
     fs.copyFileSync(at('older.tar.gz'), at('packages/2019-01-01_00-00-00_kept.tar.gz'));
 
     await stageLatest();
-    await packages().apply({ profiles: [], keepWorld: false }, new FakeServer(false));
+    await packages().apply({ profiles: [], keepWorld: false }, new StoppedGame());
     const history = await packages().list();
     expect(history.filter((item) => item.manifest?.automatic)).toHaveLength(30);
     expect(history.map((item) => item.name)).not.toContain('2020-01-01_00-00-10_before-import.tar.gz');
@@ -266,13 +286,13 @@ describe('Packages', () => {
 
     expect((await packages().stage(packages().fileOf(otherMap!.name))).mission).toEqual({ from: 'empty.sahrani', to: 'dayzOffline.enoch', sameMap: false });
     expect((await packages().stage(packages().fileOf(renamed!.name))).mission).toEqual({ from: 'empty.sahrani', to: 'custom.sahrani', sameMap: true });
-    await packages().apply({ profiles: [], keepWorld: true }, new FakeServer(false));
+    await packages().apply({ profiles: [], keepWorld: true }, new StoppedGame());
     expect(text('install/mpmissions/custom.sahrani/storage_1/players.db')).toBe('world');
     expect(fs.existsSync(at('install/mpmissions/empty.sahrani/storage_1'))).toBe(false);
     expect(events.at(-1)).toBe('imported: Config package "renamed" from Dev imported, world moved to custom.sahrani');
 
     await packages().stage(packages().fileOf(otherMap!.name));
-    await packages().apply({ profiles: [], keepWorld: true }, new FakeServer(false));
+    await packages().apply({ profiles: [], keepWorld: true }, new StoppedGame());
     expect(store().load().content.mission).toBe('dayzOffline.enoch');
     expect(fs.existsSync(at('install/mpmissions/dayzOffline.enoch/storage_1'))).toBe(false);
   });

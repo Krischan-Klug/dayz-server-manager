@@ -5,16 +5,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { actingAs, actor } from '../actor.js';
 import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from '../config/defaults.js';
 import { ConfigStore } from '../config/store.js';
-import { HttpError } from '../errors.js';
 import { LogBus } from '../logs.js';
 import { PlayerTracker } from '../players/tracker.js';
 import type { ConfigCheck, Finding } from '../shared/types.js';
 import type { SteamEvent } from '../steam/progress.js';
 import type { UpdateRequest } from '../steam/steamcmd.js';
-import { tempDir } from '../testing.js';
+import { FakeRunner, tempDir } from '../testing.js';
 import { UpdateWatcher } from '../maintenance/updates.js';
 import { ServerController, type ServerSteam, type UpdatePolicy } from './controller.js';
-import type { GameExit, Runner, RunnerListener, RunnerStats, RunnerStatus, StopSignal } from './runner.js';
+import type { GameExit } from './runner.js';
 import { installMods, mirrorOf } from './mods.js';
 import { decodePacket, encodePacket, parsePlayers, RconClient } from './rcon.js';
 
@@ -233,83 +232,6 @@ describe('mirrorOf', () => {
     expect(mirrorOf()).toBe('outdated');
   });
 });
-
-/** An in-memory runner. The test drives connections, exits and the `stopping` announcement. */
-class FakeRunner implements Runner {
-  reachable = false;
-  closed = false;
-  listener?: RunnerListener;
-  game?: { pid: number; startedAt: string };
-  readonly starts: string[][] = [];
-  readonly signals: StopSignal[] = [];
-  /** The next starts fail with this error, without starting anything */
-  failStarts = 0;
-  /** The next start starts the game, but its answer is lost */
-  loseAnswer = false;
-  /** Signals the game ignores, like a game that hangs while saving */
-  ignored: StopSignal[] = [];
-
-  current(): RunnerStatus {
-    return { running: Boolean(this.game), pid: this.game?.pid ?? null, startedAt: this.game?.startedAt ?? null, exit: null, stopping: false };
-  }
-
-  async status(): Promise<RunnerStatus> {
-    if (!this.reachable) throw new HttpError(503, 'The server container is not reachable');
-    return this.current();
-  }
-
-  watch(listener: RunnerListener): void {
-    this.listener = listener;
-  }
-
-  close(): void {
-    this.closed = true;
-  }
-
-  connect(status: Partial<RunnerStatus> = {}): void {
-    this.reachable = true;
-    this.listener!.connected({ ...this.current(), ...status });
-  }
-
-  disconnect(): void {
-    this.reachable = false;
-    this.listener!.disconnected('gone');
-  }
-
-  async start(args: string[]): Promise<RunnerStatus> {
-    if (!this.reachable) throw new HttpError(503, 'The server container is not reachable');
-    this.starts.push(args);
-    if (this.failStarts > 0) {
-      this.failStarts--;
-      throw new HttpError(500, 'Server container: Could not start the server');
-    }
-    if (this.game) throw new HttpError(409, 'Server container: The server is already running');
-    this.game = { pid: 100 + this.starts.length, startedAt: new Date().toISOString() };
-    if (this.loseAnswer) {
-      this.loseAnswer = false;
-      throw new HttpError(503, 'The server container is not reachable');
-    }
-    return this.current();
-  }
-
-  async stop(signal: StopSignal): Promise<void> {
-    if (!this.reachable) throw new HttpError(503, 'The server container is not reachable');
-    this.signals.push(signal);
-    if (!this.game) throw new HttpError(409, 'The server is not running');
-    // The game shuts down cleanly on SIGTERM and exits with a code (measured: 255); a kill ends it by the signal.
-    if (!this.ignored.includes(signal)) setTimeout(() => this.exit(signal === 'SIGKILL' ? { signal } : { code: 255 }), 1);
-  }
-
-  async stats(): Promise<RunnerStats> {
-    return { cpu: this.game ? 50 : null, memory: this.game ? 1024 : null, memoryTotal: 8192 };
-  }
-
-  exit(exit: Partial<GameExit> = {}): void {
-    const startedAt = this.game?.startedAt ?? '';
-    this.game = undefined;
-    this.listener?.exit({ code: null, signal: null, at: new Date().toISOString(), startedAt, ...exit });
-  }
-}
 
 describe('ServerController', () => {
   const controllers: ServerController[] = [];
@@ -848,13 +770,13 @@ describe('ServerController', () => {
   it('lets an operation in progress finish when the server container shuts down', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     /** Longer than any pause of the controller: whatever would follow has happened. */
-    const settle = () => vi.advanceTimersByTimeAsync(10 * 60_000);
+    const muchLater = () => vi.advanceTimersByTimeAsync(10 * 60_000);
     const { controller, runner, events } = setup();
     runner.connect();
     await controller.start();
     const stopping = controller.stop();
     runner.listener!.stopping();
-    await settle();
+    await muchLater();
     await stopping;
     expect(events).toEqual(['started: Server started', 'stopped: Server stopped']);
     expect(runner.signals).toEqual(['SIGTERM']);
@@ -865,7 +787,7 @@ describe('ServerController', () => {
     await controller.start();
     const restarting = expect(controller.restart({ backup: false })).rejects.toThrow('The server container is shutting down');
     runner.listener!.stopping();
-    await settle();
+    await muchLater();
     await restarting;
     expect(runner.starts).toHaveLength(2);
     expect(events.filter((event) => event.startsWith('start-failed'))).toEqual([]);
@@ -942,7 +864,8 @@ describe('ServerController', () => {
     runner.connect();
     await controller.start();
     const seen: string[] = [];
-    await controller.whileStopped('Restoring backup', async () => {
+    await controller.whileStopped('Restoring backup', async (changing) => {
+      changing();
       seen.push(`${controller.state} ${controller.status().operation} busy=${controller.busy}`);
     });
     expect(seen).toEqual(['stopped Restoring backup busy=true']);
@@ -957,8 +880,9 @@ describe('ServerController', () => {
     expect(runner.starts).toHaveLength(2);
     expect(controller.status()).toMatchObject({ state: 'stopped', lastError: 'broken' });
 
-    // A stopped server stays stopped.
+    // A stopped server stays stopped, whatever becomes of the work.
     await controller.whileStopped('Applying config package', async () => {});
+    await expect(controller.whileStopped('Creating backup', async () => Promise.reject(new Error('no space')))).rejects.toThrow('no space');
     expect(runner.starts).toHaveLength(2);
     expect(events).toEqual(['started: Server started']);
   });

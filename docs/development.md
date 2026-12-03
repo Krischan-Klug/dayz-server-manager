@@ -24,11 +24,18 @@ updates of the npm packages, the Node base images and the GitHub Actions every w
 the Node major version: a new major changes both Dockerfiles, `node-version` in the CI workflow,
 `engines` and `@types/node` together, and only even versions get long-term support.
 
-Tests sit next to the code they test; `src/http/app.test.ts` drives the whole API. Shared helpers
-are in `src/testing.ts` (not part of the build): temp folders that are removed after the test file,
-file helpers and a fake server for operations. Tests wait for what they expect, never for a fixed
-time: they inject clocks and timings, use Vitest's fake timers, or count what the code under test
-did. Output a test does not check is silenced.
+Tests sit next to the code they test; `src/http/app.test.ts` drives the whole API. Everything in
+it that stops and starts the game (server actions, backups, restores, wipes, config package
+imports) runs the real controller and restart coordinator on an in-memory runner, so those tests
+see the HTTP answer, the files on disk, the recorded events and whether the game runs afterwards.
+Shared helpers are in `src/testing.ts` (not part of the build): temp folders that are removed
+after the test file, file helpers, the in-memory runner (`FakeRunner`) and `StoppedGame`, a
+stand-in for the stopped game that has no rule of its own. The rule of `whileStopped` (when the
+game is started again after the work) is tested once, with the controller in
+`src/server/server.test.ts`; the backup and config package tests check what the work itself does
+and when it declares its first change. Tests wait for what they expect, never for a fixed time:
+they inject clocks and timings, use Vitest's fake timers, or count what the code under test did.
+Output a test does not check is silenced.
 
 ## Layout
 

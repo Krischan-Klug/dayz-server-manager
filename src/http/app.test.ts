@@ -1,8 +1,9 @@
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { HTTPMethods } from 'fastify';
-import { describe, expect, it, vi } from 'vitest';
-import { actor } from '../actor.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Backups } from '../backups.js';
 import { ConfigFiles } from '../config/files.js';
 import { DEFAULT_INSTANCE } from '../config/defaults.js';
 import { ConfigStore } from '../config/store.js';
@@ -11,23 +12,26 @@ import { CrashReports } from '../crashes.js';
 import { HttpError } from '../errors.js';
 import { LogFiles } from '../logfiles.js';
 import { LogBus } from '../logs.js';
-import type { EventLog } from '../events.js';
+import { EventLog } from '../events.js';
 import type { ServerSnapshot } from '../hooks/format.js';
 import { Hooks } from '../hooks/hooks.js';
 import { HookStore } from '../hooks/store.js';
-import type { Maintenance } from '../maintenance/maintenance.js';
+import { Maintenance } from '../maintenance/maintenance.js';
+import { UpdateWatcher } from '../maintenance/updates.js';
 import { Metrics } from '../metrics.js';
+import { Packages } from '../packages.js';
 import { AccessLists } from '../players/access.js';
 import { Announcer } from '../players/announcer.js';
 import { Bans } from '../players/bans.js';
 import { battlEyeGuid } from '../players/ids.js';
 import { KnownPlayers } from '../players/known.js';
+import { PlayerTracker } from '../players/tracker.js';
 import { SecretStore } from '../secrets.js';
-import type { ServerController } from '../server/controller.js';
+import { ServerController } from '../server/controller.js';
 import type { Role } from '../shared/roles.js';
-import type { ServerAction, SetupRequest } from '../shared/types.js';
+import type { Backup, ConfigPackage, Origin, ServerAction, SetupRequest, Status } from '../shared/types.js';
 import type { Fetch, Workshop } from '../steam/workshop.js';
-import { tempDir } from '../testing.js';
+import { entriesOf, FakeRunner, tempDir } from '../testing.js';
 import { UserStore } from '../users.js';
 import { buildApp } from './app.js';
 import { Auth } from './auth.js';
@@ -54,15 +58,54 @@ interface CallOptions {
   from?: string;
 }
 
-/** The app with fakes for Steam and the server, and real config files and crash reports. */
-function manager(envPassword = '', secureCookies = false, allowPrivateHooks = true) {
+/** What every manager of these tests is built on: the real stores, config files, event history and archives in a temp folder. */
+function foundation(envPassword: string) {
   const dir = tempDir();
   const secrets = new SecretStore(path.join(dir, 'secrets.json'));
   const users = new UserStore(path.join(dir, 'users.json'), envPassword);
   const store = new ConfigStore(path.join(dir, 'instance.yaml'), path.join(dir, 'content/content.yaml'), () => {});
-  const files = new ConfigFiles(path.join(dir, 'server'), () => store.load().content.mission);
-  const rcon: string[] = [];
+  const serverDir = path.join(dir, 'server');
+  const files = new ConfigFiles(serverDir, () => store.load().content.mission);
+  const logs = new LogBus(1500, () => {});
+  const eventLog = new EventLog(path.join(dir, 'events.jsonl'), () => {});
+  /** Every recorded event with who it is by, oldest first */
   const events: string[] = [];
+  eventLog.subscribe(({ type, text, by }) => events.push(`${type}: ${text}${by ? ` (by ${by})` : ''}`));
+  const origin = (): Origin => ({
+    instance: store.load().instance.name,
+    mission: store.load().content.mission,
+    gameBuild: '100',
+    mods: [{ id: '1559212036', name: 'cf', title: 'CF' }],
+  });
+  const backups = new Backups({ dir: path.join(dir, 'backups'), serverDir, origin, keep: () => store.load().instance.backup.keep, record: eventLog.record });
+  const packages = new Packages({
+    contentDir: path.join(dir, 'content'),
+    serverDir,
+    files,
+    dir: path.join(dir, 'packages'),
+    stagingDir: path.join(dir, 'staging'),
+    origin,
+    managerVersion: '1.2.3',
+    record: eventLog.record,
+  });
+  const crashes = new CrashReports({ dir: path.join(dir, 'crashes'), profilesDir: path.join(serverDir, 'profiles'), origin, log: () => {} });
+  return { dir, serverDir, secrets, users, store, files, logs, eventLog, events, backups, packages, crashes };
+}
+type Foundation = ReturnType<typeof foundation>;
+
+/** The controller and the restart coordinator of a manager, real or stand-ins. */
+interface Game {
+  controller: ServerController;
+  maintenance: Maintenance;
+}
+
+/**
+ * Stand-ins for the game, for everything that needs an answer from RCon: a running server that is
+ * not installed, answers `players` and `bans`, and counts what it is asked to do.
+ */
+function standInGame() {
+  const rcon: string[] = [];
+  const actions: ServerAction[] = [];
   const server = {
     installed: false,
     busy: false,
@@ -79,20 +122,93 @@ function manager(envPassword = '', secureCookies = false, allowPrivateHooks = tr
       return command === 'bans' ? `GUID Bans:\n0  ${OTHER_GUID} perm Cheating\n\nIP Bans:\n1  10.0.0.9 120 Spam` : '';
     },
   };
+  return {
+    server,
+    rcon,
+    actions,
+    controller: server as unknown as ServerController,
+    maintenance: {
+      act: async (action: ServerAction) => void actions.push(action),
+      applyUpdates: () => ({ checking: false }),
+    } as unknown as Maintenance,
+  };
+}
+
+const attached: ServerController[] = [];
+afterEach(() => attached.splice(0).forEach((controller) => controller.detach()));
+
+/**
+ * The real controller and restart coordinator on an in-memory runner, for everything that stops
+ * and starts the game: the server is installed and stopped, and nothing answers RCon, so a game
+ * that runs stays `starting`.
+ */
+function runnerGame({ dir, serverDir, store, secrets, logs, eventLog, backups, crashes }: Foundation) {
+  fs.mkdirSync(serverDir, { recursive: true });
+  fs.writeFileSync(path.join(serverDir, 'DayZServer'), '');
+  const runner = new FakeRunner();
+  /** A SteamCMD run waits for this, and with it the start it belongs to, so a test can look at an operation while it runs */
+  let updateGate: Promise<void> | undefined;
+  const steam = {
+    configured: true,
+    modDir: (id: string) => path.join(dir, 'workshop', id),
+    installedBuild: () => '100',
+    installedMods: () => new Map<string, number>(),
+    latestBuild: async () => '100',
+    update: async () => updateGate,
+  };
+  const controller = new ServerController({
+    serverDir,
+    // A port no game answers on.
+    ports: { game: 2302, query: 2305, rcon: 1 },
+    rconHost: '127.0.0.1',
+    rconPassword: 'rcon',
+    adminPassword: () => secrets.values.adminPassword,
+    runner,
+    store,
+    steam,
+    backups,
+    crashes,
+    log: logs,
+    record: eventLog.record,
+    tracker: new PlayerTracker(),
+    checkContent: () => [],
+  });
+  const maintenance = new Maintenance({
+    server: controller,
+    announcer: { broadcast: async () => {} },
+    watcher: new UpdateWatcher({ steam, workshop: { details: async () => new Map() }, mods: () => [], downloadedAhead: () => false, busy: () => controller.busy, log: () => {} }),
+    steam,
+    settings: () => store.load().instance,
+    log: () => {},
+    record: eventLog.record,
+  });
+  controller.attach();
+  attached.push(controller);
+  return {
+    runner,
+    controller,
+    maintenance,
+    /** Holds every SteamCMD run from now on until the returned function is called. */
+    holdUpdates: () => {
+      let release!: () => void;
+      updateGate = new Promise<void>((resolve) => (release = resolve));
+      return () => {
+        updateGate = undefined;
+        release();
+      };
+    },
+  };
+}
+
+/** The app around a foundation and a game, with a fake Steam login check and Workshop, and how the tests call it. */
+function serve({ dir, serverDir, secrets, users, store, files, logs, eventLog, backups, packages, crashes }: Foundation, game: Game, envPassword: string, secureCookies: boolean, allowPrivateHooks: boolean) {
+  const { controller, maintenance } = game;
   const known = new KnownPlayers(path.join(dir, 'players.json'), () => {});
   known.seen({ slot: 3, name: 'Cheater', guid: OTHER_GUID });
   const steamChecks: string[] = [];
-  const actions: ServerAction[] = [];
-  const logs = new LogBus(1500, () => {});
   let steamFailure: string | null = null;
   /** A Steam check waits for this, so a test can look at it while it runs */
   let steamGate: Promise<void> | undefined;
-  const crashes = new CrashReports({
-    dir: path.join(dir, 'crashes'),
-    profilesDir: path.join(dir, 'server/profiles'),
-    origin: () => ({ instance: 'Test', mission: 'empty.sahrani', gameBuild: '100', mods: [{ id: '1559212036', name: 'cf', title: 'CF' }] }),
-    log: () => {},
-  });
   const hookRequests: { url: string; body: string }[] = [];
   const hookFetch: Fetch = async (url, init) => {
     hookRequests.push({ url, body: String(init.body) });
@@ -130,27 +246,23 @@ function manager(envPassword = '', secureCookies = false, allowPrivateHooks = tr
         if (key !== GOOD_KEY) throw new HttpError(422, 'Steam rejected the Steam Web API key');
       },
     } as unknown as Workshop,
-    controller: server as unknown as ServerController,
-    maintenance: {
-      act: async (action: ServerAction) => void actions.push(action),
-      applyUpdates: () => ({ checking: false }),
-    } as unknown as Maintenance,
+    controller,
+    maintenance,
     files,
     economy: new Economy(files, () => store.load().content, (id) => path.join(dir, 'workshop', id)),
-    packages: {} as never,
-    // Records who the event is by, as the event log does.
-    events: { record: (type: string, text: string) => events.push(`${type}: ${text}${actor() ? ` (by ${actor()})` : ''}`) } as unknown as EventLog,
+    packages,
+    events: eventLog,
     hooks: new Hooks({ store: new HookStore(path.join(dir, 'hooks.json')), instance: () => 'Test', server: () => SNAPSHOT, log: () => {}, fetch: hookFetch }),
-    backups: {} as never,
+    backups,
     crashes,
     players: {
-      announcer: new Announcer({ command: server.command, settings: () => store.load().instance, players: () => 1, nextRestart: () => null }),
+      announcer: new Announcer({ command: (command) => controller.command(command), settings: () => store.load().instance, players: () => 1, nextRestart: () => null }),
       known,
-      bans: new Bans(path.join(dir, 'server'), server),
-      access: new AccessLists(path.join(dir, 'server')),
+      bans: new Bans(serverDir, controller),
+      access: new AccessLists(serverDir),
     },
     log: logs,
-    logFiles: new LogFiles(path.join(dir, 'server'), () => null),
+    logFiles: new LogFiles(serverDir, () => null),
     metrics: new Metrics({
       file: path.join(dir, 'metrics.jsonl'),
       dataDir: dir,
@@ -165,15 +277,22 @@ function manager(envPassword = '', secureCookies = false, allowPrivateHooks = tr
   /** The setup code the manager printed to its log, while the setup is open to anyone */
   const code = /Setup code: (\w+)/.exec(logs.history().find((entry) => entry.text.startsWith('Setup code'))?.text ?? '')?.[1];
 
+  /** A Buffer is sent as an archive upload. */
   const call = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object | string, cookie?: string | CallOptions) => {
     const options = typeof cookie === 'object' ? cookie : { cookie };
-    const headers = { ...(options.cookie ? { cookie: options.cookie } : {}), ...options.headers };
+    const headers = {
+      ...(options.cookie ? { cookie: options.cookie } : {}),
+      ...(Buffer.isBuffer(payload) ? { 'content-type': 'application/gzip' } : {}),
+      ...options.headers,
+    };
     const response = await app.inject({ method, url, payload, headers, remoteAddress: options.from });
     const setCookie = response.headers['set-cookie'];
     const json = response.headers['content-type']?.toString().startsWith('application/json');
     return {
       status: response.statusCode,
       body: json ? response.json() : response.body,
+      /** The body as it was sent, for downloads */
+      raw: response.rawPayload,
       headers: response.headers,
       cookie: typeof setCookie === 'string' ? setCookie.split(';')[0] : undefined,
       setCookie,
@@ -183,19 +302,9 @@ function manager(envPassword = '', secureCookies = false, allowPrivateHooks = tr
 
   return {
     app,
-    dir,
     code,
-    secrets,
-    users,
-    store,
-    server,
-    rcon,
-    events,
     hookRequests,
     steamChecks,
-    actions,
-    crashes,
-    logs,
     call,
     login,
     failSteam: (message: string | null) => (steamFailure = message),
@@ -206,6 +315,13 @@ function manager(envPassword = '', secureCookies = false, allowPrivateHooks = tr
       return release;
     },
   };
+}
+
+/** A manager around the stand-in game. */
+function manager(envPassword = '', secureCookies = false, allowPrivateHooks = true) {
+  const base = foundation(envPassword);
+  const game = standInGame();
+  return { ...base, ...game, ...serve(base, game, envPassword, secureCookies, allowPrivateHooks) };
 }
 
 /** Every method and path of Fastify's route tree, as `printRoutes({ commonPrefix: false })` draws it. */
@@ -222,9 +338,8 @@ function registeredRoutes(tree: string): [HTTPMethods, string][] {
   });
 }
 
-/** A manager that is set up, with the owner's session, a named server and an in-game admin password. */
-async function setUp(envPassword = '', secureCookies = false) {
-  const instance = manager(envPassword, secureCookies);
+/** Does the first-run setup of a manager: the owner's session, a named server and an in-game admin password. */
+async function ownedBy<M extends Foundation & ReturnType<typeof serve>>(instance: M) {
   const { cookie } = await instance.call('POST', '/api/setup', { ...SETUP, code: instance.code });
   instance.secrets.update({ adminPassword: 'admin-pass-1' });
   instance.store.saveInstance({ ...instance.store.load().instance, name: 'Test Server' });
@@ -236,6 +351,73 @@ async function setUp(envPassword = '', secureCookies = false) {
     return (await instance.login(name, `${name}-pass-123`))!;
   };
   return { ...instance, cookie: cookie!, signedIn };
+}
+
+/** A manager that is set up, around the stand-in game. */
+const setUp = (envPassword = '', secureCookies = false) => ownedBy(manager(envPassword, secureCookies));
+
+/**
+ * A manager that is set up, around the real controller on an in-memory runner: an installed server
+ * with a mission, a world, profiles/ and access lists, stopped until a test starts it. Paths of
+ * the file helpers are relative to the server folder.
+ */
+async function liveSetUp() {
+  const base = foundation('');
+  const game = runnerGame(base);
+  const instance = await ownedBy({ ...base, ...game, ...serve(base, game, '', false, true) });
+  const { store, serverDir, call, cookie, events, runner } = instance;
+  // No start on boot and no schedule: the game runs and restarts only when a test asks.
+  store.saveInstance({ ...store.load().instance, autoStart: false, restart: { ...store.load().instance.restart, times: [] } });
+  // On disk, as on every instance that was saved once: a config package carries it.
+  store.saveContent(store.load().content);
+  const at = (file: string) => path.join(serverDir, file);
+  const put = (file: string, content: string | Buffer) => {
+    fs.mkdirSync(path.dirname(at(file)), { recursive: true });
+    fs.writeFileSync(at(file), content);
+  };
+  const mission = `mpmissions/${store.load().content.mission}`;
+  put(`${mission}/init.c`, 'init v1');
+  put(`${mission}/storage_1/players.db`, 'players v1');
+  put(`${mission}/storage_1/data/events.bin`, 'world v1');
+  put('profiles/Mod/config.json', 'mod v1');
+  put('ban.txt', 'bans v1');
+  runner.connect();
+
+  const status = async () => (await call('GET', '/api/status', undefined, cookie)).body as Status;
+  /** Waits until the operation a request set off is over; answers with the status after it. */
+  const idle = () =>
+    vi.waitFor(
+      async () => {
+        const now = await status();
+        expect(now.busy).toBe(false);
+        return now;
+      },
+      { timeout: 20_000 },
+    );
+  /** Sends a request that answers 202 and waits for the operation it set off. */
+  const run = async (url: string, payload?: object, as = cookie) => {
+    expect(await call('POST', url, payload, as)).toMatchObject({ status: 202, body: { ok: true } });
+    return idle();
+  };
+  return {
+    ...instance,
+    mission,
+    world: `${mission}/storage_1`,
+    at,
+    put,
+    text: (file: string) => fs.readFileSync(at(file), 'utf8'),
+    exists: (file: string) => fs.existsSync(at(file)),
+    status,
+    idle,
+    run,
+    /** Starts the game and forgets the event of that. */
+    start: async () => {
+      expect(await run('/api/server/start')).toMatchObject({ state: 'starting' });
+      events.length = 0;
+    },
+    backupList: async () => (await call('GET', '/api/backups', undefined, cookie)).body as Backup[],
+    packageList: async () => (await call('GET', '/api/packages', undefined, cookie)).body as ConfigPackage[],
+  };
 }
 
 describe('first-run setup', () => {
@@ -746,11 +928,13 @@ describe('HTTP hardening', () => {
   });
 
   it('keeps internal error details in the log', async () => {
-    const { call, cookie, logs } = await setUp();
-    // The event log is a stub without methods here: the route fails inside.
+    const { call, cookie, logs, eventLog } = await setUp();
+    vi.spyOn(eventLog, 'list').mockImplementation(() => {
+      throw new TypeError('broken inside');
+    });
     const failed = await call('GET', '/api/events', undefined, cookie);
     expect(failed).toMatchObject({ status: 500, body: { error: 'Internal error, see the manager log' } });
-    expect(logs.history().some((entry) => entry.text.startsWith('HTTP error in GET /api/events: TypeError'))).toBe(true);
+    expect(logs.history().some((entry) => entry.text.startsWith('HTTP error in GET /api/events: TypeError: broken inside'))).toBe(true);
   });
 
   it('limits request bodies, small where no session is needed', async () => {
@@ -962,6 +1146,23 @@ describe('config file syntax on save', () => {
     expect(saved).toMatchObject({ status: 200, body: { ok: true, revision: expect.any(String) } });
     expect(fs.readFileSync(file, 'utf8')).toBe('mine');
   });
+
+  it('deletes a config file once, and nothing outside the config files', async () => {
+    const { call, cookie, dir, server, events } = await setUp();
+    await call('PUT', '/api/files/content', { path: 'profiles/Mod/notes.txt', content: 'v1', revision: null }, cookie);
+    events.length = 0;
+    server.restartNotes = 0;
+
+    expect((await call('DELETE', '/api/files?path=profiles/Mod/notes.txt', undefined, cookie)).status).toBe(200);
+    // The folder it leaves empty goes with it.
+    expect(fs.existsSync(path.join(dir, 'server/profiles/Mod'))).toBe(false);
+    expect(await call('DELETE', '/api/files?path=profiles/Mod/notes.txt', undefined, cookie)).toMatchObject({ status: 404, body: { error: 'File not found' } });
+    expect((await call('DELETE', '/api/files', undefined, cookie)).status).toBe(400);
+    expect((await call('DELETE', '/api/files?path=profiles/../../secrets.json', undefined, cookie)).status).toBeGreaterThanOrEqual(400);
+    expect(fs.existsSync(path.join(dir, 'secrets.json'))).toBe(true);
+    expect(events).toEqual(['changed: File deleted: profiles/Mod/notes.txt (by boss)']);
+    expect(server.restartNotes).toBe(1);
+  });
 });
 
 describe('crash reports', () => {
@@ -981,7 +1182,7 @@ describe('crash reports', () => {
     const report = await call('GET', `/api/crashes/${name}`, undefined, cookie);
     expect(report.headers['content-type']).toContain('text/markdown');
     const text = String(report.body);
-    for (const part of ['- Uptime: 1 h 0 min', '- Exit: signal SIGSEGV', '- Game build: 100', '- Mission: empty.sahrani', 'CF (@cf, 1559212036)', 'line 100\n', 'line 399', 'Access violation', '- DayZServer_x64.mdmp']) {
+    for (const part of ['- Uptime: 1 h 0 min', '- Exit: signal SIGSEGV', '- Game build: 100', '- Mission: dayzOffline.chernarusplus', 'CF (@cf, 1559212036)', 'line 100\n', 'line 399', 'Access violation', '- DayZServer_x64.mdmp']) {
       expect(text).toContain(part);
     }
     expect(text).not.toContain('line 99\n');
@@ -1081,5 +1282,465 @@ describe('economy', () => {
     );
     expect(server.restartNotes).toBe(5);
     expect((await call('GET', '/api/economy', undefined, await signedIn('mona', 'moderator'))).status).toBe(403);
+  });
+});
+
+// --- What stops and starts the game: the real controller and coordinator on an in-memory runner ---
+
+const BUSY = { status: 409, body: { error: 'Another operation is in progress' } };
+
+describe('server actions', () => {
+  it('starts, restarts and stops the game for whoever asks, each as one operation that shows in the status', async () => {
+    const { call, cookie, runner, events, run, status, idle, holdUpdates, signedIn } = await liveSetUp();
+    expect((await call('POST', '/api/server/explode', undefined, cookie)).status).toBe(400);
+    expect(await status()).toMatchObject({ state: 'stopped', busy: false, installed: true, runnerConnected: true });
+
+    const release = holdUpdates();
+    expect((await call('POST', '/api/server/start', undefined, cookie)).status).toBe(202);
+    expect(await status()).toMatchObject({ state: 'updating', busy: true, operation: 'Updating game' });
+    expect(await call('POST', '/api/server/stop', undefined, cookie)).toMatchObject(BUSY);
+    release();
+    expect(await idle()).toMatchObject({ state: 'starting', startedAt: expect.any(String), lastError: null });
+    expect(runner.game).toBeDefined();
+
+    const admin = await signedIn('ann', 'admin');
+    expect(await run('/api/server/restart', undefined, admin)).toMatchObject({ state: 'starting' });
+    expect(runner.signals).toEqual(['SIGTERM']);
+    expect(runner.starts).toHaveLength(2);
+
+    expect(await run('/api/server/stop')).toMatchObject({ state: 'stopped', startedAt: null });
+    expect(runner.game).toBeUndefined();
+    expect(events).toEqual(['started: Server started (by boss)', 'restarted: Restarted: manual restart (by ann)', 'stopped: Server stopped (by boss)']);
+    // The history a browser reads says the same, newest first.
+    expect((await call('GET', '/api/events?limit=2', undefined, cookie)).body).toEqual([
+      { at: expect.any(String), type: 'stopped', text: 'Server stopped', by: 'boss' },
+      { at: expect.any(String), type: 'restarted', text: 'Restarted: manual restart', by: 'ann' },
+    ]);
+  });
+
+  it('plans and cancels a restart by hand, only for a game that runs; an operation by hand drops the plan', async () => {
+    const { call, cookie, events, run, status, start } = await liveSetUp();
+    expect(await call('POST', '/api/restart/plan', { minutes: 5 }, cookie)).toMatchObject({ status: 409, body: { error: 'The server is not running' } });
+    await start();
+    expect((await call('POST', '/api/restart/plan', { minutes: 0 }, cookie)).status).toBe(400);
+
+    const planned = await call('POST', '/api/restart/plan', { minutes: 5 }, cookie);
+    expect(planned).toMatchObject({ status: 200, body: { restart: { at: expect.any(String), reasons: [{ kind: 'manual' }] } } });
+    expect((await status()).restart).toEqual(planned.body.restart);
+    expect((await call('DELETE', '/api/restart/plan', undefined, cookie)).status).toBe(200);
+    expect((await status()).restart).toBeNull();
+    expect(await call('DELETE', '/api/restart/plan', undefined, cookie)).toMatchObject({ status: 409, body: { error: 'No restart is planned' } });
+
+    await call('POST', '/api/restart/plan', { minutes: 5 }, cookie);
+    expect((await run('/api/server/restart')).restart).toBeNull();
+    expect(events).toEqual(
+      ['changed: Restart planned in 5 minutes', 'changed: Planned restart cancelled', 'changed: Restart planned in 5 minutes', 'restarted: Restarted: manual restart'].map(
+        (event) => `${event} (by boss)`,
+      ),
+    );
+  });
+});
+
+describe('world backups', () => {
+  it('takes a manual backup around a stop of the running game, and lists, downloads and deletes it', async () => {
+    const { call, cookie, dir, runner, events, run, start, backupList } = await liveSetUp();
+    await start();
+    expect(await run('/api/backups')).toMatchObject({ state: 'starting', lastError: null });
+    expect(runner.signals).toEqual(['SIGTERM']);
+    expect(runner.starts).toHaveLength(2);
+
+    const [backup, ...others] = await backupList();
+    expect(others).toEqual([]);
+    expect(backup!.manifest).toMatchObject({ reason: 'manual', cleanStop: true, instance: 'Test Server', parts: ['world', 'profiles', 'access'] });
+    const { name } = backup!;
+    expect(events).toEqual([`backup: Backup created: ${name} (by boss)`]);
+
+    const file = path.join(dir, 'backups', name);
+    const downloaded = await call('GET', `/api/backups/${name}/download`, undefined, cookie);
+    expect(downloaded.status).toBe(200);
+    expect(downloaded.headers).toMatchObject({ 'content-type': 'application/gzip', 'content-disposition': `attachment; filename="${name}"` });
+    expect(downloaded.raw.equals(fs.readFileSync(file))).toBe(true);
+    expect(await entriesOf(file)).toEqual(expect.arrayContaining(['world/storage_1/players.db', 'profiles/Mod/config.json', 'access/ban.txt']));
+
+    // A stopped game stays stopped.
+    await run('/api/server/stop');
+    expect(await run('/api/backups')).toMatchObject({ state: 'stopped', lastError: null });
+    expect(runner.starts).toHaveLength(2);
+    expect(await backupList()).toHaveLength(2);
+
+    events.length = 0;
+    expect((await call('DELETE', `/api/backups/${name}`, undefined, cookie)).status).toBe(200);
+    expect(fs.existsSync(file)).toBe(false);
+    expect(events).toEqual([`changed: Backup deleted: ${name} (by boss)`]);
+    expect((await call('DELETE', `/api/backups/${name}`, undefined, cookie)).status).toBe(404);
+    expect((await call('GET', `/api/backups/${name}/download`, undefined, cookie)).status).toBe(404);
+    // Only archives of the backup folder, whatever the name says.
+    expect((await call('DELETE', '/api/backups/..%2Fsecrets.json', undefined, cookie)).status).toBe(404);
+    expect(fs.existsSync(path.join(dir, 'secrets.json'))).toBe(true);
+    expect(events).toHaveLength(1);
+  });
+
+  it('refuses every operation while another one runs, and none of them leaves a trace', async () => {
+    const { call, cookie, runner, events, start, idle, status, holdUpdates, backupList, packageList, text, world } = await liveSetUp();
+    await start();
+    const created = (await call('POST', '/api/packages', { label: 'export' }, cookie)).body as ConfigPackage;
+    expect((await call('POST', `/api/packages/${created.name}/stage`, undefined, cookie)).status).toBe(200);
+    events.length = 0;
+
+    // The backup is taken, and the start after it waits for Steam.
+    const release = holdUpdates();
+    expect((await call('POST', '/api/backups', undefined, cookie)).status).toBe(202);
+    const [backup] = await vi.waitFor(
+      async () => {
+        const list = await backupList();
+        expect(list).toHaveLength(1);
+        return list;
+      },
+      { timeout: 20_000 },
+    );
+    await vi.waitFor(async () => expect(await status()).toMatchObject({ busy: true, state: 'updating' }));
+
+    for (const [url, payload] of [
+      ['/api/server/start'],
+      ['/api/server/stop'],
+      ['/api/server/restart'],
+      ['/api/backups'],
+      [`/api/backups/${backup!.name}/restore`, { parts: ['world'] }],
+      ['/api/world/wipe', { scope: 'all' }],
+      ['/api/packages/staged/apply', { profiles: [], keepWorld: false }],
+    ] as const) {
+      expect(await call('POST', url, payload, cookie), url).toMatchObject(BUSY);
+    }
+    release();
+    expect(await idle()).toMatchObject({ state: 'starting', lastError: null });
+
+    expect(runner.signals).toEqual(['SIGTERM']);
+    expect(runner.starts).toHaveLength(2);
+    expect(events).toEqual([`backup: Backup created: ${backup!.name} (by boss)`]);
+    expect(await backupList()).toHaveLength(1);
+    expect(await packageList()).toHaveLength(1);
+    expect(text(`${world}/players.db`)).toBe('players v1');
+    // The refused import did not take hold of the staged package.
+    expect((await call('GET', '/api/packages/staged', undefined, cookie)).body).toMatchObject({ preview: { manifest: { label: 'export' } } });
+    expect((await call('DELETE', '/api/packages/staged', undefined, cookie)).status).toBe(200);
+  });
+
+  it('reports a backup or a wipe that fails before anything changed, as an event and in the status, and starts the game again', async () => {
+    const { dir, serverDir, runner, events, run, start, backupList, text, world, mission, signedIn } = await liveSetUp();
+    await start();
+    const content = ['mpmissions', 'profiles', 'ban.txt'];
+    const kept = path.join(dir, 'kept');
+    fs.mkdirSync(kept);
+    for (const entry of content) fs.renameSync(path.join(serverDir, entry), path.join(kept, entry));
+    // Nothing to back up is an answer to whoever asked, not a failed backup.
+    expect(await run('/api/backups')).toMatchObject({ state: 'starting', lastError: 'Nothing to back up yet' });
+    expect(events).toEqual([]);
+    expect(await backupList()).toEqual([]);
+
+    for (const entry of content) fs.renameSync(path.join(kept, entry), path.join(serverDir, entry));
+    // A file where the backups go: no archive can be written.
+    fs.rmSync(path.join(dir, 'backups'), { recursive: true, force: true });
+    fs.writeFileSync(path.join(dir, 'backups'), 'in the way');
+    expect(await run('/api/backups')).toMatchObject({ state: 'starting', lastError: expect.any(String) });
+    expect(events).toEqual([expect.stringMatching(/^backup-failed: Backup failed: .+ \(by boss\)$/)]);
+
+    // Without its safety backup, a wipe deletes nothing.
+    const admin = await signedIn('ann', 'admin');
+    expect(await run('/api/world/wipe', { scope: 'all' }, admin)).toMatchObject({ state: 'starting', lastError: expect.any(String) });
+    expect(events.slice(1)).toEqual([expect.stringMatching(/^operation-failed: Wipe failed: .+ \(by ann\)$/)]);
+    expect(text(`${world}/players.db`)).toBe('players v1');
+    expect(text(`${mission}/init.c`)).toBe('init v1');
+    // Stopped three times, and running again each time.
+    expect(runner.signals).toEqual(['SIGTERM', 'SIGTERM', 'SIGTERM']);
+    expect(runner.starts).toHaveLength(4);
+    expect(runner.game).toBeDefined();
+  });
+
+  it('restores the chosen parts of a backup after saving the current state, and refuses a restore that cannot work before it stops the game', async () => {
+    const { call, cookie, store, runner, events, run, start, backupList, put, text, world } = await liveSetUp();
+    await start();
+    await run('/api/backups');
+    const { name } = (await backupList())[0]!;
+    put(`${world}/players.db`, 'players v2');
+    put('profiles/Mod/config.json', 'mod v2');
+    put('ban.txt', 'bans v2');
+    events.length = 0;
+
+    const restore = (backup: string, body?: object) => call('POST', `/api/backups/${backup}/restore`, body, cookie);
+    expect(await restore('2020-01-01_00-00-00.tar.gz', { parts: ['world'] })).toMatchObject({ status: 404, body: { error: 'Backup not found' } });
+    expect((await restore(name)).status).toBe(400);
+    expect((await restore(name, { parts: [] })).status).toBe(400);
+    expect((await restore(name, { parts: ['mission'] })).status).toBe(400);
+    const { content } = store.load();
+    store.saveContent({ ...content, mission: 'dayzOffline.enoch' });
+    expect(await restore(name, { parts: ['world'] })).toMatchObject({ status: 409, body: { error: expect.stringContaining('The world is from the map chernarusplus') } });
+    store.saveContent(content);
+    // Only the backup at the beginning stopped the game.
+    expect(runner.signals).toEqual(['SIGTERM']);
+    expect(events).toEqual([]);
+
+    // One part: the others stay as they are.
+    expect(await run(`/api/backups/${name}/restore`, { parts: ['world'] })).toMatchObject({ state: 'starting', lastError: null });
+    expect(text(`${world}/players.db`)).toBe('players v1');
+    expect(text('profiles/Mod/config.json')).toBe('mod v2');
+    expect(text('ban.txt')).toBe('bans v2');
+    const [safety, manual, ...others] = await backupList();
+    expect(others).toEqual([]);
+    expect([safety!.manifest!.reason, manual!.name]).toEqual(['before-restore', name]);
+    expect(events).toEqual([`restored: Backup restored: ${name} (world). The previous state is saved as ${safety!.name}. (by boss)`]);
+
+    // The whole backup.
+    await run(`/api/backups/${name}/restore`, { parts: ['world', 'profiles', 'access'] });
+    expect(text('profiles/Mod/config.json')).toBe('mod v1');
+    expect(text('ban.txt')).toBe('bans v1');
+    expect((await backupList()).map((backup) => backup.manifest!.reason).sort()).toEqual(['before-restore', 'before-restore', 'manual']);
+    expect(runner.starts).toHaveLength(4);
+    expect(runner.game).toBeDefined();
+  });
+
+  it('starts the game again after a restore that failed before it changed anything, and leaves it stopped after one that failed halfway', async () => {
+    const { cookie, call, dir, serverDir, runner, events, run, start, backupList, put, text, world } = await liveSetUp();
+    put('battleye/bans.txt', 'be bans v1');
+    put(`${world}/data/big.bin`, randomBytes(400_000));
+    await start();
+    await run('/api/backups');
+    await run('/api/backups');
+    const [damaged, whole] = (await backupList()).map((backup) => backup.name);
+    put(`${world}/players.db`, 'players v2');
+    events.length = 0;
+
+    // Damaged after the manifest: the check passes, unpacking fails.
+    const file = path.join(dir, 'backups', damaged!);
+    fs.truncateSync(file, Math.floor(fs.statSync(file).size * 0.6));
+    const early = await run(`/api/backups/${damaged}/restore`, { parts: ['world'] });
+    expect(early).toMatchObject({ state: 'starting', lastError: expect.stringMatching(/^Restore failed: .+ The previous state is saved as .+before-restore/) });
+    expect(events).toEqual([`operation-failed: ${early.lastError} (by boss)`]);
+    expect(text(`${world}/players.db`)).toBe('players v2');
+    expect(runner.game).toBeDefined();
+
+    // battleye/ is now a file: the last access list cannot be put in place.
+    fs.rmSync(path.join(serverDir, 'battleye'), { recursive: true });
+    put('battleye', 'in the way');
+    const starts = runner.starts.length;
+    const halfway = await run(`/api/backups/${whole}/restore`, { parts: ['world', 'access'] });
+    expect(halfway).toMatchObject({ state: 'stopped', startedAt: null, lastError: expect.stringMatching(/^Restore failed: /) });
+    expect(events.slice(1)).toEqual([`operation-failed: ${halfway.lastError} (by boss)`]);
+    // Everything is put back, and nobody starts a game on a server folder in that state.
+    expect(text(`${world}/players.db`)).toBe('players v2');
+    expect(runner.starts).toHaveLength(starts);
+    expect(runner.game).toBeUndefined();
+    expect((await call('GET', '/api/status', undefined, cookie)).body).toMatchObject({ busy: false, operation: null });
+  });
+
+  it('wipes what was asked for after a safety backup, and starts the game again', async () => {
+    const { call, runner, events, run, start, backupList, exists, text, world, mission, signedIn } = await liveSetUp();
+    await start();
+    const admin = await signedIn('ann', 'admin');
+    expect((await call('POST', '/api/world/wipe', { scope: 'everything' }, admin)).status).toBe(400);
+    expect((await call('POST', '/api/world/wipe', undefined, admin)).status).toBe(400);
+    expect(runner.signals).toEqual([]);
+
+    expect(await run('/api/world/wipe', { scope: 'players' }, admin)).toMatchObject({ state: 'starting', lastError: null });
+    expect(exists(`${world}/players.db`)).toBe(false);
+    expect(text(`${world}/data/events.bin`)).toBe('world v1');
+    const [safety, ...others] = await backupList();
+    expect(others).toEqual([]);
+    expect(safety!.manifest).toMatchObject({ reason: 'before-wipe', parts: ['world', 'profiles', 'access'] });
+    expect(events).toEqual([`wiped: Wiped: players, world kept. The previous state is saved as ${safety!.name}. (by ann)`]);
+
+    await run('/api/world/wipe', { scope: 'all' }, admin);
+    expect(exists(world)).toBe(false);
+    expect(text(`${mission}/init.c`)).toBe('init v1');
+    expect(text('profiles/Mod/config.json')).toBe('mod v1');
+    expect(runner.signals).toEqual(['SIGTERM', 'SIGTERM']);
+    expect(runner.starts).toHaveLength(3);
+  });
+
+  it('takes an uploaded backup over while the game runs, and refuses what is not a backup', async () => {
+    const { call, cookie, runner, events, run, start, backupList } = await liveSetUp();
+    await start();
+    await run('/api/backups');
+    const { name } = (await backupList())[0]!;
+    const archive = (await call('GET', `/api/backups/${name}/download`, undefined, cookie)).raw;
+    await call('DELETE', `/api/backups/${name}`, undefined, cookie);
+    events.length = 0;
+
+    expect(await call('POST', '/api/backups/upload', { not: 'an archive' }, cookie)).toMatchObject({ status: 400, body: { error: 'Expected a .tar.gz file' } });
+    expect(await call('POST', '/api/backups/upload', Buffer.from('not gzip'), cookie)).toMatchObject({
+      status: 400,
+      body: { error: expect.stringMatching(/^Not a valid backup: /) },
+    });
+    expect(await backupList()).toEqual([]);
+
+    const uploaded = await call('POST', '/api/backups/upload', archive, cookie);
+    expect(uploaded).toMatchObject({ status: 200, body: { name: expect.stringMatching(/_upload\.tar\.gz$/), manifest: { reason: 'upload', instance: 'Test Server' } } });
+    expect(await backupList()).toEqual([uploaded.body]);
+    expect(events).toEqual([`changed: Backup uploaded: ${uploaded.body.name} (by boss)`]);
+    // Only the backup at the beginning stopped the game.
+    expect(runner.signals).toEqual(['SIGTERM']);
+  });
+
+  it('keeps moderators out of every backup, wipe and config package route', async () => {
+    const { call, runner, events, start, signedIn, backupList, packageList } = await liveSetUp();
+    await start();
+    const moderator = await signedIn('mona', 'moderator');
+    // A body the route would accept, so only the role stands in the way.
+    const body = { scope: 'all', parts: ['world'], profiles: [], keepWorld: false };
+    for (const [method, url] of [
+      ['GET', '/api/backups'],
+      ['POST', '/api/backups'],
+      ['POST', '/api/backups/upload'],
+      ['GET', '/api/backups/x.tar.gz/download'],
+      ['POST', '/api/backups/x.tar.gz/restore'],
+      ['DELETE', '/api/backups/x.tar.gz'],
+      ['POST', '/api/world/wipe'],
+      ['GET', '/api/packages'],
+      ['POST', '/api/packages'],
+      ['GET', '/api/packages/x.tar.gz/download'],
+      ['DELETE', '/api/packages/x.tar.gz'],
+      ['GET', '/api/packages/staged'],
+      ['POST', '/api/packages/staged'],
+      ['POST', '/api/packages/x.tar.gz/stage'],
+      ['GET', '/api/packages/staged/compare'],
+      ['POST', '/api/packages/staged/apply'],
+      ['DELETE', '/api/packages/staged'],
+    ] as const) {
+      expect(await call(method, url, method === 'POST' ? body : undefined, moderator), `${method} ${url}`).toMatchObject({
+        status: 403,
+        body: { error: 'Your role does not allow this' },
+      });
+    }
+    expect(runner.signals).toEqual([]);
+    expect(events).toEqual([]);
+    expect(await backupList()).toEqual([]);
+    expect(await packageList()).toEqual([]);
+  });
+});
+
+describe('config packages', () => {
+  it('creates, lists, downloads and deletes packages without touching the game', async () => {
+    const { call, cookie, dir, runner, events, start, packageList } = await liveSetUp();
+    await start();
+    expect((await call('POST', '/api/packages', { label: 'x'.repeat(41) }, cookie)).status).toBe(400);
+    const created = await call('POST', '/api/packages', { label: 'Export' }, cookie);
+    expect(created).toMatchObject({
+      status: 200,
+      body: { name: expect.stringMatching(/_export\.tar\.gz$/), manifest: { label: 'Export', automatic: false, managerVersion: '1.2.3', instance: 'Test Server' } },
+    });
+    const { name } = created.body as ConfigPackage;
+    const unnamed = (await call('POST', '/api/packages', undefined, cookie)).body as ConfigPackage;
+    expect(unnamed.manifest).toMatchObject({ label: '', automatic: false });
+    expect((await packageList()).map((item) => item.name).sort()).toEqual([name, unnamed.name].sort());
+
+    const file = path.join(dir, 'packages', name);
+    const downloaded = await call('GET', `/api/packages/${name}/download`, undefined, cookie);
+    expect(downloaded.headers).toMatchObject({ 'content-type': 'application/gzip', 'content-disposition': `attachment; filename="${name}"` });
+    expect(downloaded.raw.equals(fs.readFileSync(file))).toBe(true);
+    expect((await entriesOf(file)).slice(0, 2)).toEqual(['manifest.json', 'content.yaml']);
+
+    expect((await call('DELETE', `/api/packages/${name}`, undefined, cookie)).status).toBe(200);
+    expect(fs.existsSync(file)).toBe(false);
+    expect((await call('DELETE', `/api/packages/${name}`, undefined, cookie)).status).toBe(404);
+    expect((await call('GET', `/api/packages/${name}/download`, undefined, cookie)).status).toBe(404);
+    expect(events).toEqual(
+      [`Config package created: ${name}`, `Config package created: ${unnamed.name}`, `Config package deleted: ${name}`].map((text) => `changed: ${text} (by boss)`),
+    );
+    expect(runner.signals).toEqual([]);
+  });
+
+  it('stages a package from the history or an upload, shows what it would change, and discards it', async () => {
+    const { call, cookie, events, put, text, mission } = await liveSetUp();
+    const staged = async () => (await call('GET', '/api/packages/staged', undefined, cookie)).body as { preview: unknown };
+    const compare = () => call('GET', `/api/packages/staged/compare?path=${mission}/init.c`, undefined, cookie);
+    const { name } = (await call('POST', '/api/packages', { label: 'export' }, cookie)).body as ConfigPackage;
+    put(`${mission}/init.c`, 'init v2');
+    put(`${mission}/new.xml`, 'only here');
+    events.length = 0;
+
+    expect(await staged()).toEqual({ preview: null });
+    expect(await compare()).toMatchObject({ status: 409, body: { error: 'No package is staged' } });
+    expect((await call('POST', '/api/packages/2020-01-01_00-00-00.tar.gz/stage', undefined, cookie)).status).toBe(404);
+
+    const fromHistory = await call('POST', `/api/packages/${name}/stage`, undefined, cookie);
+    expect(fromHistory).toMatchObject({
+      status: 200,
+      body: { preview: { manifest: { label: 'export' }, mission: null, files: { added: [], changed: [`${mission}/init.c`], removed: [`${mission}/new.xml`] } } },
+    });
+    expect(await staged()).toEqual(fromHistory.body);
+    expect((await compare()).body).toEqual({ current: 'init v2', package: 'init v1' });
+    expect((await call('GET', '/api/packages/staged/compare', undefined, cookie)).status).toBe(400);
+    expect((await call('DELETE', '/api/packages/staged', undefined, cookie)).status).toBe(200);
+    expect(await staged()).toEqual({ preview: null });
+
+    const archive = (await call('GET', `/api/packages/${name}/download`, undefined, cookie)).raw;
+    expect((await call('POST', '/api/packages/staged', archive, cookie)).body).toEqual(fromHistory.body);
+    // A body that is no archive is refused before it replaces anything; an archive that is no package leaves nothing staged.
+    expect(await call('POST', '/api/packages/staged', { not: 'an archive' }, cookie)).toMatchObject({ status: 400, body: { error: 'Expected a .tar.gz file' } });
+    expect(await staged()).toEqual(fromHistory.body);
+    expect(await call('POST', '/api/packages/staged', Buffer.from('not gzip'), cookie)).toMatchObject({
+      status: 400,
+      body: { error: expect.stringMatching(/^Not a valid config package: /) },
+    });
+    expect(await staged()).toEqual({ preview: null });
+
+    // Looking changes nothing.
+    expect(text(`${mission}/init.c`)).toBe('init v2');
+    expect(events).toEqual([]);
+  });
+
+  it('imports the staged package around a stop of the running game, after saving the current configuration', async () => {
+    const { call, cookie, runner, events, run, start, packageList, put, text, exists, mission, world } = await liveSetUp();
+    await start();
+    const { name } = (await call('POST', '/api/packages', { label: 'export' }, cookie)).body as ConfigPackage;
+    put(`${mission}/init.c`, 'init v2');
+    put(`${mission}/new.xml`, 'only here');
+    put('profiles/Mod/config.json', 'mod v2');
+    put('profiles/Mod/other.json', 'only here');
+    const apply = (body?: object) => call('POST', '/api/packages/staged/apply', body, cookie);
+    events.length = 0;
+
+    expect(await apply({ profiles: [], keepWorld: false })).toMatchObject({ status: 409, body: { error: 'No package is staged' } });
+    await call('POST', `/api/packages/${name}/stage`, undefined, cookie);
+    expect((await apply()).status).toBe(400);
+    expect((await apply({ profiles: [] })).status).toBe(400);
+    expect(await apply({ profiles: ['profiles/Mod/other.json'], keepWorld: false })).toMatchObject({
+      status: 400,
+      body: { error: 'profiles/Mod/other.json: not a profiles/ file of this package' },
+    });
+    expect(runner.signals).toEqual([]);
+    // A refused import keeps the package staged and open to the next request.
+    expect((await call('GET', '/api/packages/staged', undefined, cookie)).body).toMatchObject({ preview: { profiles: { changed: ['profiles/Mod/config.json'] } } });
+
+    expect(await run('/api/packages/staged/apply', { profiles: ['profiles/Mod/config.json'], keepWorld: false })).toMatchObject({ state: 'starting', lastError: null });
+    expect(runner.signals).toEqual(['SIGTERM']);
+    expect(runner.starts).toHaveLength(2);
+    expect(text(`${mission}/init.c`)).toBe('init v1');
+    expect(exists(`${mission}/new.xml`)).toBe(false);
+    expect(text('profiles/Mod/config.json')).toBe('mod v1');
+    expect(text('profiles/Mod/other.json')).toBe('only here');
+    expect(text(`${world}/players.db`)).toBe('players v1');
+    expect((await packageList()).map((item) => `${item.manifest!.label} ${item.manifest!.automatic}`).sort()).toEqual(['before-import true', 'export false']);
+    expect(events).toEqual(['imported: Config package "export" from Test Server imported (by boss)']);
+    expect((await call('GET', '/api/packages/staged', undefined, cookie)).body).toEqual({ preview: null });
+    expect(await apply({ profiles: [], keepWorld: false })).toMatchObject({ status: 409 });
+  });
+
+  it('records an import that failed while it changed the server, and leaves the game stopped', async () => {
+    const { call, cookie, serverDir, runner, events, run, start, put, mission } = await liveSetUp();
+    await start();
+    const { name } = (await call('POST', '/api/packages', { label: 'export' }, cookie)).body as ConfigPackage;
+    // A folder where the package has a file: the file cannot be put in place.
+    fs.rmSync(path.join(serverDir, mission, 'init.c'));
+    put(`${mission}/init.c/inner.c`, 'in the way');
+    await call('POST', `/api/packages/${name}/stage`, undefined, cookie);
+    events.length = 0;
+
+    const failed = await run('/api/packages/staged/apply', { profiles: [], keepWorld: false });
+    expect(failed).toMatchObject({ state: 'stopped', startedAt: null, lastError: expect.any(String) });
+    expect(events).toEqual([`operation-failed: Config package import failed: ${failed.lastError} (by boss)`]);
+    expect(runner.starts).toHaveLength(1);
+    expect(runner.game).toBeUndefined();
+    // Once the import is over, the staged package can be discarded or tried again.
+    expect((await call('DELETE', '/api/packages/staged', undefined, cookie)).status).toBe(200);
   });
 });

@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeEach } from 'vitest';
 import { scanTar } from './archives.js';
+import { HttpError } from './errors.js';
 import type { Downtime, StoppedTask } from './server/controller.js';
+import type { GameExit, Runner, RunnerListener, RunnerStats, RunnerStatus, StopSignal } from './server/runner.js';
 
 const created: string[] = [];
 // Each test file loads this module afresh, so this removes what that file created once it is done.
@@ -70,38 +72,103 @@ export const ECONOMY_CORE = `<?xml version="1.0" encoding="UTF-8"?>
 export const typesXml = (...names: string[]) => `<types>\n${names.map((name) => `<type name="${name}"><nominal>1</nominal></type>`).join('\n')}\n</types>`;
 
 /**
- * The game server as backups and config packages see it: runs the task like the controller does,
- * stopping a running game and starting it again after success, or after a failure before the task
- * began to change anything. `steps` lists what happened, `changing` where the changes began.
+ * The game as backups and config packages see it, with no rule of its own: it runs the task as it
+ * is and notes what the task declared. Stopping the game for the task and starting it again
+ * afterwards is the controller's, and tested with the controller.
  */
-export class FakeServer implements Downtime {
-  readonly steps: string[] = [];
+export class StoppedGame implements Downtime {
+  /** Each operation so far, and whether its task declared a change */
+  readonly ran: { operation: string; changing: boolean }[] = [];
 
+  /** `onChanging` runs when a task declares its first change, for a look at what is on disk by then. */
   constructor(
-    public running: boolean,
     readonly cleanEnd = true,
+    private readonly onChanging: () => void = () => {},
   ) {}
 
   async whileStopped(operation: string, task: StoppedTask): Promise<void> {
-    const wasRunning = this.running;
-    if (wasRunning) this.steps.push('stop');
-    this.running = false;
-    this.steps.push(operation);
-    const start = () => {
-      if (!wasRunning) return;
-      this.steps.push('start');
-      this.running = true;
-    };
-    let changing = false;
-    try {
-      await task(() => {
-        changing = true;
-        this.steps.push('changing');
-      });
-    } catch (error) {
-      if (!changing) start();
-      throw error;
+    const run = { operation, changing: false };
+    this.ran.push(run);
+    await task(() => {
+      run.changing = true;
+      this.onChanging();
+    });
+  }
+}
+
+/** An in-memory runner. The test drives connections, exits and the `stopping` announcement. */
+export class FakeRunner implements Runner {
+  reachable = false;
+  closed = false;
+  listener?: RunnerListener;
+  game?: { pid: number; startedAt: string };
+  readonly starts: string[][] = [];
+  readonly signals: StopSignal[] = [];
+  /** The next starts fail with this error, without starting anything */
+  failStarts = 0;
+  /** The next start starts the game, but its answer is lost */
+  loseAnswer = false;
+  /** Signals the game ignores, like a game that hangs while saving */
+  ignored: StopSignal[] = [];
+
+  current(): RunnerStatus {
+    return { running: Boolean(this.game), pid: this.game?.pid ?? null, startedAt: this.game?.startedAt ?? null, exit: null, stopping: false };
+  }
+
+  async status(): Promise<RunnerStatus> {
+    if (!this.reachable) throw new HttpError(503, 'The server container is not reachable');
+    return this.current();
+  }
+
+  watch(listener: RunnerListener): void {
+    this.listener = listener;
+  }
+
+  close(): void {
+    this.closed = true;
+  }
+
+  connect(status: Partial<RunnerStatus> = {}): void {
+    this.reachable = true;
+    this.listener!.connected({ ...this.current(), ...status });
+  }
+
+  disconnect(): void {
+    this.reachable = false;
+    this.listener!.disconnected('gone');
+  }
+
+  async start(args: string[]): Promise<RunnerStatus> {
+    if (!this.reachable) throw new HttpError(503, 'The server container is not reachable');
+    this.starts.push(args);
+    if (this.failStarts > 0) {
+      this.failStarts--;
+      throw new HttpError(500, 'Server container: Could not start the server');
     }
-    start();
+    if (this.game) throw new HttpError(409, 'Server container: The server is already running');
+    this.game = { pid: 100 + this.starts.length, startedAt: new Date().toISOString() };
+    if (this.loseAnswer) {
+      this.loseAnswer = false;
+      throw new HttpError(503, 'The server container is not reachable');
+    }
+    return this.current();
+  }
+
+  async stop(signal: StopSignal): Promise<void> {
+    if (!this.reachable) throw new HttpError(503, 'The server container is not reachable');
+    this.signals.push(signal);
+    if (!this.game) throw new HttpError(409, 'The server is not running');
+    // The game shuts down cleanly on SIGTERM and exits with a code (measured: 255); a kill ends it by the signal.
+    if (!this.ignored.includes(signal)) setTimeout(() => this.exit(signal === 'SIGKILL' ? { signal } : { code: 255 }), 1);
+  }
+
+  async stats(): Promise<RunnerStats> {
+    return { cpu: this.game ? 50 : null, memory: this.game ? 1024 : null, memoryTotal: 8192 };
+  }
+
+  exit(exit: Partial<GameExit> = {}): void {
+    const startedAt = this.game?.startedAt ?? '';
+    this.game = undefined;
+    this.listener?.exit({ code: null, signal: null, at: new Date().toISOString(), startedAt, ...exit });
   }
 }
