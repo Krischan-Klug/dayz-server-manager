@@ -35,7 +35,7 @@ game is started again after the work) is tested once, with the controller in
 `src/server/server.test.ts`; the backup and config package tests check what the work itself does
 and when it declares its first change. Tests wait for what they expect, never for a fixed time:
 they inject clocks and timings, use Vitest's fake timers, or count what the code under test did.
-Output a test does not check is silenced.
+Output a test does not check is silenced. The UI's tests share `ui/src/testing.ts`.
 
 ## Layout
 
@@ -43,12 +43,14 @@ Output a test does not check is silenced.
 | --- | --- |
 | `src/main.ts` | Entry point of the manager: TypeScript on Node with Fastify. |
 | `src/http/` | Routes, access control, sessions, security headers, `changed` sentences. |
-| `src/shared/` | Shared by backend and UI: the API types (`types.ts`), events (`events.ts`), hooks (`hooks.ts`), roles (`roles.ts`), text formatting (`format.ts`), message and `serverDZ.cfg` helpers. |
+| `src/shared/` | Shared by backend and UI: the API types (`types.ts`), events (`events.ts`), hooks (`hooks.ts`), roles (`roles.ts`), text formatting (`format.ts`), the bounds of numbers the API and the UI's inputs share (`limits.ts`), the mod title, load order rule and mod list comparison (`mods.ts`), the patterns of player ids (`players.ts`), message and `serverDZ.cfg` helpers. |
 | `src/config/` | Config schema (`schema.ts`), defaults, the store for `instance.yaml` and `content.yaml`, the config files. |
 | `src/maintenance/` | The restart coordinator: schedule, update checks and the plan. |
-| `src/server/` | Server controller, runner client, RCon, mod installation, `serverDZ.cfg`. |
+| `src/server/` | Server controller, runner client, RCon, mod installation, `serverDZ.cfg`. `layout.ts` is the one place that knows how the game lays out its server folder: mission and profile folders, which mission folders are world state (every `storage_*`), the player lists, and which files are logs, dumps or native code. |
 | `src/players/`, `src/hooks/`, `src/economy/`, `src/checks/`, `src/steam/` | Players and bans, outgoing hooks, economy files, config check, SteamCMD and Workshop API. |
 | `src/events.ts` | The one event source for history, log and hooks. |
+| `src/process.ts`, `src/every.ts`, `src/paths.ts`, `src/atomic.ts` | Helpers with one job each: running a command with everything it starts (SteamCMD and `tar`), a task every N ms that never overlaps itself and can be stopped, walking a folder and resolving a path inside it, atomic writes and the name of their temporary files. |
+| `src/logfiles.ts` | The game's logs and dumps: the list, reading the end of a file, and which were written during the current run (crash reports and the admin log reader ask here). |
 | `ui/` | React with Vite; pages in `ui/src/pages/`. `async.tsx` loads data and runs actions with toasts, `status.tsx` holds the polled server status, `session.tsx` the signed-in user and the shared config. |
 | `runner/` | `runner.mjs`, one dependency-free JavaScript file with JSDoc types, and its own Dockerfile. Covered by `npm test` and `npm run typecheck`. |
 | `Dockerfile`, `compose.yaml` | The manager image and the instance. |

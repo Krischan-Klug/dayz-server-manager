@@ -3,6 +3,7 @@ import path from 'node:path';
 import { writeAtomic } from '../atomic.js';
 import type { ServerConfig } from '../config/schema.js';
 import { cfgLine, quote, type CfgValue, type ManagedKey } from '../shared/settings.js';
+import { BATTLEYE } from './layout.js';
 
 /** serverDZ.cfg content. Values the manager owns override same-named `settings` entries. */
 export function renderServerCfg({ instance, content }: ServerConfig, queryPort: number, adminPassword: string): string {
@@ -30,7 +31,7 @@ export function writeServerCfg(serverDir: string, config: ServerConfig, queryPor
  * not published.
  */
 export function writeBattlEyeCfg(serverDir: string, rconPort: number, rconPassword: string): void {
-  const dir = path.join(serverDir, 'battleye');
+  const dir = path.join(serverDir, BATTLEYE);
   fs.mkdirSync(dir, { recursive: true });
   for (const entry of fs.readdirSync(dir)) {
     if (/^beserver.*\.cfg$/i.test(entry)) fs.rmSync(path.join(dir, entry));

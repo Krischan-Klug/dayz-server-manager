@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { MAX_MESSAGE } from '../../../../src/shared/messages';
 import { PLAYER_ID, STEAM64 } from '../../../../src/shared/players';
 import type { WhitelistEntry, WhitelistInput } from '../../../../src/shared/types';
 import { api } from '../../api';
@@ -89,7 +90,7 @@ function AddEntry({ pending, onAdd }: { pending: boolean; onAdd: (entry: Whiteli
           <input className="mono" autoComplete="off" value={id} onChange={(event) => setId(event.target.value)} />
         </Field>
         <Field label="Note" width="s">
-          <input autoComplete="off" maxLength={200} value={note} onChange={(event) => setNote(event.target.value)} />
+          <input autoComplete="off" maxLength={MAX_MESSAGE} value={note} onChange={(event) => setNote(event.target.value)} />
         </Field>
       </Fields>
       <Button type="submit" icon={PlusIcon} disabled={!valid || pending}>

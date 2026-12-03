@@ -1,5 +1,6 @@
 import type { InstanceConfig } from '../config/schema.js';
 import { HttpError } from '../errors.js';
+import { every } from '../every.js';
 import type { RecordEvent } from '../events.js';
 import type { Announcer } from '../players/announcer.js';
 import type { RestartOptions, RunStatus } from '../server/controller.js';
@@ -43,8 +44,6 @@ export class Maintenance {
   private readonly now: () => Date;
   private readonly planner: RestartPlanner;
   private readonly guard = new UpdateGuard();
-  private timer?: NodeJS.Timeout;
-  private ticking = false;
   private seenStart: string | null = null;
   /** [item, target] of the updates the last restart installs; they count as attempted once the server is back */
   private pending: [string, string][] = [];
@@ -56,12 +55,9 @@ export class Maintenance {
     this.planner = new RestartPlanner(this.now());
   }
 
-  start(): void {
-    this.timer = setInterval(() => void this.tick().catch((error) => this.options.log(messageOf(error))), TICK_MS);
-  }
-
-  stop(): void {
-    clearInterval(this.timer);
+  /** Begins to follow the plan; returns what stops it. */
+  start(): () => void {
+    return every(TICK_MS, () => this.tick(), (error) => this.options.log(messageOf(error)));
   }
 
   status(): Pick<Status, 'restart' | 'updates'> {
@@ -74,20 +70,15 @@ export class Maintenance {
     return plan && new Date(plan.at);
   }
 
+  /** One look at the plan: says and does what is due. */
   async tick(): Promise<void> {
-    if (this.ticking) return;
-    this.ticking = true;
-    try {
-      const now = this.now();
-      const settings = this.options.settings();
-      this.noticeStart();
-      if (this.options.watcher.due(now, settings.updates.checkMinutes)) void this.runCheck();
-      for (const action of this.planner.tick(now, this.view(), settings.restart)) {
-        if (action.type === 'say') await this.say(action.text);
-        else await this.execute(action.reasons, settings);
-      }
-    } finally {
-      this.ticking = false;
+    const now = this.now();
+    const settings = this.options.settings();
+    this.noticeStart();
+    if (this.options.watcher.due(now, settings.updates.checkMinutes)) void this.runCheck();
+    for (const action of this.planner.tick(now, this.view(), settings.restart)) {
+      if (action.type === 'say') await this.say(action.text);
+      else await this.execute(action.reasons, settings);
     }
   }
 
@@ -180,7 +171,7 @@ export class Maintenance {
       up: status.startedAt !== null && (status.state === 'starting' || status.state === 'running'),
       busy: server.busy || this.download !== null,
       startedAt: status.startedAt ? new Date(status.startedAt) : null,
-      playersOnline: status.rconConnected ? status.players.length : null,
+      playersOnline: status.playersOnline,
     };
   }
 

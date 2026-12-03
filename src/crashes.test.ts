@@ -9,7 +9,7 @@ const origin = () => ({ instance: 'Test', mission: 'empty.sahrani', gameBuild: n
 describe('CrashReports', () => {
   it('returns the name of each report and keeps the newest ten', () => {
     const root = tempDir();
-    const crashes = new CrashReports({ dir: path.join(root, 'crashes'), profilesDir: path.join(root, 'profiles'), origin, log: () => {} });
+    const crashes = new CrashReports({ dir: path.join(root, 'crashes'), serverDir: root, origin, log: () => {} });
     const names: (string | undefined)[] = [];
     for (let minute = 0; minute < 12; minute++) {
       names.push(crashes.record('2026-12-01T09:00:00.000Z', { code: 1, signal: null, at: new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString(), startedAt: '2026-12-01T09:00:00.000Z' }));
@@ -27,7 +27,7 @@ describe('CrashReports', () => {
     const blocker = path.join(root, 'file');
     fs.writeFileSync(blocker, '');
     const logs: string[] = [];
-    const crashes = new CrashReports({ dir: path.join(blocker, 'crashes'), profilesDir: path.join(root, 'profiles'), origin, log: (text) => logs.push(text) });
+    const crashes = new CrashReports({ dir: path.join(blocker, 'crashes'), serverDir: root, origin, log: (text) => logs.push(text) });
     expect(crashes.record('2026-12-01T09:00:00.000Z', { code: 1, signal: null, at: '2026-12-01T10:00:00.000Z', startedAt: '2026-12-01T09:00:00.000Z' })).toBeUndefined();
     expect(logs).toEqual([expect.stringMatching(/^Crash report not written: /)]);
   });

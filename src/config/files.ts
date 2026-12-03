@@ -1,45 +1,17 @@
-import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeAtomic } from '../atomic.js';
+import { copyAtomic, isLeftover, writeAtomic } from '../atomic.js';
 import { HttpError } from '../errors.js';
-import { RUNTIME_FILE } from '../logfiles.js';
-import type { ConfigFile, FileComparison, PackagePreview } from '../shared/types.js';
+import { resolveInside, walk } from '../paths.js';
+import { isNativeCode, isRuntimeFile, isWorldFolder, MISSIONS, missionPath, PROFILES } from '../server/layout.js';
+import type { ConfigFile, FileComparison, FileText, PackagePreview } from '../shared/types.js';
 import { revisionOf } from './store.js';
 
 /** `.map` is the object and trader placement format of mods such as Expansion; the game's own binary `areaflags.map` is far above the size limit */
 const TEXT_EXTENSIONS = new Set(['.xml', '.json', '.c', '.cfg', '.txt', '.yaml', '.yml', '.ini', '.csv', '.md', '.map']);
 export const MAX_EDIT_BYTES = 6 * 1024 * 1024;
-/** Runtime data the game writes, never config: world state folders and logs and dumps. */
-const RUNTIME_FOLDER = /^storage_/;
-const MISSIONS = 'mpmissions';
-const PROFILES = 'profiles';
 /** Where the current mission folder waits while SteamCMD updates the game: next to mpmissions/, on the same file system. */
-const ASIDE = 'mpmissions.aside';
-
-/** `mpmissions/<mission>/<parts>`: a path in a mission folder, relative to the server folder. */
-export const missionPath = (mission: string, ...parts: string[]) => [MISSIONS, mission, ...parts].join('/');
-
-/** Relative posix paths of all files below `root`. Symbolic links are left out, also links to folders. */
-export function walk(root: string): string[] {
-  const found: string[] = [];
-  const visit = (dir: string, prefix: string) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.isFile()) found.push(`${prefix}${entry.name}`);
-      else if (entry.isDirectory()) visit(path.join(dir, entry.name), `${prefix}${entry.name}/`);
-    }
-  };
-  if (fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) visit(root, '');
-  return found.sort();
-}
-
-/** Joins a user-supplied relative path and refuses anything that leaves `root`. */
-export function resolveInside(root: string, relative: string): string {
-  const base = path.resolve(root);
-  const full = path.resolve(base, relative);
-  if (!full.startsWith(base + path.sep)) throw new HttpError(400, 'Invalid path');
-  return full;
-}
+const ASIDE = `${MISSIONS}.aside`;
 
 /**
  * `resolveInside`, and refuses a path that leads through a symbolic link below `root`. The game
@@ -74,34 +46,11 @@ function removeFile(root: string, file: string): void {
   }
 }
 
-/** Copies a file in one step: the target is the old or the new file, never a part, like `writeAtomic`. */
-function copyFile(source: string, target: string): void {
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  const temp = `${target}.${randomBytes(6).toString('hex')}.tmp`;
-  try {
-    fs.copyFileSync(source, temp);
-    fs.renameSync(temp, target);
-  } finally {
-    fs.rmSync(temp, { force: true });
-  }
-}
-
 const sameContent = (a: string, b: string) => fs.readFileSync(a).equals(fs.readFileSync(b));
 
-/** What `writeAtomic` and `copyFile` leave behind when the manager is killed in the middle of a write. */
-const LEFTOVER = /\.[0-9a-f]{12}\.tmp$/;
-
-/**
- * Native code and scripts, by extension. Never configuration: no mod keeps such files in profiles/
- * or the mission, and one brought in by a config package or a backup could be loaded by the game.
- * Archives refuse them, the configuration leaves them out.
- */
-export const NATIVE_EXTENSIONS = ['so', 'dll', 'exe', 'dylib', 'sh', 'bat', 'cmd', 'ps1', 'msi', 'scr', 'com'];
-const NATIVE_CODE = new RegExp(`\\.(${NATIVE_EXTENSIONS.join('|')})(\\.\\d+)*$`, 'i');
-export const isNativeCode = (relative: string) => NATIVE_CODE.test(relative);
-
+/** Runtime data (world state, logs, dumps), native code and leftovers of interrupted writes: never part of the configuration. */
 const isHidden = (relative: string) =>
-  RUNTIME_FILE.test(relative) || LEFTOVER.test(relative) || isNativeCode(relative) || relative.split('/').some((part) => RUNTIME_FOLDER.test(part));
+  isRuntimeFile(relative) || isLeftover(relative) || isNativeCode(relative) || relative.split('/').some(isWorldFolder);
 
 const isEditable = (file: string, size: number) =>
   TEXT_EXTENSIONS.has(path.extname(file).toLowerCase()) && size <= MAX_EDIT_BYTES;
@@ -144,7 +93,7 @@ export class ConfigFiles {
    */
   private allowed(relative: string, anyMission: boolean): { clean: string; folder: string } {
     const clean = normalize(relative);
-    const mission = anyMission ? /^mpmissions\/[^/]+/.exec(clean)?.[0] : this.missionRoot();
+    const mission = anyMission ? new RegExp(`^${MISSIONS}/[^/]+`).exec(clean)?.[0] : this.missionRoot();
     const folder = [mission, PROFILES].find((candidate) => candidate !== undefined && clean.startsWith(`${candidate}/`));
     if (!folder || isHidden(clean)) {
       throw new HttpError(400, `${relative}: not a config file of ${anyMission ? 'a mission' : 'the current mission'} or profiles/`);
@@ -177,7 +126,7 @@ export class ConfigFiles {
   }
 
   /** A text file and its revision, which changes with every change of the file, also one by a mod. */
-  read(relative: string): { content: string; revision: string } {
+  read(relative: string): FileText {
     const content = readText(this.locate(relative).file);
     if (content === null) throw new HttpError(404, 'File not found');
     return { content, revision: revisionOf(content) };
@@ -298,7 +247,7 @@ export class ConfigFiles {
   /** Copies the configuration into `target`, laid out like the server folder: the current mission and profiles/, without runtime data. */
   copyInto(target: string): void {
     for (const relative of [this.missionRoot(), PROFILES].flatMap((folder) => filesIn(this.serverDir, folder))) {
-      copyFile(path.join(this.serverDir, relative), path.join(target, relative));
+      copyAtomic(path.join(this.serverDir, relative), path.join(target, relative));
     }
   }
 
@@ -343,7 +292,7 @@ export class ConfigFiles {
     const root = resolveWithoutLinks(this.serverDir, folder);
     const obsolete = filesIn(this.serverDir, folder).filter((relative) => !next.has(relative));
     // The new files first, each in one step; only then go the files the package does not have.
-    for (const relative of [...next, ...profiles]) copyFile(path.join(source, relative), resolveWithoutLinks(this.serverDir, relative));
+    for (const relative of [...next, ...profiles]) copyAtomic(path.join(source, relative), resolveWithoutLinks(this.serverDir, relative));
     for (const relative of obsolete) removeFile(root, resolveWithoutLinks(this.serverDir, relative));
   }
 }

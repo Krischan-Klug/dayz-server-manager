@@ -15,6 +15,18 @@ export interface CeFolder {
   files: CeFile[];
 }
 
+/** The mission file that registers the extra economy files. */
+export const ECONOMY_CORE = 'cfgeconomycore.xml';
+
+/**
+ * The files that define loot types, relative to the mission: its own db/types.xml and every
+ * registered types file.
+ */
+export const typesFiles = (folders: CeFolder[]): string[] => [
+  'db/types.xml',
+  ...folders.flatMap(({ folder, files }) => files.filter((file) => file.type === 'types').map((file) => `${folder}/${file.name}`)),
+];
+
 /** Root element of an economy file -> the `type` it is loaded as. */
 const LOADABLE: Record<string, string> = {
   types: 'types',

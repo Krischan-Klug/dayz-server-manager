@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from '../config/defaults.js';
 import type { ModRef } from '../shared/types.js';
-import { contentChange, counted, instanceChange, names, rconText } from './changes.js';
+import { contentChange, counted, instanceChange, rconText } from './changes.js';
 
 const CF: ModRef = { id: '1559212036', name: 'cf', title: 'CF' };
 const DABS: ModRef = { id: '2545327648', name: 'dabs', title: 'Dabs Framework' };
@@ -26,8 +26,7 @@ describe('change sentences', () => {
     );
   });
 
-  it('shortens long lists and counts entries by ID', () => {
-    expect(names(['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toBe('a, b, c, d, e and 2 more');
+  it('counts entries by ID', () => {
     expect(counted(['1', '2'], ['2', '3', '4'])).toBe(': 2 added, 1 removed');
     expect(counted(['1'], ['1'])).toBe('');
   });

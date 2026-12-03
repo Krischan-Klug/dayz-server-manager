@@ -124,6 +124,7 @@ class FakeServer implements MaintainedServer {
       startedAt: this.startedAt,
       rconConnected: true,
       players: Array.from({ length: this.players }, (_, slot) => ({ slot, name: `p${slot}`, guid: '', ping: 0, lobby: false, since: '' })),
+      playersOnline: this.players,
     };
   }
   async start() {}

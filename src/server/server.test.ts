@@ -505,14 +505,19 @@ describe('ServerController', () => {
     await controller.stop();
   });
 
-  it('is starting until RCon answers, then running', async () => {
+  it('is starting until RCon answers, then running, and knows how many players are online only while RCon answers', async () => {
     const rcon = await fakeRconServer('rcon');
     const { controller, runner } = setup({ rconPort: rcon.port });
+    expect(controller.runStatus().playersOnline).toBeNull();
     runner.connect();
     await controller.start();
     expect(controller.state).toBe('starting');
+    expect(controller.runStatus().playersOnline).toBeNull();
     await vi.waitFor(() => expect(controller.status()).toMatchObject({ state: 'running', rconConnected: true, operation: null }));
+    await vi.waitFor(() => expect(controller.runStatus().playersOnline).toBe(1));
+    expect(controller.status()).not.toHaveProperty('playersOnline');
     await controller.stop();
+    expect(controller.runStatus().playersOnline).toBeNull();
     rcon.close();
   });
 

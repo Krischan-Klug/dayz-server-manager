@@ -13,6 +13,12 @@ function syncFolder(dir: string): void {
   }
 }
 
+/** The temporary sibling a file is written to before it takes the file's place. */
+export const tempName = (file: string) => `${file}.${randomBytes(6).toString('hex')}.tmp`;
+
+/** Whether a file, by its name, is a temporary sibling that a write left behind when the manager was killed in the middle of it. */
+export const isLeftover = (file: string) => /\.[0-9a-f]{12}\.tmp$/.test(file);
+
 /**
  * Writes a file atomically and durably: readers see the old or the new content, never a part, and
  * after a power loss the file holds one of the two, never nothing. A link planted in its place is
@@ -20,7 +26,7 @@ function syncFolder(dir: string): void {
  */
 export function writeAtomic(file: string, content: string, mode?: number): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
+  const temp = tempName(file);
   try {
     const handle = fs.openSync(temp, 'w', mode);
     try {
@@ -31,6 +37,18 @@ export function writeAtomic(file: string, content: string, mode?: number): void 
     }
     fs.renameSync(temp, file);
     syncFolder(path.dirname(file));
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
+
+/** Copies a file in one step: the target is the old or the new file, never a part, like `writeAtomic`. */
+export function copyAtomic(source: string, target: string): void {
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const temp = tempName(target);
+  try {
+    fs.copyFileSync(source, temp);
+    fs.renameSync(temp, target);
   } finally {
     fs.rmSync(temp, { force: true });
   }

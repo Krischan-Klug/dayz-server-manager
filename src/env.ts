@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { tempName } from './atomic.js';
 import { MIN_PASSWORD_LENGTH } from './shared/roles.js';
 
 /** Secrets from the environment and those shared with the runner. The accounts live in the SecretStore. */
@@ -110,7 +111,7 @@ function parseTrustProxy(value: string): boolean | number | string {
  */
 function readOrCreateSecret(file: string, bytes: number): string {
   if (!fs.existsSync(file)) {
-    const temp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
+    const temp = tempName(file);
     fs.writeFileSync(temp, randomBytes(bytes).toString('hex'), { mode: 0o600 });
     try {
       fs.linkSync(temp, file);

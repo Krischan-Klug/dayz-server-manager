@@ -1,13 +1,13 @@
 import { HttpError } from '../errors.js';
+import { WORKSHOP_PAGE_SIZE } from '../shared/limits.js';
 import type { WorkshopItem, WorkshopRef, WorkshopSearch } from '../shared/types.js';
+import { GAME_APP } from './steamcmd.js';
 
-const DAYZ_APP_ID = 221100;
 const API = 'https://api.steampowered.com';
 const DETAILS_URL = `${API}/ISteamRemoteStorage/GetPublishedFileDetails/v1/`;
 const COLLECTION_URL = `${API}/ISteamRemoteStorage/GetCollectionDetails/v1/`;
 const QUERY_URL = `${API}/IPublishedFileService/QueryFiles/v1/`;
 const GET_DETAILS_URL = `${API}/IPublishedFileService/GetDetails/v1/`;
-const PAGE_SIZE = 20;
 // EPublishedFileQueryType
 const RANKED_BY_TEXT_SEARCH = 11;
 const RANKED_BY_SUBSCRIPTIONS = 12;
@@ -114,7 +114,7 @@ export class Workshop {
     const details = await this.details(ids);
     const mods = ids.flatMap((itemId) => {
       const item = details.get(itemId);
-      return item?.appId === DAYZ_APP_ID ? [item] : [];
+      return item?.appId === Number(GAME_APP) ? [item] : [];
     });
     if (mods.length === 0) {
       if (members) throw new HttpError(422, `Workshop collection ${id} contains no DayZ mods`);
@@ -130,7 +130,7 @@ export class Workshop {
   async search(text: string, page: number): Promise<WorkshopSearch> {
     const key = this.apiKey();
     if (!key) return { configured: false, total: 0, items: [] };
-    const body = await this.query(key, text, page, PAGE_SIZE);
+    const body = await this.query(key, text, page, WORKSHOP_PAGE_SIZE);
     const items = (body.response?.publishedfiledetails ?? [])
       .filter((file) => file.result === 1 && file.publishedfileid)
       .map((file) => ({
@@ -168,7 +168,7 @@ export class Workshop {
   private query(key: string, text: string, page: number, perPage: number): Promise<Body> {
     const params = new URLSearchParams({
       key,
-      appid: String(DAYZ_APP_ID),
+      appid: GAME_APP,
       query_type: String(text ? RANKED_BY_TEXT_SEARCH : RANKED_BY_SUBSCRIPTIONS),
       page: String(page),
       numperpage: String(perPage),

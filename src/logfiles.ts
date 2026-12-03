@@ -4,11 +4,8 @@ import path from 'node:path';
 import readline from 'node:readline';
 import type { Readable } from 'node:stream';
 import { HttpError } from './errors.js';
+import { isRuntimeFile, PROFILES, profilesDir } from './server/layout.js';
 import type { LogChunk, LogFile, LogKind, LogSearch } from './shared/types.js';
-
-/** Logs and dumps the game and mods write at runtime. Never configuration, never worth keeping long. */
-export const RUNTIME_EXTENSIONS = ['log', 'rpt', 'adm', 'mdmp'];
-export const RUNTIME_FILE = new RegExp(`\\.(${RUNTIME_EXTENSIONS.join('|')})$`, 'i');
 
 /** The logs the game writes into profiles/, by name. */
 const PROFILE_LOGS: [LogKind, RegExp][] = [
@@ -37,7 +34,7 @@ export function logKind(relative: string): LogKind | 'other' | null {
   const parts = relative.split('/');
   const name = parts.at(-1)!;
   if (parts.length === 1) return ERROR_LOG.test(name) ? 'error' : null;
-  if (parts[0] !== 'profiles' || !RUNTIME_FILE.test(name)) return null;
+  if (parts[0] !== PROFILES || !isRuntimeFile(name)) return null;
   if (parts.length > 2) return 'other';
   return PROFILE_LOGS.find(([, pattern]) => pattern.test(name))?.[0] ?? 'other';
 }
@@ -51,7 +48,7 @@ interface RuntimeFile {
 
 /** Everything `logKind` knows in profiles/ and the server folder. Links are never followed. */
 function runtimeFiles(serverDir: string): RuntimeFile[] {
-  const profiles = path.join(serverDir, 'profiles');
+  const profiles = profilesDir(serverDir);
   const entries = [
     ...(fs.existsSync(serverDir) ? fs.readdirSync(serverDir, { withFileTypes: true }) : []),
     ...(fs.existsSync(profiles) ? fs.readdirSync(profiles, { recursive: true, withFileTypes: true }) : []),
@@ -82,6 +79,64 @@ export function wholeLines(bytes: Buffer, from: number): { lines: string[]; star
   const lines = bytes.toString('utf8').split(/\r?\n/);
   if (lines.at(-1) === '') lines.pop();
   return { lines, start, end: start + bytes.length };
+}
+
+/**
+ * Whole lines of a file ending at byte `before` (its end by default), at most `limit` bytes. The
+ * start moves forward to the next line; a single line longer than `limit` comes cut. A link
+ * planted in the file's place is not followed.
+ */
+export function readEnd(file: string, before: number | undefined, limit: number): LogChunk {
+  const handle = fs.openSync(file, READ_FLAGS);
+  try {
+    const { size } = fs.fstatSync(handle);
+    const end = Math.min(before ?? size, size);
+    // One byte more in front tells whether the range starts at the beginning of a line.
+    const from = Math.max(0, end - limit - 1);
+    const buffer = Buffer.alloc(end - from);
+    const bytesRead = fs.readSync(handle, buffer, 0, buffer.length, from);
+    return { ...wholeLines(buffer.subarray(0, bytesRead), from), size };
+  } finally {
+    fs.closeSync(handle);
+  }
+}
+
+/** Whether a file with this modification time was written during the run that started at `startedAt`. */
+function duringRun(startedAt: string): (mtimeMs: number) => boolean {
+  const since = Date.parse(startedAt) - CLOCK_SLACK_MS;
+  return (mtimeMs) => mtimeMs >= since;
+}
+
+/** A log or dump directly in profiles/. */
+export interface ProfileLog {
+  name: string;
+  /** Where it lies */
+  file: string;
+  kind: LogKind | 'other';
+  size: number;
+}
+
+/**
+ * The logs and dumps directly in profiles/ that `wanted` picks by kind and name and that were
+ * written during the run that started at `startedAt`, the one written last first. Only the picked
+ * files are looked at, so asking for one kind every few seconds stays cheap. Links are never
+ * followed.
+ */
+export function runLogs(serverDir: string, startedAt: string, wanted: (kind: LogKind | 'other', name: string) => boolean): ProfileLog[] {
+  const dir = profilesDir(serverDir);
+  if (!fs.existsSync(dir)) return [];
+  const current = duringRun(startedAt);
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .flatMap((entry) => {
+      const kind = entry.isFile() ? logKind(`${PROFILES}/${entry.name}`) : null;
+      if (!kind || !wanted(kind, entry.name)) return [];
+      const file = path.join(dir, entry.name);
+      const { size, mtimeMs } = fs.statSync(file);
+      return current(mtimeMs) ? [{ name: entry.name, file, kind, size, mtimeMs }] : [];
+    })
+    .sort((a, b) => b.mtimeMs - a.mtimeMs || (a.name < b.name ? 1 : -1))
+    .map(({ name, file, kind, size }) => ({ name, file, kind, size }));
 }
 
 /** Files of one kind share a name pattern: the same name with other numbers, e.g. a timestamp. */
@@ -121,33 +176,19 @@ export class LogFiles {
   /** Newest first. */
   list(): LogFile[] {
     const startedAt = this.startedAt();
-    const since = startedAt ? Date.parse(startedAt) - CLOCK_SLACK_MS : Infinity;
+    const current = startedAt ? duringRun(startedAt) : () => false;
     return runtimeFiles(this.serverDir)
       .flatMap(({ relative, kind, stat }) =>
         kind === 'other'
           ? []
-          : [{ name: path.posix.basename(relative), kind, size: stat.size, modified: stat.mtime.toISOString(), current: stat.mtimeMs >= since }],
+          : [{ name: path.posix.basename(relative), kind, size: stat.size, modified: stat.mtime.toISOString(), current: current(stat.mtimeMs) }],
       )
       .sort((a, b) => b.modified.localeCompare(a.modified) || a.name.localeCompare(b.name));
   }
 
-  /**
-   * Whole lines ending at byte `before` (the end of the file by default), at most `limit` bytes.
-   * The start moves forward to the next line; a single line longer than `limit` comes cut.
-   */
+  /** A part of a log, see `readEnd`. */
   async read(name: string, before: number | undefined, limit: number): Promise<LogChunk> {
-    const handle = await this.open(name);
-    try {
-      const { size } = await handle.stat();
-      const end = Math.min(before ?? size, size);
-      // One byte more in front tells whether the range starts at the beginning of a line.
-      const from = Math.max(0, end - limit - 1);
-      const buffer = Buffer.alloc(end - from);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, from);
-      return { ...wholeLines(buffer.subarray(0, bytesRead), from), size };
-    } finally {
-      await handle.close();
-    }
+    return readEnd(this.fileOf(name), before, limit);
   }
 
   /** Lines that contain `query`, ignoring case, the first 500. */
@@ -178,9 +219,13 @@ export class LogFiles {
     return (await this.open(name)).createReadStream();
   }
 
-  private async open(name: string): Promise<FileHandle> {
+  private fileOf(name: string): string {
     const file = runtimeFiles(this.serverDir).find((candidate) => candidate.kind !== 'other' && path.posix.basename(candidate.relative) === name);
     if (!file) throw new HttpError(404, 'Log file not found');
-    return fs.promises.open(path.join(this.serverDir, file.relative), READ_FLAGS);
+    return path.join(this.serverDir, file.relative);
+  }
+
+  private async open(name: string): Promise<FileHandle> {
+    return fs.promises.open(this.fileOf(name), READ_FLAGS);
   }
 }

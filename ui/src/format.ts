@@ -1,19 +1,17 @@
 // Formatting of sizes, times and durations for display, in the browser's locale and time zone.
+import { formatDuration } from '../../src/shared/format';
 
-/** Time left until `to`, to the second below an hour. */
+/** Time left until `to`: "1 h 5 min" from an hour on, below it to the second as "4:05 min". */
 export function formatCountdown(to: string, now: number): string {
   const seconds = Math.max(0, Math.round((new Date(to).getTime() - now) / 1000));
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  if (hours > 0) return `${hours} h ${String(minutes).padStart(2, '0')} min`;
-  return `${minutes}:${String(seconds % 60).padStart(2, '0')} min`;
+  if (seconds >= 3600) return formatDuration(seconds * 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} min`;
 }
 
-/** "45 min", "5 h 30 min", "3 d 4 h", or "Permanent" for no end. */
+/** "45 min", "5 h 30 min", from a day on "3 d 4 h", or "Permanent" for no end. */
 export function formatTimeLeft(minutes: number | null): string {
   if (minutes === null) return 'Permanent';
-  if (minutes < 60) return `${minutes} min`;
-  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+  if (minutes < 24 * 60) return formatDuration(minutes * 60_000);
   return `${Math.floor(minutes / (24 * 60))} d ${Math.floor((minutes % (24 * 60)) / 60)} h`;
 }
 

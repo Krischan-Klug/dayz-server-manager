@@ -1,6 +1,7 @@
 import { z } from 'zod';
+import { INSTANCE_BOUNDS } from '../shared/limits.js';
 import { MAX_MESSAGE } from '../shared/messages.js';
-import { MAX_PLAYERS, settingsProblem, type CfgValue } from '../shared/settings.js';
+import { settingsProblem, type CfgValue } from '../shared/settings.js';
 
 const workshopId = z.string().regex(/^\d+$/, 'Workshop id must be numeric');
 
@@ -27,13 +28,13 @@ const cfgText = z.string().regex(/^[^\r\n]*$/, 'Line breaks are not allowed');
 export const instanceSchema = z.strictObject({
   /** Server name in the browser (hostname) */
   name: cfgText.min(1),
-  maxPlayers: z.number().int().min(1).max(MAX_PLAYERS),
+  maxPlayers: z.number().int().min(INSTANCE_BOUNDS.maxPlayers.min).max(INSTANCE_BOUNDS.maxPlayers.max),
   /** Password to join, empty for a public server */
   password: cfgText,
   autoStart: z.boolean(),
   launchArgs: z.array(z.string()),
   /** Logs and dumps of this many server starts are kept, per kind of file */
-  keepLogs: z.number().int().min(1),
+  keepLogs: z.number().int().min(INSTANCE_BOUNDS.keepLogs.min),
   restart: z.strictObject({
     /** Local times, HH:MM */
     times: z.array(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Expected HH:MM')),
@@ -43,13 +44,13 @@ export const instanceSchema = z.strictObject({
   }),
   updates: z.strictObject({
     /** How often to ask Steam for game and mod updates */
-    checkMinutes: z.number().int().min(2),
+    checkMinutes: z.number().int().min(INSTANCE_BOUNDS.checkMinutes.min),
     /** Install game updates on every start and plan a restart when one is released */
     game: z.boolean(),
     /** The same for mod updates */
     mods: z.boolean(),
     /** Countdown of a restart planned for an update */
-    restartDelayMinutes: z.number().int().min(0),
+    restartDelayMinutes: z.number().int().min(INSTANCE_BOUNDS.restartDelayMinutes.min),
   }),
   messages: z.strictObject({
     /** Sent to each player who joins, empty for none; `{name}` is replaced */
@@ -58,7 +59,7 @@ export const instanceSchema = z.strictObject({
     recurring: z.array(
       z.strictObject({
         text: z.string().min(1).max(MAX_MESSAGE),
-        everyMinutes: z.number().int().min(1).max(24 * 60),
+        everyMinutes: z.number().int().min(INSTANCE_BOUNDS.everyMinutes.min).max(INSTANCE_BOUNDS.everyMinutes.max),
         enabled: z.boolean(),
       }),
     ),
@@ -67,7 +68,7 @@ export const instanceSchema = z.strictObject({
     /** Create a backup on every planned restart */
     onRestart: z.boolean(),
     /** Automatic backups to keep; manual and uploaded ones stay until deleted */
-    keep: z.number().int().min(1),
+    keep: z.number().int().min(INSTANCE_BOUNDS.backupKeep.min),
   }),
 });
 

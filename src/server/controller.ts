@@ -12,10 +12,12 @@ import { pruneLogs } from '../logfiles.js';
 import type { LogBus } from '../logs.js';
 import type { PlayerTracker } from '../players/tracker.js';
 import { messageOf, plural } from '../shared/format.js';
+import { modTitle } from '../shared/mods.js';
 import type { ConfigCheck, EventData, Finding, Progress, ServerState, Status } from '../shared/types.js';
 import { steamProgress } from '../steam/progress.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 import { launchArgs, writeBattlEyeCfg, writeServerCfg } from './cfg.js';
+import { GAME_BINARY } from './layout.js';
 import type { GameExit, Runner, RunnerStatus, StopSignal } from './runner.js';
 import { installMods, mirrorOf } from './mods.js';
 import { parsePlayers, RconClient } from './rcon.js';
@@ -64,7 +66,10 @@ export interface RestartOptions {
 }
 
 /** The state of the game process, without what costs a look at the disk. */
-export type RunStatus = Pick<Status, 'state' | 'startedAt' | 'rconConnected' | 'players'>;
+export interface RunStatus extends Pick<Status, 'state' | 'startedAt' | 'rconConnected' | 'players'> {
+  /** How many players are online; null while nobody can know: the game is down or RCon is not connected */
+  playersOnline: number | null;
+}
 
 export type ServerSteam = Pick<SteamCmd, 'configured' | 'modDir' | 'update' | 'installedBuild'>;
 
@@ -217,7 +222,7 @@ export class ServerController implements Downtime {
   }
 
   get installed(): boolean {
-    return fs.existsSync(path.join(this.options.serverDir, 'DayZServer'));
+    return fs.existsSync(path.join(this.options.serverDir, GAME_BINARY));
   }
 
   get cleanEnd(): boolean {
@@ -227,18 +232,25 @@ export class ServerController implements Downtime {
 
   /** The state of the game process, from memory: what the polling parts of the manager follow. */
   runStatus(): RunStatus {
+    const rconConnected = this.rcon.connected;
+    const players = rconConnected ? this.options.tracker.list() : [];
     return {
       state: this.currentState,
       startedAt: this.run?.startedAt ?? null,
-      rconConnected: this.rcon.connected,
-      players: this.rcon.connected ? this.options.tracker.list() : [],
+      rconConnected,
+      players,
+      playersOnline: rconConnected ? players.length : null,
     };
   }
 
   /** Everything the Overview shows of the server. */
   status(): Omit<Status, 'name' | 'maxPlayers' | 'mission' | 'restart' | 'updates'> {
+    const { state, startedAt, rconConnected, players } = this.runStatus();
     return {
-      ...this.runStatus(),
+      state,
+      startedAt,
+      rconConnected,
+      players,
       operation: this.operation?.text ?? null,
       progress: this.operation?.progress ?? null,
       busy: this.isBusy,
@@ -535,7 +547,7 @@ export class ServerController implements Downtime {
     for (const [mirror, done] of [['missing', 'installed'], ['outdated', 'updated']] as const) {
       const mods = mirrors.filter((entry) => entry.mirror === mirror).map((entry) => entry.mod);
       if (mods.length === 0) continue;
-      const titles = mods.map((mod) => mod.title ?? mod.name).join(', ');
+      const titles = mods.map(modTitle).join(', ');
       this.options.record('updated', `${mods.length === 1 ? 'Mod' : 'Mods'} ${done}: ${titles}`, { mods: mods.map((mod) => mod.id) });
     }
     const problems = this.options.checkContent();
@@ -609,7 +621,7 @@ export class ServerController implements Downtime {
       const what = [game && 'game', updated.length > 0 && plural(updated.length, 'mod')].filter(Boolean).join(' and ');
       this.currentState = 'updating';
       this.setOperation(`${installed ? 'Updating' : 'Installing'} ${what}`);
-      const describe = steamProgress(updated.map((mod) => ({ id: mod.id, title: mod.title ?? mod.name })));
+      const describe = steamProgress(updated.map((mod) => ({ id: mod.id, title: modTitle(mod) })));
       try {
         await steam.update({ game, modIds: updated.map((mod) => mod.id) }, { progress: (event) => this.setProgress(describe(event)) });
       } catch (error) {

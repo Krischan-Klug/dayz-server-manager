@@ -1,10 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { MAX_EDIT_BYTES, missionPath, resolveInside, walk, type ConfigFiles } from '../config/files.js';
+import { MAX_EDIT_BYTES, type ConfigFiles } from '../config/files.js';
 import type { ContentConfig, ModRef } from '../config/schema.js';
 import { HttpError } from '../errors.js';
-import type { EconomyFile, EconomyFolder, EconomyOverview, ShippedFile, VanillaReport } from '../shared/types.js';
-import { ENTRY_TAG, fileKind, parseCeFolders, writeCeFolders, type CeFile, type CeFolder, type FileKind } from './core.js';
+import { resolveInside, walk } from '../paths.js';
+import { missionPath } from '../server/layout.js';
+import { modTitle } from '../shared/mods.js';
+import type { EconomyFile, EconomyFolder, EconomyFolderMoved, EconomyOverview, ShippedFile, VanillaAdded, VanillaReport } from '../shared/types.js';
+import { ECONOMY_CORE, ENTRY_TAG, fileKind, parseCeFolders, typesFiles, writeCeFolders, type CeFile, type CeFolder, type FileKind } from './core.js';
 import { mentionedNames, namedBlocks, xmlError } from './xml.js';
 
 const FILE_NAME = /^[\w.-]+\.xml$/;
@@ -55,7 +58,7 @@ export class Economy {
   }
 
   private readCore(mission: string): string {
-    const core = this.files.text(missionPath(mission, 'cfgeconomycore.xml'));
+    const core = this.files.text(missionPath(mission, ECONOMY_CORE));
     if (core === null) throw new HttpError(409, 'The mission has no cfgeconomycore.xml yet. Install the server first.');
     return core;
   }
@@ -67,7 +70,7 @@ export class Economy {
    */
   private registration(mission: string, core: string, folders: CeFolder[]): () => void {
     const next = writeCeFolders(core, folders);
-    return () => void this.files.write(missionPath(mission, 'cfgeconomycore.xml'), next);
+    return () => void this.files.write(missionPath(mission, ECONOMY_CORE), next);
   }
 
   private mod({ mods }: Current, id: string): ModRef {
@@ -100,7 +103,7 @@ export class Economy {
       const own = folderOf(modFolder(mod));
       const added = new Set(own.files.map((file) => nameKey(file.name)));
       const shipped = this.shipped(mod.id, seen).filter((file) => !added.has(nameKey(path.posix.basename(file.path))));
-      return { id: mod.id, title: mod.title ?? mod.name, ...own, shipped };
+      return { id: mod.id, title: modTitle(mod), ...own, shipped };
     });
     for (const file of this.kinds.keys()) if (!seen.has(file)) this.kinds.delete(file);
 
@@ -113,7 +116,7 @@ export class Economy {
   private target(current: Current, modId: string | null): { folder: string; title: string } {
     if (modId === null) return { folder: MISC_FOLDER, title: 'Misc' };
     const mod = this.mod(current, modId);
-    return { folder: modFolder(mod), title: mod.title ?? mod.name };
+    return { folder: modFolder(mod), title: modTitle(mod) };
   }
 
   /** Economy files in a mod's Workshop download, nothing while it is not downloaded. Notes each file looked at in `seen`. */
@@ -148,7 +151,7 @@ export class Economy {
     if (!fs.existsSync(source)) throw new HttpError(404, 'File not found');
     if (fs.statSync(source).size > MAX_EDIT_BYTES) throw new HttpError(400, 'File is too large');
     const type = this.add(current.mission, modFolder(mod), path.basename(source), fs.readFileSync(source, 'utf8'));
-    return { type, title: mod.title ?? mod.name };
+    return { type, title: modTitle(mod) };
   }
 
   /**
@@ -214,7 +217,7 @@ export class Economy {
    * `<ce>` block go away. Nothing is changed when a file of that name is already in the target
    * folder, or when a move fails.
    */
-  moveFolder(from: string, modId: string | null): { folder: string; count: number } {
+  moveFolder(from: string, modId: string | null): EconomyFolderMoved {
     const current = this.current();
     const { mission } = current;
     const { folder: to, title } = this.target(current, modId);
@@ -258,11 +261,7 @@ export class Economy {
    * because the game does not accept it, and must not be offered as missing again.
    */
   private ownTypes(mission: string, folders: CeFolder[]): Set<string> {
-    const sources = [
-      missionPath(mission, 'db', 'types.xml'),
-      ...folders.flatMap(({ folder, files }) => files.filter((file) => file.type === 'types').map((file) => missionPath(mission, folder, file.name))),
-    ];
-    const names = sources.flatMap((source) => mentionedNames(this.files.text(source) ?? '', 'type'));
+    const names = typesFiles(folders).flatMap((file) => mentionedNames(this.files.text(missionPath(mission, file)) ?? '', 'type'));
     return new Set(names.map((name) => name.toLowerCase()));
   }
 
@@ -293,7 +292,7 @@ export class Economy {
   }
 
   /** Adds the missing vanilla types, with their vanilla values, as a new file in misc named by the date. */
-  addMissingVanilla(): { file: string; count: number } {
+  addMissingVanilla(): VanillaAdded {
     const { mission } = this.current();
     const folders = parseCeFolders(this.readCore(mission));
     const { references, missing } = this.vanillaTypes(mission, folders);

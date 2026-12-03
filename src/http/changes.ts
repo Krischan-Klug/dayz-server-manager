@@ -1,15 +1,15 @@
 // The sentences the history keeps for changes made through the API. Never a value: no setting,
 // no password, no URL, only what kind of thing changed.
 import { isDeepStrictEqual } from 'node:util';
-import { listChange } from '../packages.js';
+import { capitalized, names } from '../shared/format.js';
+import { listChange } from '../shared/mods.js';
+import { inner, IPV4 } from '../shared/players.js';
 import type { ContentConfig, InstanceConfig, ModRef } from '../shared/types.js';
 
-/** Names listed in one sentence before "and N more" */
-const MAX_NAMES = 5;
 /** Characters of an RCon command the history keeps */
 const MAX_COMMAND = 100;
 /** An IPv4 address, e.g. in a ban typed by hand: the history keeps none */
-const IP_ADDRESS = /\b\d{1,3}(?:\.\d{1,3}){3}\b/g;
+const IP_ADDRESS = new RegExp(`\\b${inner(IPV4)}\\b`, 'g');
 
 /** The instance settings in the words of the UI. */
 const INSTANCE_SETTINGS: Record<keyof InstanceConfig, string> = {
@@ -25,14 +25,6 @@ const INSTANCE_SETTINGS: Record<keyof InstanceConfig, string> = {
   messages: 'messages',
   backup: 'backups',
 };
-
-const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-
-/** "a, b and 3 more" */
-export function names(list: string[]): string {
-  const shown = list.slice(0, MAX_NAMES).join(', ');
-  return list.length > MAX_NAMES ? `${shown} and ${list.length - MAX_NAMES} more` : shown;
-}
 
 /** ": 2 added, 1 removed" by ID, empty when the same IDs are in both. */
 export function counted(before: string[], after: string[]): string {

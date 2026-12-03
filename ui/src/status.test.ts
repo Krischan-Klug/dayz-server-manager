@@ -2,9 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Status } from '../../src/shared/types';
 import { api, ApiError } from './api';
 import { playersOnline, StatusStore } from './status';
-
-/** Lets every pending promise chain run. */
-const settle = () => new Promise((resolve) => setTimeout(resolve));
+import { settle } from './testing';
 
 vi.mock('./api', async (original) => ({ ...(await original<typeof import('./api')>()), api: { status: vi.fn() } }));
 

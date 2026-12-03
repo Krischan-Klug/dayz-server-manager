@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createRouter, type RouterHistory } from './router';
-
-/** Lets every pending promise chain and queued `hashchange` run. */
-const settle = () => new Promise((resolve) => setTimeout(resolve));
+import { settle } from './testing';
 
 /** A browser's history of hash entries; `hashchange` arrives later, as in a browser. */
 class FakeBrowser implements RouterHistory {

@@ -4,7 +4,7 @@ import { mapOf } from '../../../src/shared/missions';
 import type { Backup, BackupPart, BackupReason, ServerConfig, WipeScope } from '../../../src/shared/types';
 import { api } from '../api';
 import { useAction, useLoad } from '../async';
-import { Badge, Button, ButtonLink, Card, Check, Loaded, StopNotice } from '../components';
+import { Badge, Button, ButtonLink, Card, Check, isUp, Loaded, StopNotice } from '../components';
 import { Dialog, useConfirm } from '../confirm';
 import { formatDateTime } from '../format';
 import { BackupsIcon, DownloadIcon, PlusIcon, UploadIcon, WipeIcon } from '../icons';
@@ -32,7 +32,7 @@ const modIds = (mods: { id: string }[]) => mods.map((mod) => mod.id).join();
 export function Backups() {
   const server = useStatusOf(({ status }) => ({
     busy: status?.busy ?? false,
-    running: status?.state !== 'stopped',
+    running: status ? isUp(status) : false,
     installedBuild: status?.updates.game.installed ?? null,
   }));
   const backups = useLoad(api.backups);

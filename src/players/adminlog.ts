@@ -1,6 +1,6 @@
 import fs from 'node:fs';
-import path from 'node:path';
-import { CLOCK_SLACK_MS, READ_FLAGS } from '../logfiles.js';
+import { every } from '../every.js';
+import { CLOCK_SLACK_MS, READ_FLAGS, runLogs } from '../logfiles.js';
 import { messageOf } from '../shared/format.js';
 
 const POLL_MS = 5000;
@@ -50,8 +50,8 @@ export function parseKill(line: string): Kill | null {
 }
 
 interface AdminLogOptions {
-  /** The game's profiles folder, where it writes `*.ADM` */
-  profilesDir: string;
+  /** The server folder: the game writes `*.ADM` into its profiles/ */
+  serverDir: string;
   /** When the running server started, null while it is stopped */
   startedAt: () => string | null;
   /** Whether anyone wants the kills; nothing is read otherwise */
@@ -73,8 +73,6 @@ export class AdminLog {
   private since: number | null = null;
   private file: string | null = null;
   private offset = 0;
-  private timer?: NodeJS.Timeout;
-  private polling = false;
   /** The last read failure, logged once */
   private failure: string | null = null;
 
@@ -82,17 +80,13 @@ export class AdminLog {
     this.now = options.now ?? (() => new Date());
   }
 
-  start(): void {
-    this.timer = setInterval(() => void this.poll(), POLL_MS);
+  /** Begins to follow the admin log; returns what stops it. */
+  start(): () => void {
+    return every(POLL_MS, () => this.poll());
   }
 
-  stop(): void {
-    clearInterval(this.timer);
-  }
-
+  /** Reads on once. Never rejects. */
   async poll(): Promise<void> {
-    if (this.polling) return;
-    this.polling = true;
     try {
       await this.read();
       this.failure = null;
@@ -100,8 +94,6 @@ export class AdminLog {
       const reason = messageOf(error);
       if (reason !== this.failure) this.options.log(`Admin log not read: ${reason}`);
       this.failure = reason;
-    } finally {
-      this.polling = false;
     }
   }
 
@@ -113,15 +105,14 @@ export class AdminLog {
     }
     this.since ??= this.now().getTime();
     const startedAt = this.options.startedAt();
-    const started = startedAt === null ? null : Date.parse(startedAt);
-    const newest = started === null ? null : this.newest(started - CLOCK_SLACK_MS);
-    if (started === null || !newest) {
+    const newest = startedAt === null ? undefined : runLogs(this.options.serverDir, startedAt, (kind) => kind === 'adm')[0];
+    if (startedAt === null || !newest) {
       this.file = null;
       return;
     }
     if (newest.file !== this.file) {
       this.file = newest.file;
-      this.offset = started >= this.since - CLOCK_SLACK_MS ? 0 : newest.size;
+      this.offset = Date.parse(startedAt) >= this.since - CLOCK_SLACK_MS ? 0 : newest.size;
     }
     // Shorter than read so far: the file was replaced.
     if (newest.size < this.offset) this.offset = 0;
@@ -145,20 +136,5 @@ export class AdminLog {
     } finally {
       await handle.close();
     }
-  }
-
-  /** The `.ADM` file written last since `since`, links never followed. */
-  private newest(since: number): { file: string; size: number } | null {
-    const { profilesDir } = this.options;
-    if (!fs.existsSync(profilesDir)) return null;
-    let newest: { file: string; size: number; modified: number } | null = null;
-    for (const entry of fs.readdirSync(profilesDir, { withFileTypes: true })) {
-      if (!entry.isFile() || !/\.adm$/i.test(entry.name)) continue;
-      const file = path.join(profilesDir, entry.name);
-      const { size, mtimeMs } = fs.statSync(file);
-      if (mtimeMs < since) continue;
-      if (!newest || mtimeMs > newest.modified || (mtimeMs === newest.modified && file > newest.file)) newest = { file, size, modified: mtimeMs };
-    }
-    return newest;
   }
 }

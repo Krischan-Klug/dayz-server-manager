@@ -5,16 +5,16 @@ import { z } from 'zod';
 import { HttpError } from '../errors.js';
 import type { RecordEvent } from '../events.js';
 import type { Hooks } from '../hooks/hooks.js';
-import { HOOK_EVENTS, HOOK_KINDS, type Delivery, type Hook, type HookInput, type HookUpdate } from '../shared/hooks.js';
+import { HOOK_EVENTS, HOOK_KINDS, MAX_HOOK_NAME, MAX_HOOK_SECRET, type Delivery, type Hook, type HookInput, type HookUpdate } from '../shared/hooks.js';
 import { allow } from './access.js';
 
 const hookInput = z.object({
-  name: z.string().trim().min(1).max(60),
+  name: z.string().trim().min(1).max(MAX_HOOK_NAME),
   kind: z.enum(HOOK_KINDS),
   url: z.url({ protocol: /^https?$/ }).max(2000),
   events: z.array(z.enum(HOOK_EVENTS)).max(HOOK_EVENTS.length),
   enabled: z.boolean(),
-  secret: z.string().max(200).optional(),
+  secret: z.string().max(MAX_HOOK_SECRET).optional(),
   status: z.boolean().optional(),
 }) satisfies z.ZodType<HookInput>;
 const hookUpdate = hookInput.partial() satisfies z.ZodType<HookUpdate>;

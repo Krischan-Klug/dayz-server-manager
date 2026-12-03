@@ -2,9 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { writeAtomic } from '../atomic.js';
 import { HttpError } from '../errors.js';
+import { ACCESS_FILES } from '../server/layout.js';
 import { parsePlayers } from '../server/rcon.js';
 import { oneLine } from '../shared/messages.js';
-import { BE_GUID, STEAM64 } from '../shared/players.js';
+import { BE_GUID, IPV4, STEAM64 } from '../shared/players.js';
 import type { Ban, Status } from '../shared/types.js';
 import { battlEyeGuid } from './ids.js';
 
@@ -18,7 +19,6 @@ interface BanServer {
   command(command: string): Promise<string>;
 }
 
-const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
 const kindOf = (id: string): BanEntry['kind'] | null => (BE_GUID.test(id) ? 'guid' : IPV4.test(id) ? 'ip' : null);
 
 /** A BattlEye GUID from a GUID or a Steam64 ID; 400 for anything else. */
@@ -61,7 +61,7 @@ export class Bans {
     private readonly server: BanServer,
     private readonly now: () => Date = () => new Date(),
   ) {
-    this.file = path.join(serverDir, 'battleye', 'bans.txt');
+    this.file = path.join(serverDir, ACCESS_FILES.battlEyeBans);
   }
 
   async list(): Promise<BanEntry[]> {

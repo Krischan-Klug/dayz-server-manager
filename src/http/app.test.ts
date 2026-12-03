@@ -31,7 +31,7 @@ import { ServerController } from '../server/controller.js';
 import type { Role } from '../shared/roles.js';
 import type { Backup, ConfigPackage, Origin, ServerAction, SetupRequest, Status } from '../shared/types.js';
 import type { Fetch, Workshop } from '../steam/workshop.js';
-import { entriesOf, FakeRunner, tempDir } from '../testing.js';
+import { ECONOMY_CORE as CORE, entriesOf, FakeRunner, tempDir, typesXml } from '../testing.js';
 import { UserStore } from '../users.js';
 import { buildApp } from './app.js';
 import { Auth } from './auth.js';
@@ -88,7 +88,7 @@ function foundation(envPassword: string) {
     managerVersion: '1.2.3',
     record: eventLog.record,
   });
-  const crashes = new CrashReports({ dir: path.join(dir, 'crashes'), profilesDir: path.join(serverDir, 'profiles'), origin, log: () => {} });
+  const crashes = new CrashReports({ dir: path.join(dir, 'crashes'), serverDir, origin, log: () => {} });
   return { dir, serverDir, secrets, users, store, files, logs, eventLog, events, backups, packages, crashes };
 }
 type Foundation = ReturnType<typeof foundation>;
@@ -256,7 +256,7 @@ function serve({ dir, serverDir, secrets, users, store, files, logs, eventLog, b
     backups,
     crashes,
     players: {
-      announcer: new Announcer({ command: (command) => controller.command(command), settings: () => store.load().instance, players: () => 1, nextRestart: () => null }),
+      announcer: new Announcer({ command: (command) => controller.command(command), settings: () => store.load().instance, playersOnline: () => 1, nextRestart: () => null }),
       known,
       bans: new Bans(serverDir, controller),
       access: new AccessLists(serverDir),
@@ -1235,8 +1235,7 @@ describe('metrics', () => {
 });
 
 describe('economy', () => {
-  const CORE = '<economycore>\n\t<ce folder="extra">\n\t\t<file name="Cars.xml" type="types" />\n\t</ce>\n</economycore>\n';
-  const TYPES = '<types><type name="Rifle"><nominal>1</nominal></type></types>';
+  const TYPES = typesXml('Rifle');
 
   it('adds, lists and removes economy files, never in place of an existing one', async () => {
     const { call, cookie, dir, store, server, events, signedIn } = await setUp();

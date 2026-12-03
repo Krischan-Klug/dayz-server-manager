@@ -1,4 +1,5 @@
 import { clock } from '../../../../src/shared/format';
+import { INSTANCE_BOUNDS } from '../../../../src/shared/limits';
 import { fill, MAX_MESSAGE, oneLine, PLACEHOLDERS } from '../../../../src/shared/messages';
 import { Button, ConfigLoading, Field, FormSection, IconButton, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
 import { MessageIcon, PlusIcon, TrashIcon } from '../../icons';
@@ -17,11 +18,11 @@ interface MessagesForm {
   recurring: Recurring[];
 }
 
-const MAX_EVERY = 24 * 60;
+const EVERY = INSTANCE_BOUNDS.everyMinutes;
 
 function recurringProblem(recurring: Recurring[]): string | undefined {
   if (recurring.some((message) => !message.text.trim())) return 'Every message needs a text';
-  const every = recurring.map((message) => numberError(message.everyMinutes, 1, MAX_EVERY)).find(Boolean);
+  const every = recurring.map((message) => numberError(message.everyMinutes, EVERY.min, EVERY.max)).find(Boolean);
   return every && `Interval: ${every}`;
 }
 
@@ -97,10 +98,10 @@ export function Messages() {
               <span className="unit">every</span>
               <NumberInput
                 aria-label={`Interval of message ${index + 1}`}
-                aria-invalid={Boolean(numberError(message.everyMinutes, 1, MAX_EVERY)) || undefined}
+                aria-invalid={Boolean(numberError(message.everyMinutes, EVERY.min, EVERY.max)) || undefined}
                 value={message.everyMinutes}
-                min={1}
-                max={MAX_EVERY}
+                min={EVERY.min}
+                max={EVERY.max}
                 unit="min"
                 onChange={(everyMinutes) => setRecurring(index, { everyMinutes })}
               />

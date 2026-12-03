@@ -5,20 +5,19 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { ArchiveDir, extract, originFields, receive, tar } from './archives.js';
 import { writeAtomic } from './atomic.js';
-import { isNativeCode, type ConfigFiles } from './config/files.js';
-import type { ModRef } from './config/schema.js';
+import type { ConfigFiles } from './config/files.js';
 import { readContent } from './config/store.js';
 import { HttpError } from './errors.js';
 import type { RecordEvent } from './events.js';
 import type { Downtime } from './server/controller.js';
+import { isNativeCode, MISSIONS, PROFILES } from './server/layout.js';
 import { messageOf } from './shared/format.js';
 import { mapOf } from './shared/missions.js';
+import { listChange } from './shared/mods.js';
 import type {
   ApplyRequest,
   ConfigPackage,
   FileComparison,
-  ModInfo,
-  ModListChange,
   Origin,
   PackageManifest,
   PackagePreview,
@@ -51,24 +50,11 @@ function allows(entry: string, type: 'file' | 'directory'): boolean {
   if (top !== FILES || (type === 'file' && isNativeCode(entry))) return false;
   if (area === undefined) return type === 'directory';
   // Files only inside profiles/ and inside a mission folder.
-  if (area === 'profiles') return parts.length > 2 || type === 'directory';
-  return area === 'mpmissions' && (parts.length > 3 || type === 'directory');
+  if (area === PROFILES) return parts.length > 2 || type === 'directory';
+  return area === MISSIONS && (parts.length > 3 || type === 'directory');
 }
 
 const readSettings = (dir: string) => readContent(path.join(dir, SETTINGS));
-
-/** How a mod list changes from `current` to `next`. */
-export function listChange(current: ModRef[], next: ModRef[]): ModListChange {
-  const info = ({ id, name, title }: ModRef): ModInfo => ({ id, name, title: title ?? name });
-  const ids = (mods: ModRef[]) => new Set(mods.map((mod) => mod.id));
-  const [before, after] = [ids(current), ids(next)];
-  const common = (mods: ModRef[], other: Set<string>) => mods.filter((mod) => other.has(mod.id)).map((mod) => mod.id);
-  return {
-    added: next.filter((mod) => !before.has(mod.id)).map(info),
-    removed: current.filter((mod) => !after.has(mod.id)).map(info),
-    reordered: !isDeepStrictEqual(common(current, after), common(next, before)),
-  };
-}
 
 function settingChanges(current: Record<string, SettingChange['to']>, next: Record<string, SettingChange['to']>): SettingChange[] {
   return [...new Set([...Object.keys(current), ...Object.keys(next)])]

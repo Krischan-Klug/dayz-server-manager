@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { MAX_MESSAGE } from '../../../../src/shared/messages';
 import type { Player } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction } from '../../async';
@@ -96,7 +97,7 @@ function Broadcast() {
         className="grow"
         aria-label="Message to everyone in game"
         placeholder="Message to everyone in game"
-        maxLength={200}
+        maxLength={MAX_MESSAGE}
         value={message}
         onChange={(event) => setMessage(event.target.value)}
       />

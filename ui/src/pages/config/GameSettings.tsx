@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_INSTANCE } from '../../../../src/config/defaults';
 import { argValue, withArgValue } from '../../../../src/shared/launch';
-import { MAX_PLAYERS, parseSettings, renderSettings } from '../../../../src/shared/settings';
+import { INSTANCE_BOUNDS } from '../../../../src/shared/limits';
+import { parseSettings, renderSettings } from '../../../../src/shared/settings';
 import type { EditorHandle } from '../../CodeEditor';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
@@ -42,7 +43,7 @@ const SERVER: FormSpec<ServerForm> = {
   }),
   problems: (form) => ({
     name: form.name.trim() ? undefined : 'Required',
-    maxPlayers: numberError(form.maxPlayers, 1, MAX_PLAYERS),
+    maxPlayers: numberError(form.maxPlayers, INSTANCE_BOUNDS.maxPlayers.min, INSTANCE_BOUNDS.maxPlayers.max),
     fpsLimit: form.fpsLimit.trim() ? numberError(form.fpsLimit, 1, MAX_FPS) : undefined,
   }),
 };
@@ -134,8 +135,8 @@ export function GameSettings() {
           <Field label="Max players" error={problems.maxPlayers} width="xs">
             <NumberInput
               value={draft.maxPlayers}
-              min={1}
-              max={MAX_PLAYERS}
+              min={INSTANCE_BOUNDS.maxPlayers.min}
+              max={INSTANCE_BOUNDS.maxPlayers.max}
               placeholder={String(DEFAULT_INSTANCE.maxPlayers)}
               onChange={(maxPlayers) => patch({ maxPlayers })}
             />

@@ -45,14 +45,15 @@ describe('AdminLog', () => {
     // The manager's clock runs behind the files' times, so every start below is older than the files.
     const state = { startedAt: null as string | null, wanted: true, now: Date.now() - 600_000 };
     const adminLog = new AdminLog({
-      profilesDir: dir,
+      serverDir: dir,
       startedAt: () => state.startedAt,
       wanted: () => state.wanted,
       onKill: (kill) => kills.push(kill.text),
       log: () => {},
       now: () => new Date(state.now),
     });
-    const write = (name: string, text: string) => fs.appendFileSync(path.join(dir, name), text);
+    fs.mkdirSync(path.join(dir, 'profiles'));
+    const write = (name: string, text: string) => fs.appendFileSync(path.join(dir, 'profiles', name), text);
     return { adminLog, kills, state, write };
   }
 

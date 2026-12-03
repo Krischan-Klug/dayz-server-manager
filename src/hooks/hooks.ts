@@ -36,7 +36,6 @@ export class Hooks {
   private readonly fetchFn: Fetch;
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly now: () => Date;
-  private timer?: NodeJS.Timeout;
 
   constructor(private readonly options: HooksOptions) {
     this.fetchFn = options.fetch ?? ((url, init) => fetch(url, init));
@@ -44,14 +43,13 @@ export class Hooks {
     this.now = options.now ?? (() => new Date());
   }
 
-  /** Starts the live status messages; the first update follows after a minute, once the server's state is known. */
-  start(): void {
-    this.timer = setInterval(() => void this.updateStatus(), STATUS_MS);
-  }
-
-  /** Stops the live status messages without a last update. */
-  stop(): void {
-    clearInterval(this.timer);
+  /**
+   * Starts the live status messages; the first update follows after a minute, once the server's
+   * state is known. Returns what stops them, without a last update.
+   */
+  start(): () => void {
+    const timer = setInterval(() => void this.updateStatus(), STATUS_MS);
+    return () => clearInterval(timer);
   }
 
   list(): Hook[] {

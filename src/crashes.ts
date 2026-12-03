@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { writeAtomic } from './atomic.js';
 import { HttpError } from './errors.js';
-import { CLOCK_SLACK_MS, logKind, READ_FLAGS, wholeLines } from './logfiles.js';
+import { readEnd, runLogs } from './logfiles.js';
 import type { GameExit } from './server/runner.js';
 import { fileStamp, formatDuration, messageOf } from './shared/format.js';
-import type { LogKind, Origin } from './shared/types.js';
+import type { Origin } from './shared/types.js';
 
 const KEEP = 10;
 const LOG_LINES = 300;
@@ -16,27 +16,15 @@ const DUMP = /\.mdmp$/i;
 
 interface CrashReportsOptions {
   dir: string;
-  /** The game's profiles/ folder: server log, crash log and dumps */
-  profilesDir: string;
+  /** The server folder: the server log, the crash log and the dumps are in its profiles/ */
+  serverDir: string;
   /** What the server ran with */
   origin: () => Origin;
   log: (text: string) => void;
 }
 
-/** The last `count` lines of a log. A link planted in its place is not followed. */
-function tail(file: string, count: number): string {
-  const handle = fs.openSync(file, READ_FLAGS);
-  try {
-    const { size } = fs.fstatSync(handle);
-    // One byte more in front tells whether the range starts at the beginning of a line.
-    const from = Math.max(0, size - TAIL_BYTES - 1);
-    const buffer = Buffer.alloc(size - from);
-    const read = fs.readSync(handle, buffer, 0, buffer.length, from);
-    return wholeLines(buffer.subarray(0, read), from).lines.slice(-count).join('\n');
-  } finally {
-    fs.closeSync(handle);
-  }
-}
+/** The last `LOG_LINES` lines of a log. */
+const tail = (file: string) => readEnd(file, undefined, TAIL_BYTES).lines.slice(-LOG_LINES).join('\n');
 
 /** A fenced code block that the text cannot end early. */
 function codeBlock(text: string): string {
@@ -104,33 +92,18 @@ export class CrashReports {
     for (const { name } of this.files().slice(KEEP)) fs.rmSync(path.join(this.options.dir, name), { force: true });
   }
 
-  /** Files directly in profiles/ that `matches` accepts and that were written during the run, newest first. */
-  private written(matches: (name: string) => boolean, since: number): string[] {
-    const dir = this.options.profilesDir;
-    if (!fs.existsSync(dir)) return [];
-    return fs
-      .readdirSync(dir, { withFileTypes: true })
-      .filter((entry) => entry.isFile() && matches(entry.name))
-      .map((entry) => ({ name: entry.name, mtimeMs: fs.statSync(path.join(dir, entry.name)).mtimeMs }))
-      .filter((file) => file.mtimeMs >= since - CLOCK_SLACK_MS)
-      .sort((a, b) => b.mtimeMs - a.mtimeMs)
-      .map((file) => file.name);
-  }
-
   private render(startedAt: string, exit: GameExit): string {
-    const since = Date.parse(startedAt);
     const origin = this.options.origin();
-    const kind = (wanted: LogKind) => (name: string) => logKind(`profiles/${name}`) === wanted;
-    const [serverLog] = this.written(kind('rpt'), since);
-    const [crashLog] = this.written(kind('crash'), since);
-    const dumps = this.written((name) => DUMP.test(name), since);
-    const file = (name: string) => path.join(this.options.profilesDir, name);
+    const written = runLogs(this.options.serverDir, startedAt, (kind, name) => kind === 'rpt' || kind === 'crash' || DUMP.test(name));
+    const serverLog = written.find((log) => log.kind === 'rpt');
+    const crashLog = written.find((log) => log.kind === 'crash');
+    const dumps = written.filter((log) => DUMP.test(log.name));
 
     return [
       '# Crash report',
       '',
       `- Time: ${exit.at}`,
-      `- Uptime: ${formatDuration(Date.parse(exit.at) - since)}`,
+      `- Uptime: ${formatDuration(Date.parse(exit.at) - Date.parse(startedAt))}`,
       `- Exit: ${exitText(exit)}`,
       `- Started: ${startedAt}`,
       `- Instance: ${origin.instance}`,
@@ -141,17 +114,17 @@ export class CrashReports {
       '',
       ...(origin.mods.length > 0 ? origin.mods.map((mod) => `- ${mod.title} (@${mod.name}, ${mod.id})`) : ['None']),
       '',
-      `## Server log${serverLog ? `: ${serverLog}, last ${LOG_LINES} lines` : ''}`,
+      `## Server log${serverLog ? `: ${serverLog.name}, last ${LOG_LINES} lines` : ''}`,
       '',
-      serverLog ? codeBlock(tail(file(serverLog), LOG_LINES)) : 'None written during this run.',
+      serverLog ? codeBlock(tail(serverLog.file)) : 'None written during this run.',
       '',
-      `## Crash log${crashLog ? `: ${crashLog}` : ''}`,
+      `## Crash log${crashLog ? `: ${crashLog.name}` : ''}`,
       '',
-      crashLog ? codeBlock(tail(file(crashLog), LOG_LINES)) : 'None written during this run.',
+      crashLog ? codeBlock(tail(crashLog.file)) : 'None written during this run.',
       '',
       '## Dump files',
       '',
-      ...(dumps.length > 0 ? dumps.map((name) => `- ${name}`) : ['None written during this run.']),
+      ...(dumps.length > 0 ? dumps.map((dump) => `- ${dump.name}`) : ['None written during this run.']),
       '',
     ].join('\n');
   }

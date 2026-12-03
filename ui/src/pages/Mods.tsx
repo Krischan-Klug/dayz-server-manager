@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { modTitle, orderProblems, type OrderProblem } from '../../../src/shared/mods';
 import type { ModRef, ModUpdate } from '../../../src/shared/types';
 import { api } from '../api';
 import { useAction, useNotify } from '../async';
@@ -17,7 +18,11 @@ const LISTS: { kind: ModKind; title: string; icon: Icon }[] = [
   { kind: 'serverMods', title: 'Server only', icon: ServerIcon },
 ];
 
-const label = (mod: ModRef) => mod.title ?? mod.name;
+/** A load order problem in the words of the mod's help. */
+const describeProblem = (problem: OrderProblem) =>
+  problem.kind === 'missing'
+    ? `Requires Workshop item ${problem.id}, which is not in the list`
+    : `Loads before ${modTitle(problem.before)}, which it requires`;
 
 const resolveMod = async (input: string) => (await api.resolveMod(input)).items;
 
@@ -31,16 +36,9 @@ export function Mods() {
 
   const { content } = config;
   const all = [...content.mods, ...content.serverMods];
-  const position = new Map(all.map((mod, index) => [mod.id, index]));
+  // The same rule as the config check on the Overview.
+  const problems = orderProblems(all).map((list) => list.map(describeProblem));
   const updates = new Map((modUpdates ?? []).map((mod) => [mod.id, mod]));
-
-  /** What the config check reports about a mod's place in the load order. */
-  const orderProblems = (mod: ModRef, index: number) =>
-    (mod.requires ?? []).flatMap((id) => {
-      const at = position.get(id);
-      if (at === undefined) return [`Requires Workshop item ${id}, which is not in the list`];
-      return at > index ? [`Loads before ${label(all[at]!)}, which it requires`] : [];
-    });
 
   const save = (kind: ModKind, mods: ModRef[], message?: string) => run(() => saveContent({ ...content, [kind]: mods }), message);
 
@@ -48,13 +46,13 @@ export function Mods() {
     run(async () => {
       const { added, failed } = await withRequirements(input, content, resolveMod);
       await saveContent({ ...content, [kind]: [...content[kind], ...added.map(({ mod }) => mod)] });
-      const names = added.map(({ mod, required }) => `${label(mod)}${required ? ' (required)' : ''}`).join(', ');
+      const names = added.map(({ mod, required }) => `${modTitle(mod)}${required ? ' (required)' : ''}`).join(', ');
       const problems = failed.length > 0 ? ` Not added: ${failed.join('; ')}` : '';
       notify(`Added ${names}.${problems}`, failed.length > 0 ? 'error' : 'ok');
     });
 
   const remove = async (kind: ModKind, mod: ModRef) => {
-    const confirmed = await confirm({ title: `Remove ${label(mod)} from the mod list?`, action: 'Remove' });
+    const confirmed = await confirm({ title: `Remove ${modTitle(mod)} from the mod list?`, action: 'Remove' });
     if (confirmed) await save(kind, content[kind].filter((other) => other !== mod), 'Mod removed');
   };
 
@@ -71,14 +69,14 @@ export function Mods() {
             mods={content[kind]}
             pending={pending}
             updates={updates}
-            problems={(mod, index) => orderProblems(mod, offset + index)}
+            problems={problems.slice(offset, offset + content[kind].length)}
             onMove={(mods) => void save(kind, mods)}
             onRemove={(mod) => void remove(kind, mod)}
             onAdd={(input) => add(kind, input)}
           />
         );
       })}
-      <Workshop inList={new Set(position.keys())} pending={pending} onAdd={(id) => void add('mods', id)} />
+      <Workshop inList={new Set(all.map((mod) => mod.id))} pending={pending} onAdd={(id) => void add('mods', id)} />
     </div>
   );
 }
@@ -90,7 +88,8 @@ interface ModListProps {
   mods: ModRef[];
   pending: boolean;
   updates: ReadonlyMap<string, ModUpdate>;
-  problems: (mod: ModRef, index: number) => string[];
+  /** The load order problems of each mod, by index */
+  problems: string[][];
   onMove: (mods: ModRef[]) => void;
   onRemove: (mod: ModRef) => void;
   onAdd: (input: string) => Promise<boolean>;
@@ -118,19 +117,19 @@ function ModList({ title, icon, mods, pending, updates, problems, onMove, onRemo
         <ol className="mod-list bare-list">
           {mods.map((mod, index) => {
             const update = updates.get(mod.id);
-            const issues = problems(mod, index);
+            const issues = problems[index] ?? [];
             return (
               <li key={mod.id}>
                 <span className="position">{index + 1}</span>
                 <span className="mod-info">
-                  <span className="mod-title ellipsis" title={label(mod)}>
-                    {label(mod)}
+                  <span className="mod-title ellipsis" title={modTitle(mod)}>
+                    {modTitle(mod)}
                   </span>
                   <span className="mod-folder mono ellipsis">@{mod.name}</span>
                   {update && <ModUpdateBadge update={update} />}
                   {issues.length > 0 && <Badge tone="warn">Load order</Badge>}
                   {(update?.installedAt || issues.length > 0) && (
-                    <Help topic={label(mod)}>
+                    <Help topic={modTitle(mod)}>
                       {update?.installedAt && <span className="help-line">Version of {formatDate(update.installedAt)}</span>}
                       {issues.map((issue) => (
                         <span key={issue} className="help-line">
@@ -145,10 +144,10 @@ function ModList({ title, icon, mods, pending, updates, problems, onMove, onRemo
                   <ExternalIcon />
                 </a>
                 <span className="row">
-                  <IconButton icon={ArrowUpIcon} label={`Move ${label(mod)} up`} disabled={pending || index === 0} onClick={() => move(index, -1)} />
+                  <IconButton icon={ArrowUpIcon} label={`Move ${modTitle(mod)} up`} disabled={pending || index === 0} onClick={() => move(index, -1)} />
                   <IconButton
                     icon={ArrowDownIcon}
-                    label={`Move ${label(mod)} down`}
+                    label={`Move ${modTitle(mod)} down`}
                     disabled={pending || index === mods.length - 1}
                     onClick={() => move(index, 1)}
                   />

@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { MAX_MESSAGE } from '../../../../src/shared/messages';
 import { BE_GUID, STEAM64 } from '../../../../src/shared/players';
 import { api } from '../../api';
 import { useAction } from '../../async';
@@ -54,7 +55,7 @@ export function BanDialog({ player, onClose, onBanned }: BanDialogProps) {
           ))}
         </div>
         <Field label="Reason" help="Shown to the player">
-          <input data-autofocus={player ? true : undefined} autoComplete="off" maxLength={200} value={reason} onChange={(event) => setReason(event.target.value)} />
+          <input data-autofocus={player ? true : undefined} autoComplete="off" maxLength={MAX_MESSAGE} value={reason} onChange={(event) => setReason(event.target.value)} />
         </Field>
         <div className="row right">
           <Button onClick={onClose}>Cancel</Button>

@@ -3,6 +3,18 @@
 /** "1 mod", "3 mods" */
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
+/** "Mods added" from "mods added": a text as the start of a sentence or a line of its own. */
+export const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** Names listed by `names` before the rest is counted */
+const MAX_NAMES = 5;
+
+/** "a, b and 3 more": the first names of a list, the rest counted. */
+export function names(list: string[]): string {
+  const shown = list.slice(0, MAX_NAMES).join(', ');
+  return list.length > MAX_NAMES ? `${shown} and ${list.length - MAX_NAMES} more` : shown;
+}
+
 /** The message of anything thrown, which need not be an `Error`. */
 export const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 

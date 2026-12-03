@@ -1,4 +1,7 @@
 import { useState, type FormEvent } from 'react';
+import { capitalized } from '../../../../src/shared/format';
+import { RESTART_PLAN_MINUTES } from '../../../../src/shared/limits';
+import { describeReason } from '../../../../src/shared/restart';
 import type { RestartReason } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useNow } from '../../async';
@@ -8,19 +11,8 @@ import { RestartIcon } from '../../icons';
 import { useCan } from '../../session';
 import { useRefreshStatus, useStatusOf } from '../../status';
 
-/** What the restart is for, in the words of the in-game warning. */
-function describe(reason: RestartReason): string {
-  switch (reason.kind) {
-    case 'schedule':
-      return 'Scheduled restart';
-    case 'manual':
-      return 'Manual restart';
-    case 'game':
-      return 'Game update';
-    case 'mods':
-      return `Mod update (${reason.mods.map((mod) => mod.title).join(', ')})`;
-  }
-}
+/** What the restart is for, in the words of the in-game warning, as a line of its own. */
+const describe = (reason: RestartReason) => capitalized(describeReason(reason));
 
 export function RestartCard() {
   const { plan, up } = useStatusOf(({ status }) => ({ plan: status?.restart ?? null, up: status ? isUp(status) : false }));
@@ -77,7 +69,7 @@ function PlanForm() {
   const [minutes, setMinutes] = useState('15');
   const { run, pending } = useAction();
   const refresh = useRefreshStatus();
-  const valid = numberError(minutes, 1, 24 * 60) === undefined;
+  const valid = numberError(minutes, RESTART_PLAN_MINUTES.min, RESTART_PLAN_MINUTES.max) === undefined;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -87,7 +79,7 @@ function PlanForm() {
   return (
     <form className="row card-foot" onSubmit={submit}>
       <span>Restart in</span>
-      <NumberInput aria-label="Minutes until the restart" value={minutes} min={1} max={24 * 60} unit="min" onChange={setMinutes} />
+      <NumberInput aria-label="Minutes until the restart" value={minutes} min={RESTART_PLAN_MINUTES.min} max={RESTART_PLAN_MINUTES.max} unit="min" onChange={setMinutes} />
       <Button type="submit" disabled={pending || !valid}>
         Plan
       </Button>

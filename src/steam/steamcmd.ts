@@ -1,20 +1,18 @@
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline';
 import type { LogBus } from '../logs.js';
+import { runProcess } from '../process.js';
 import { messageOf } from '../shared/format.js';
 import { lookup, parseKeyValues, readBlock } from './acf.js';
 import { parseSteamLine, type SteamEvent } from './progress.js';
 
+/** Steam's app id of the DayZ server */
 const SERVER_APP = '223350';
-const GAME_APP = '221100';
+/** Steam's app id of DayZ, the game: Workshop items belong to it */
+export const GAME_APP = '221100';
 const TARBALL = 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz';
 const MOD_ATTEMPTS = 3;
-
-/** Process groups are how a run is ended with everything it started. Windows, where only the tests run, has none. */
-const GROUPS = process.platform !== 'win32';
 
 /**
  * How long each kind of run may stay silent before it is ended. A login waits silently at a
@@ -102,76 +100,6 @@ export function parseLatestBuild(output: string): string {
   const build = lookup(app, 'depots', 'branches', 'public', 'buildid') ?? lookup(app, 'branches', 'public', 'buildid');
   if (typeof build !== 'string' || !/^\d+$/.test(build)) throw new Error('Steam did not report the latest game build');
   return build;
-}
-
-interface ProcessOptions {
-  cwd?: string;
-  env?: NodeJS.ProcessEnv;
-  /** Ended and rejected with `idleMessage` after this long without any output */
-  idleMs: number;
-  idleMessage: string;
-  /** Ended and rejected with the signal's reason when aborted */
-  signal?: AbortSignal;
-  /** Hears every line of output, without colour codes */
-  onLine?: (line: string) => void;
-  /** Rejects on a non-zero exit code */
-  check?: boolean;
-}
-
-/**
- * Runs a command and resolves with its output lines. A process that falls silent for `idleMs`, or
- * whose `signal` is aborted, is ended, the one way for both: with everything it started. The
- * command runs in a process group of its own and the whole group is killed, since `steamcmd.sh`
- * runs the SteamCMD binary as a child that would outlive the script, hold the output open and
- * overlap with the next run. The promise settles only once the output is closed, which is once
- * nothing of the run is left.
- */
-export function runProcess(command: string, args: string[], options: ProcessOptions): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const { signal } = options;
-    if (signal?.aborted) {
-      reject(signal.reason);
-      return;
-    }
-    const lines: string[] = [];
-    const child = spawn(command, args, { cwd: options.cwd, env: options.env, stdio: ['ignore', 'pipe', 'pipe'], detached: GROUPS });
-    /** Why the run was ended, once it was */
-    let ended: { reason: unknown } | undefined;
-    const end = (reason: unknown) => {
-      ended ??= { reason };
-      try {
-        if (GROUPS && child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
-        else child.kill('SIGKILL');
-      } catch {
-        // Nothing of it is left to end.
-      }
-    };
-    const abort = () => end(signal?.reason);
-    const timer = setTimeout(() => end(new Error(options.idleMessage)), options.idleMs);
-    const settled = () => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', abort);
-    };
-    signal?.addEventListener('abort', abort);
-    for (const stream of [child.stdout, child.stderr]) {
-      stream.on('data', () => timer.refresh());
-      readline.createInterface({ input: stream }).on('line', (raw) => {
-        const line = raw.replace(/\x1b\[[0-9;]*m/g, '');
-        lines.push(line);
-        options.onLine?.(line);
-      });
-    }
-    child.once('error', (error) => {
-      settled();
-      reject(error);
-    });
-    child.once('close', (code) => {
-      settled();
-      if (ended) reject(ended.reason);
-      else if (options.check && code !== 0) reject(new Error(`${path.basename(command)} failed (exit code ${code}): ${lines.at(-1) ?? 'no output'}`));
-      else resolve(lines.join('\n'));
-    });
-  });
 }
 
 interface RunOptions extends UpdateOptions {

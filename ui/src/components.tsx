@@ -17,7 +17,7 @@ import {
 } from 'react';
 import { ROLE_LABELS, type Role } from '../../src/shared/roles';
 import { fractionOf, measureOf } from '../../src/shared/progress';
-import type { ModUpdate, Progress, Status } from '../../src/shared/types';
+import { STATE_LABELS, type ModUpdate, type Progress, type Status } from '../../src/shared/types';
 import { formatWhen } from './format';
 import { HelpIcon, RefreshIcon, SaveIcon, type Icon } from './icons';
 import { useUnsaved } from './navigation';
@@ -559,8 +559,6 @@ interface StatusView {
 /** What a running operation is doing right now, in one line. */
 const stepOf = (status: Status) => status.progress?.step ?? status.operation;
 
-const BUSY_LABELS = { starting: 'Starting', stopping: 'Stopping', updating: 'Updating' } as const;
-
 export function viewOf(status: Status | undefined, reachable: boolean): StatusView {
   if (!reachable) return { tone: 'error', label: 'Manager unreachable', detail: 'Reconnecting …', busy: false };
   if (!status) return { tone: 'muted', label: 'Connecting', detail: null, busy: false };
@@ -568,15 +566,15 @@ export function viewOf(status: Status | undefined, reachable: boolean): StatusVi
   switch (status.state) {
     case 'running':
       if (status.unresponsiveSince) return { tone: 'warn', label: 'Not responding', detail: `Since ${formatWhen(status.unresponsiveSince)}`, busy: false };
-      return { tone: 'ok', label: 'Running', detail: status.rconConnected ? null : 'RCon not connected', busy: false };
+      return { tone: 'ok', label: STATE_LABELS.running, detail: status.rconConnected ? null : 'RCon not connected', busy: false };
     case 'starting':
     case 'stopping':
     case 'updating':
-      return { tone: 'warn', label: BUSY_LABELS[status.state], detail: stepOf(status), busy: true };
+      return { tone: 'warn', label: STATE_LABELS[status.state], detail: stepOf(status), busy: true };
     case 'stopped':
       if (status.lastError) return { tone: 'error', label: 'Failed', detail: status.lastError, busy: false };
       if (status.busy) return { tone: 'warn', label: 'Busy', detail: stepOf(status), busy: true };
-      return { tone: 'muted', label: status.installed ? 'Stopped' : 'Not installed', detail: null, busy: false };
+      return { tone: 'muted', label: status.installed ? STATE_LABELS.stopped : 'Not installed', detail: null, busy: false };
   }
 }
 

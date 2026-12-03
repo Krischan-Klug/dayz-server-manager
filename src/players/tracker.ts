@@ -1,4 +1,5 @@
 import type { RconPlayer } from '../server/rcon.js';
+import { BE_GUID, inner } from '../shared/players.js';
 import type { Player } from '../shared/types.js';
 
 /** A player as the join and leave events name them. */
@@ -14,12 +15,13 @@ type Listener = (player: PlayerRef) => void;
 // Server messages BattlEye sends over RCon. Connects are not read: they carry the IP address.
 // A player joins once either message names the GUID: real servers were seen never to send the
 // verification.
+const GUID = inner(BE_GUID);
 const JOINS = [
-  /^Player #(?<slot>\d+) (?<name>.+) - BE GUID: (?<guid>[0-9a-f]{32})$/,
-  /^Verified GUID \((?<guid>[0-9a-f]{32})\) of player #(?<slot>\d+) (?<name>.+)$/,
+  new RegExp(`^Player #(?<slot>\\d+) (?<name>.+) - BE GUID: (?<guid>${GUID})$`),
+  new RegExp(`^Verified GUID \\((?<guid>${GUID})\\) of player #(?<slot>\\d+) (?<name>.+)$`),
 ];
 const DISCONNECTED = /^Player #(\d+) (.+) disconnected$/;
-const KICKED = /^Player #(\d+) (.+) \([0-9a-f]{32}\) has been kicked by BattlEye/;
+const KICKED = new RegExp(`^Player #(\\d+) (.+) \\(${GUID}\\) has been kicked by BattlEye`);
 
 /**
  * Who is online: kept current by BattlEye's server messages between `players` polls, which

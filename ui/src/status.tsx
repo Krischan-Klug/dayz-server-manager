@@ -1,6 +1,6 @@
 // The server status, polled once for the whole UI, and the operations that wait for it.
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { plural } from '../../src/shared/format';
+import { names, plural } from '../../src/shared/format';
 import type { Status } from '../../src/shared/types';
 import { api, ApiError } from './api';
 import { everyWhileVisible, useAction, useNotify } from './async';
@@ -110,14 +110,10 @@ export const useReachable = () => useStatusOf((snapshot) => snapshot.reachable);
 /** Fetches the status right away, e.g. after an action changed it. */
 export const useRefreshStatus = () => useStatusStore().poll;
 
-/** Names shown in `playersOnline` before the rest is counted */
-const NAMED_PLAYERS = 5;
-
 /** "2 players online: Anna, Ben." for a confirmation of an action that stops the server, or undefined when nobody is. */
-export function playersOnline(names: string[]): string | undefined {
-  if (names.length === 0) return undefined;
-  const more = names.length - NAMED_PLAYERS;
-  return `${plural(names.length, 'player')} online: ${names.slice(0, NAMED_PLAYERS).join(', ')}${more > 0 ? ` and ${more} more` : ''}.`;
+export function playersOnline(players: string[]): string | undefined {
+  if (players.length === 0) return undefined;
+  return `${plural(players.length, 'player')} online: ${names(players)}.`;
 }
 
 /** `playersOnline` for the current server; every confirmation of an action that stops the server shows it. */

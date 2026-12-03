@@ -2,7 +2,8 @@
 import { fill } from './messages.js';
 import type { RestartReason } from './types.js';
 
-function describe(reason: RestartReason): string {
+/** What a restart is for, as it reads inside a sentence: "scheduled restart", "mod update (CF)". */
+export function describeReason(reason: RestartReason): string {
   switch (reason.kind) {
     case 'schedule':
       return 'scheduled restart';
@@ -15,7 +16,7 @@ function describe(reason: RestartReason): string {
   }
 }
 
-export const reasonText = (reasons: RestartReason[]) => reasons.map(describe).join(', ');
+export const reasonText = (reasons: RestartReason[]) => reasons.map(describeReason).join(', ');
 
 /** The warning template with `{minutes}` and `{reason}` replaced. */
 export const restartMessage = (template: string, minutes: number, reasons: RestartReason[]) =>

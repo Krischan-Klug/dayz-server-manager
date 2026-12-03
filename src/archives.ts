@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
 import { z } from 'zod';
 import { HttpError } from './errors.js';
+import { ProcessFailed, runProcess } from './process.js';
 import { fileStamp, messageOf } from './shared/format.js';
 import type { Archive } from './shared/types.js';
 
@@ -17,22 +17,13 @@ const BLOCK = 512;
 const MAX_META_BYTES = 1024 * 1024;
 
 /**
- * Runs the system `tar` (GNU tar) on `archive` and resolves with its stdout. The archive is
- * addressed relative to its folder, because GNU tar reads a colon in the name as a remote host.
+ * Runs the system `tar` (GNU tar) on `archive`. The archive is addressed relative to its folder,
+ * because GNU tar reads a colon in the name as a remote host.
  */
-export function tar(mode: string, archive: string, args: string[] = []): Promise<string> {
-  return new Promise((resolve, reject) => {
-    // Names and folders are taken literally, without escape sequences.
-    const child = spawn('tar', [mode, path.basename(archive), '--no-unquote', ...args], {
-      cwd: path.dirname(archive),
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk) => (stdout += chunk));
-    child.stderr.on('data', (chunk) => (stderr += chunk));
-    child.once('error', reject);
-    child.once('close', (code) => (code === 0 ? resolve(stdout) : reject(new Error(`tar: ${stderr.trim() || code}`))));
+export async function tar(mode: string, archive: string, args: string[] = []): Promise<void> {
+  // Names and folders are taken literally, without escape sequences.
+  await runProcess('tar', [mode, path.basename(archive), '--no-unquote', ...args], { cwd: path.dirname(archive), check: true }).catch((error: unknown) => {
+    throw error instanceof ProcessFailed ? new Error(`tar: ${error.output.trim() || error.code}`) : error;
   });
 }
 

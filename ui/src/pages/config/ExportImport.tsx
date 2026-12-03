@@ -3,7 +3,7 @@ import { formatBytes } from '../../../../src/shared/format';
 import type { ApplyRequest, ModListChange, PackagePreview, SettingChange } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
-import { Badge, Button, ButtonLink, Card, Check, CompareView, Empty, FormSection, Help, Loaded, RetryBanner, StopNotice } from '../../components';
+import { Badge, Button, ButtonLink, Card, Check, CompareView, Empty, FormSection, Help, isUp, Loaded, RetryBanner, StopNotice } from '../../components';
 import { CompareDialog, useConfirm } from '../../confirm';
 import { formatDateTime } from '../../format';
 import { DownloadIcon, HistoryIcon, PlusIcon, TransferIcon, UploadIcon } from '../../icons';
@@ -19,7 +19,7 @@ function download(url: string): void {
 }
 
 export function ExportImport() {
-  const server = useStatusOf(({ status }) => ({ busy: status?.busy ?? false, running: status?.state !== 'stopped' }));
+  const server = useStatusOf(({ status }) => ({ busy: status?.busy ?? false, running: status ? isUp(status) : false }));
   const packages = useLoad(api.packages);
   const reloadPackages = packages.reload;
   const { data: staged, error: stagedError, setData: setStaged, reload: reloadStaged } = useLoad(api.staged);

@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent } from 'react';
 import { EVENT_GROUPS, EVENT_INFO, type EventGroup } from '../../../../src/shared/events';
-import { eventsOf, HOOK_EVENTS, HOOK_KINDS, type Hook, type HookEventType, type HookKind } from '../../../../src/shared/hooks';
+import { eventsOf, HOOK_EVENTS, HOOK_KINDS, MAX_HOOK_NAME, MAX_HOOK_SECRET, type Hook, type HookEventType, type HookKind } from '../../../../src/shared/hooks';
 import { api } from '../../api';
 import { useAction } from '../../async';
 import { Button, Check, Chip, Field, Help, IconButton, Toggle } from '../../components';
@@ -67,7 +67,7 @@ export function HookDialog({ hook, onClose, onSaved }: HookDialogProps) {
     <Dialog title={hook ? `Edit ${hook.name}` : 'Add hook'} onClose={onClose}>
       <form className="stack" onSubmit={submit}>
         <Field label="Name">
-          <input data-autofocus autoComplete="off" maxLength={60} value={draft.name} onChange={(event) => patch({ name: event.target.value })} />
+          <input data-autofocus autoComplete="off" maxLength={MAX_HOOK_NAME} value={draft.name} onChange={(event) => patch({ name: event.target.value })} />
         </Field>
 
         <div className="row">
@@ -101,7 +101,7 @@ export function HookDialog({ hook, onClose, onSaved }: HookDialogProps) {
               <input
                 type="password"
                 autoComplete="off"
-                maxLength={200}
+                maxLength={MAX_HOOK_SECRET}
                 placeholder={hook?.secretSet && !draft.removeSecret ? 'Unchanged' : 'None'}
                 value={draft.secret}
                 onChange={(event) => patch({ secret: event.target.value, removeSecret: false })}

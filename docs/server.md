@@ -182,7 +182,8 @@ disk use of the data volume.
 
 - CPU is percent of one core, so it exceeds 100 % with several cores busy.
 - The memory scale is the `server` container's memory limit, else the machine's memory.
-- Gaps mean the server was stopped or the manager was down.
+- Gaps mean the server was stopped or the manager was down. The player line also has a gap while
+  the player count is unknown: before RCon has connected and while it is down.
 - One sample a minute, seven days kept. Longer ranges are averaged
   into fewer than 300 points, players at their highest.
 - At 90 % disk use the disk shows **Almost full** and a `disk-low` event is recorded, once, and

@@ -6,7 +6,7 @@ import type { RecordEvent } from '../events.js';
 import type { SecretStore } from '../secrets.js';
 import type { ServerController } from '../server/controller.js';
 import { messageOf } from '../shared/format.js';
-import type { Accounts, AccountsUpdate, LoginRequest, PasswordChange, Progress, Session, SetupInfo, SetupRequest } from '../shared/types.js';
+import type { Accounts, AccountsUpdate, LoginRequest, PasswordChange, Progress, Session, SetupInfo, SetupRequest, SteamCheck } from '../shared/types.js';
 import { steamProgress } from '../steam/progress.js';
 import { steamAccountProblem, type SteamCmd } from '../steam/steamcmd.js';
 import type { Workshop } from '../steam/workshop.js';
@@ -143,7 +143,7 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
   });
 
   /** Where the Steam check that runs is, for whoever waits for it: the step alone, nothing of the account. */
-  app.get('/api/verify/steam', allow('setup'), async (): Promise<{ progress: Progress | null }> => ({ progress: steamCheck }));
+  app.get('/api/verify/steam', allow('setup'), async (): Promise<SteamCheck> => ({ progress: steamCheck }));
 
   /** One Workshop search with the key. */
   app.post('/api/verify/api-key', allow('setup', open), async (request) => {

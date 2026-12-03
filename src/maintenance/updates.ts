@@ -1,5 +1,6 @@
 import type { ModRef } from '../config/schema.js';
 import { messageOf } from '../shared/format.js';
+import { modTitle } from '../shared/mods.js';
 import type { GameUpdate, ModUpdate, UpdateState } from '../shared/types.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 
@@ -69,7 +70,7 @@ export class UpdateWatcher {
         const downloaded = latestAt !== null && latestAt === installedAt && this.notLoaded.has(mod.id);
         return {
           id: mod.id,
-          title: latest?.title ?? mod.title ?? mod.name,
+          title: latest?.title ?? modTitle(mod),
           installedAt,
           latestAt,
           available: downloaded || (latestAt !== null && latestAt !== installedAt),

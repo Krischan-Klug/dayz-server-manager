@@ -154,6 +154,11 @@ export interface SetupInfo {
   steamcmdInstalled: boolean;
 }
 
+/** Where the Steam login check that runs is, null without one or before its first step. */
+export interface SteamCheck {
+  progress: Progress | null;
+}
+
 /** Everything the wizard asks for, saved in one request. Empty strings mean "not set". */
 export interface SetupRequest {
   /** The setup code from the manager log, while `SetupInfo.codeRequired` */
@@ -182,6 +187,14 @@ export interface AccountsUpdate {
 
 /** `starting` lasts until RCon answers, which is when players can join. */
 export type ServerState = 'stopped' | 'updating' | 'starting' | 'running' | 'stopping';
+/** What a state is called, in the UI and in hook messages. */
+export const STATE_LABELS: Record<ServerState, string> = {
+  stopped: 'Stopped',
+  updating: 'Updating',
+  starting: 'Starting',
+  running: 'Running',
+  stopping: 'Stopping',
+};
 export type ServerAction = 'start' | 'stop' | 'restart';
 export type LogSource = 'manager' | 'steam' | 'server';
 
@@ -283,6 +296,16 @@ export interface RestartPlan {
   reasons: RestartReason[];
 }
 
+/** The answer to planning a restart by hand: the plan as it stands now. */
+export interface PlannedRestart {
+  restart: RestartPlan | null;
+}
+
+/** What the game answered to an RCon command. */
+export interface RconAnswer {
+  response: string;
+}
+
 export interface GameUpdate {
   /** Build of the installed server, null while it is not installed */
   installed: string | null;
@@ -373,6 +396,11 @@ interface WorkshopSearchItem extends WorkshopRef {
   subscriptions: number;
 }
 
+/** What a Workshop link or id stands for: one mod, or the mods of a collection. */
+export interface ResolvedMods {
+  items: WorkshopItem[];
+}
+
 export interface WorkshopSearch {
   /** False without a Steam Web API key; the list is empty then */
   configured: boolean;
@@ -402,6 +430,18 @@ export interface ConfigFile {
   path: string;
   size: number;
   editable: boolean;
+}
+
+/** A text file as the editor loads it. */
+export interface FileText {
+  content: string;
+  /** Changes with every change of the file */
+  revision: string;
+}
+
+/** The answer to saving a text file: the revision it has now. */
+export interface FileSaved {
+  revision: string;
 }
 
 /** A mod as archives record it. */
@@ -498,6 +538,11 @@ export interface PackagePreview {
   profiles: { added: string[]; changed: string[] };
 }
 
+/** The package staged for import, null when there is none. */
+export interface StagedPackage {
+  preview: PackagePreview | null;
+}
+
 export interface ApplyRequest {
   /** The profiles/ files to take over */
   profiles: string[];
@@ -574,6 +619,23 @@ export interface EconomyOverview {
   /** In the order cfgeconomycore.xml registers them */
   unsorted: EconomyFolder[];
   vanilla: VanillaReport;
+}
+
+/** The answer to adding an economy file: the type it is registered as in cfgeconomycore.xml. */
+export interface EconomyFileAdded {
+  type: string;
+}
+
+/** The answer to moving the files of an economy folder: where they are now and how many. */
+export interface EconomyFolderMoved {
+  folder: string;
+  count: number;
+}
+
+/** The answer to adding the missing vanilla types: the file they went into and how many. */
+export interface VanillaAdded {
+  file: string;
+  count: number;
 }
 
 export interface VanillaReport {

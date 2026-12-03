@@ -1,15 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { formatBytes } from '../../../../src/shared/format';
+import { WORKSHOP_MAX_PAGE, WORKSHOP_PAGE_SIZE } from '../../../../src/shared/limits';
 import { api } from '../../api';
 import { useLoad } from '../../async';
 import { Badge, Button, ButtonLink, Card, Empty, Loading, RetryBanner } from '../../components';
 import { formatCount, formatDate } from '../../format';
 import { PlusIcon, SearchIcon } from '../../icons';
 import { useCan } from '../../session';
-
-/** Results per page, as the server asks Steam for them. */
-const PAGE_SIZE = 20;
-const MAX_PAGE = 500;
 
 export const workshopUrl = (id: string) => `https://steamcommunity.com/sharedfiles/filedetails/?id=${id}`;
 
@@ -53,7 +50,7 @@ export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
 
   const result = data?.result;
   const loading = search !== undefined && data?.key !== key && !error;
-  const pages = result ? Math.min(Math.ceil(result.total / PAGE_SIZE), MAX_PAGE) : 0;
+  const pages = result ? Math.min(Math.ceil(result.total / WORKSHOP_PAGE_SIZE), WORKSHOP_MAX_PAGE) : 0;
   const page = (to: number) => search && setSearch({ ...search, page: to });
 
   const submit = (event: FormEvent) => {

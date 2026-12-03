@@ -1,20 +1,15 @@
 import type { InstanceConfig } from '../config/schema.js';
+import { every } from '../every.js';
+import type { RunStatus } from '../server/controller.js';
 import { messageOf } from '../shared/format.js';
 import type { Announcer } from './announcer.js';
 import type { PlayerRef, PlayerTracker } from './tracker.js';
 
 const TICK_MS = 15_000;
 
-/** What the messages need to know of the server. */
-export interface MessageServer {
-  startedAt: string | null;
-  /** Null while unknown (no RCon) */
-  playersOnline: number | null;
-}
-
 interface ScheduledMessagesOptions {
   settings: () => InstanceConfig;
-  server: () => MessageServer;
+  server: () => Pick<RunStatus, 'startedAt' | 'playersOnline'>;
   /** When the planned restart is, null without one */
   nextRestart: () => Date | null;
   announcer: Pick<Announcer, 'broadcast' | 'tell'>;
@@ -30,7 +25,6 @@ interface ScheduledMessagesOptions {
  */
 export class ScheduledMessages {
   private readonly now: () => Date;
-  private timer?: NodeJS.Timeout;
   private startedAt: string | null = null;
   /** Per recurring message, the number of intervals since the start that are done */
   private done = new Map<string, number>();
@@ -40,12 +34,9 @@ export class ScheduledMessages {
     options.tracker.on('joined', (player) => void this.welcome(player));
   }
 
-  start(): void {
-    this.timer = setInterval(() => void this.tick().catch((error) => this.options.log(messageOf(error))), TICK_MS);
-  }
-
-  stop(): void {
-    clearInterval(this.timer);
+  /** Begins to send the recurring messages; returns what stops it. */
+  start(): () => void {
+    return every(TICK_MS, () => this.tick(), (error) => this.options.log(messageOf(error)));
   }
 
   async tick(): Promise<void> {

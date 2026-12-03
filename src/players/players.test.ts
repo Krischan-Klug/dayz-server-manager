@@ -10,7 +10,7 @@ import { Announcer } from './announcer.js';
 import { Bans, guidOf, parseBans } from './bans.js';
 import { battlEyeGuid, playerId } from './ids.js';
 import { KnownPlayers } from './known.js';
-import { ScheduledMessages, type MessageServer } from './messages.js';
+import { ScheduledMessages } from './messages.js';
 import { PlayerTracker, type PlayerRef } from './tracker.js';
 
 // Made-up players.
@@ -140,7 +140,7 @@ describe('Announcer', () => {
         return '';
       },
       settings: () => settings,
-      players: () => 3,
+      playersOnline: () => 3,
       nextRestart: () => next,
     });
     await announcer.broadcast('{serverName}: {players}/{maxPlayers}, restart at {nextRestart} {unknown}');
@@ -242,7 +242,7 @@ describe('ScheduledMessages', () => {
 
   function setup(recurring: InstanceConfig['messages']['recurring'], welcome = '') {
     let now = started;
-    const server: MessageServer = { startedAt: started.toISOString(), playersOnline: 2 };
+    const server: { startedAt: string | null; playersOnline: number | null } = { startedAt: started.toISOString(), playersOnline: 2 };
     let next: Date | null = null;
     const sent: string[] = [];
     const tracker = new PlayerTracker();

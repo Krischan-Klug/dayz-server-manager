@@ -2,15 +2,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { writeAtomic } from '../atomic.js';
 import { HttpError } from '../errors.js';
+import { ACCESS_FILES } from '../server/layout.js';
 import { oneLine } from '../shared/messages.js';
-import { PLAYER_ID, STEAM64 } from '../shared/players.js';
+import { inner, PLAYER_ID, STEAM64 } from '../shared/players.js';
 import type { WhitelistEntry, WhitelistInput } from '../shared/types.js';
 import { playerId } from './ids.js';
 
 // whitelist.txt: one player ID per line, a `//` comment may follow it. The manager writes the
 // Steam64 ID at the start of the comment of an entry added by it, so the list can show it.
-const ENTRY = /^([A-Za-z0-9_-]{43}=)\s*(?:\/\/(.*))?$/;
-const STEAM64_NOTE = /^(7656\d{13})(?:\s+(.*))?$/;
+const ENTRY = new RegExp(`^(${inner(PLAYER_ID)})\\s*(?://(.*))?$`);
+const STEAM64_NOTE = new RegExp(`^(${inner(STEAM64)})(?:\\s+(.*))?$`);
 
 function parseEntry(line: string): WhitelistEntry | null {
   const match = ENTRY.exec(line.trim());
@@ -36,8 +37,8 @@ export class AccessLists {
   private readonly priorityFile: string;
 
   constructor(serverDir: string) {
-    this.whitelistFile = path.join(serverDir, 'whitelist.txt');
-    this.priorityFile = path.join(serverDir, 'priority.txt');
+    this.whitelistFile = path.join(serverDir, ACCESS_FILES.whitelist);
+    this.priorityFile = path.join(serverDir, ACCESS_FILES.priority);
   }
 
   whitelist(): WhitelistEntry[] {

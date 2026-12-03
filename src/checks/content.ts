@@ -1,7 +1,9 @@
-import { missionPath, type ConfigFiles } from '../config/files.js';
+import type { ConfigFiles } from '../config/files.js';
 import type { ContentConfig } from '../config/schema.js';
-import { fileKind, parseCeFolders, type CeFolder } from '../economy/core.js';
+import { ECONOMY_CORE, fileKind, parseCeFolders, typesFiles, type CeFolder } from '../economy/core.js';
 import { blocks, mentionedNames, withoutComments } from '../economy/xml.js';
+import { missionPath } from '../server/layout.js';
+import { modTitle, orderProblems } from '../shared/mods.js';
 import type { Finding } from '../shared/types.js';
 import { syntaxError } from './syntax.js';
 
@@ -54,11 +56,7 @@ function checkEconomyFiles(files: ConfigFiles, texts: Texts, broken: Set<string>
 
 /** db/types.xml and every registered types file, with their loot types. */
 function typeFiles(texts: Texts, mission: string, folders: CeFolder[]): TypeFile[] {
-  const files = [
-    'db/types.xml',
-    ...folders.flatMap(({ folder, files: registered }) => registered.filter((entry) => entry.type === 'types').map((entry) => `${folder}/${entry.name}`)),
-  ];
-  return files.map((file) => ({ file, types: blocks(texts.get(missionPath(mission, file)) ?? '', 'type') }));
+  return typesFiles(folders).map((file) => ({ file, types: blocks(texts.get(missionPath(mission, file)) ?? '', 'type') }));
 }
 
 /** Loot types defined more than once, in one file or across files: legal, but only one definition takes effect. */
@@ -168,7 +166,7 @@ function checkEconomyLogs(mission: string, core: string): Finding[] {
   return [
     {
       severity: 'warning',
-      file: missionPath(mission, 'cfgeconomycore.xml'),
+      file: missionPath(mission, ECONOMY_CORE),
       message: 'Economy debug logs are switched on. They fill the server log quickly; switch them off after debugging.',
       items: on,
     },
@@ -185,15 +183,13 @@ function checkShutdownMessage(texts: Texts, mission: string): Finding[] {
 /** Mods that require a Workshop item that is not in the list, or that load before an item they require. */
 export function checkModOrder(content: Pick<ContentConfig, 'mods' | 'serverMods'>): Finding[] {
   const all = [...content.mods, ...content.serverMods];
-  const position = new Map(all.map((mod, index) => [mod.id, index]));
   const missing: string[] = [];
   const early: string[] = [];
-  all.forEach((mod, index) => {
-    const label = mod.title ?? mod.name;
-    for (const required of mod.requires ?? []) {
-      const at = position.get(required);
-      if (at === undefined) missing.push(`${label} requires Workshop item ${required}`);
-      else if (at > index) early.push(`${label} before ${all[at]!.title ?? all[at]!.name}`);
+  orderProblems(all).forEach((problems, index) => {
+    const label = modTitle(all[index]!);
+    for (const problem of problems) {
+      if (problem.kind === 'missing') missing.push(`${label} requires Workshop item ${problem.id}`);
+      else early.push(`${label} before ${modTitle(problem.before)}`);
     }
   });
   return [
@@ -207,10 +203,10 @@ export function checkContent(files: ConfigFiles, content: ContentConfig): Findin
   const { mission } = content;
   const texts: Texts = new Map(files.list().flatMap((file) => (file.editable ? [[file.path, files.read(file.path).content] as const] : [])));
   const syntax = checkSyntax(texts);
-  const core = texts.get(missionPath(mission, 'cfgeconomycore.xml'));
+  const core = texts.get(missionPath(mission, ECONOMY_CORE));
   if (core === undefined) {
     const missing: Finding = files.findIgnoringCase(missionPath(mission))
-      ? { severity: 'error', file: missionPath(mission, 'cfgeconomycore.xml'), message: 'The mission has no cfgeconomycore.xml' }
+      ? { severity: 'error', file: missionPath(mission, ECONOMY_CORE), message: 'The mission has no cfgeconomycore.xml' }
       : { severity: 'error', file: missionPath(mission), message: 'Mission folder not found' };
     return [...checkModOrder(content), ...syntax, ...checkShutdownMessage(texts, mission), missing];
   }

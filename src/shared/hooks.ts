@@ -10,6 +10,11 @@ export const HOOK_KINDS = ['discord', 'webhook'] as const;
 /** `discord`: an embed through a Discord webhook; `webhook`: plain JSON to any URL. */
 export type HookKind = (typeof HOOK_KINDS)[number];
 
+/** The longest name of a hook. */
+export const MAX_HOOK_NAME = 60;
+/** The longest secret a webhook signs with. */
+export const MAX_HOOK_SECRET = 200;
+
 /** The events of a group, in the order of `HOOK_EVENTS`. */
 export const eventsOf = (group: EventGroup): HookEventType[] => HOOK_EVENTS.filter((type) => EVENT_INFO[type].group === group);
 

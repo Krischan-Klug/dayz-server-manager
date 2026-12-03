@@ -1,7 +1,7 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import { HttpError } from '../errors.js';
-import { writeSecretFile } from '../secrets.js';
+import { sameSecret, writeSecretFile } from '../secrets.js';
 import type { Principal, UserStore } from '../users.js';
 
 const COOKIE = 'dzm_session';
@@ -46,8 +46,6 @@ export class RateLimit {
     }
   }
 }
-
-const sha256 = (value: string) => createHash('sha256').update(value).digest();
 
 interface AuthOptions {
   /** Random signing secret in the manager's secrets volume, created on first use */
@@ -128,7 +126,7 @@ export class Auth {
       return;
     }
     const given = (code ?? '').trim().toLowerCase();
-    if (!this.setupCode || !timingSafeEqual(sha256(given), sha256(this.setupCode))) {
+    if (!this.setupCode || !sameSecret(given, this.setupCode)) {
       throw new HttpError(403, 'Wrong setup code. It is printed in the manager log.');
     }
   }

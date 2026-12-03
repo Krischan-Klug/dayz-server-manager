@@ -10,8 +10,12 @@ import type {
   ConfigPackage,
   ConfigState,
   ContentSave,
+  EconomyFileAdded,
+  EconomyFolderMoved,
   EconomyOverview,
   FileComparison,
+  FileSaved,
+  FileText,
   InstanceSave,
   KickRequest,
   KnownPlayer,
@@ -22,25 +26,27 @@ import type {
   MetricRange,
   Metrics,
   NewUser,
-  PackagePreview,
   PasswordChange,
-  Progress,
-  RestartPlan,
+  PlannedRestart,
+  RconAnswer,
+  ResolvedMods,
   RestoreRequest,
   ServerAction,
   ServerEvent,
   Session,
   SetupInfo,
   SetupRequest,
+  StagedPackage,
   Status,
+  SteamCheck,
   TellRequest,
   UpdateState,
   User,
   UserUpdate,
+  VanillaAdded,
   Whitelist,
   WhitelistInput,
   WipeScope,
-  WorkshopItem,
   WorkshopSearch,
 } from '../../src/shared/types';
 import type { EventGroup } from '../../src/shared/events';
@@ -86,9 +92,6 @@ const upload = <T>(url: string, file: File) => send<T>('POST', url, { headers: {
 
 const query = (path: string) => `?path=${encodeURIComponent(path)}`;
 
-type Staged = { preview: PackagePreview | null };
-type FileText = { content: string; revision: string };
-
 /** A manager that hangs this long counts as unreachable. */
 const REACHABLE_MS = 5000;
 
@@ -113,7 +116,7 @@ export const api = {
   /** `code` while `SetupInfo.codeRequired`; a wrong one is refused with 403 */
   verifySteam: (username: string, password: string, code?: string) => request('POST', '/verify/steam', { username, password, code }),
   /** Where the Steam check that runs is, null without one or before its first step */
-  steamCheck: () => request<{ progress: Progress | null }>('GET', '/verify/steam'),
+  steamCheck: () => request<SteamCheck>('GET', '/verify/steam'),
   /** `code` while `SetupInfo.codeRequired`; a wrong one is refused with 403 */
   verifyApiKey: (key: string, code?: string) => request('POST', '/verify/api-key', { key, code }),
   accounts: () => request<Accounts>('GET', '/accounts'),
@@ -122,13 +125,13 @@ export const api = {
   /** Gives up after a few seconds, so a manager that hangs counts as unreachable */
   status: () => send<Status>('GET', '/status', { signal: AbortSignal.timeout(REACHABLE_MS) }),
   action: (action: ServerAction) => request('POST', `/server/${action}`),
-  planRestart: (minutes: number) => request<{ restart: RestartPlan | null }>('POST', '/restart/plan', { minutes }),
+  planRestart: (minutes: number) => request<PlannedRestart>('POST', '/restart/plan', { minutes }),
   cancelRestart: () => request('DELETE', '/restart/plan'),
   checkUpdates: () => request<UpdateState>('POST', '/updates/check'),
   applyUpdates: () => request<UpdateState>('POST', '/updates/apply'),
   /** The newest events, of one group or of all */
   events: (limit: number, group?: EventGroup) => request<ServerEvent[]>('GET', `/events?limit=${limit}${group ? `&group=${group}` : ''}`),
-  rcon: (command: string) => request<{ response: string }>('POST', '/rcon', { command }),
+  rcon: (command: string) => request<RconAnswer>('POST', '/rcon', { command }),
   metrics: (range: MetricRange) => request<Metrics>('GET', `/metrics?range=${range}`),
 
   /** The manager's log and the game's output, as Server-Sent Events */
@@ -170,7 +173,7 @@ export const api = {
   saveInstance: (save: InstanceSave) => request<ConfigState>('PUT', '/config/instance', save),
   saveContent: (save: ContentSave) => request<ConfigState>('PUT', '/config/content', save),
   missions: () => request<string[]>('GET', '/missions'),
-  resolveMod: (input: string) => request<{ items: WorkshopItem[] }>('POST', '/mods/resolve', { input }),
+  resolveMod: (input: string) => request<ResolvedMods>('POST', '/mods/resolve', { input }),
   searchWorkshop: (text: string, page: number) =>
     request<WorkshopSearch>('GET', `/workshop/search?q=${encodeURIComponent(text)}&page=${page}`),
 
@@ -183,20 +186,20 @@ export const api = {
    * JSON that is not well-formed, unless `force`.
    */
   writeFile: (path: string, content: string, revision: string | null, force = false) =>
-    request<{ revision: string }>('PUT', '/files/content', { path, content, revision, force }),
+    request<FileSaved>('PUT', '/files/content', { path, content, revision, force }),
   deleteFile: (path: string) => request('DELETE', `/files${query(path)}`),
 
   economy: () => request<EconomyOverview>('GET', '/economy'),
   /** Into a mod's folder, or into misc for a mod id of null */
   addEconomyFile: (modId: string | null, name: string, content: string) =>
-    request<{ type: string }>('POST', '/economy/files', { modId, name, content }),
-  addShippedFile: (modId: string, path: string) => request<{ type: string }>('POST', `/economy/mods/${modId}/files`, { path }),
+    request<EconomyFileAdded>('POST', '/economy/files', { modId, name, content }),
+  addShippedFile: (modId: string, path: string) => request<EconomyFileAdded>('POST', `/economy/mods/${modId}/files`, { path }),
   removeEconomyFile: (folder: string, name: string) =>
     request('DELETE', `/economy/files?folder=${encodeURIComponent(folder)}&name=${encodeURIComponent(name)}`),
   /** Into a mod's folder, or into misc for a mod id of null; refused with 409 when a name is taken there */
   moveEconomyFolder: (from: string, modId: string | null) =>
-    request<{ folder: string; count: number }>('POST', '/economy/folders/move', { from, modId }),
-  addVanilla: () => request<{ file: string; count: number }>('POST', '/economy/vanilla'),
+    request<EconomyFolderMoved>('POST', '/economy/folders/move', { from, modId }),
+  addVanilla: () => request<VanillaAdded>('POST', '/economy/vanilla'),
   checks: () => request<ConfigCheck>('GET', '/checks'),
   /** A crash report as Markdown */
   crash: (name: string) => text(`/crashes/${name}`),
@@ -206,9 +209,9 @@ export const api = {
   createPackage: (label?: string) => request<ConfigPackage>('POST', '/packages', { label }),
   deletePackage: (name: string) => request('DELETE', `/packages/${name}`),
   packageUrl: (name: string) => `/api/packages/${name}/download`,
-  staged: () => request<Staged>('GET', '/packages/staged'),
-  stageUpload: (file: File) => upload<Staged>('/packages/staged', file),
-  stagePackage: (name: string) => request<Staged>('POST', `/packages/${name}/stage`),
+  staged: () => request<StagedPackage>('GET', '/packages/staged'),
+  stageUpload: (file: File) => upload<StagedPackage>('/packages/staged', file),
+  stagePackage: (name: string) => request<StagedPackage>('POST', `/packages/${name}/stage`),
   compareStaged: (path: string) => request<FileComparison>('GET', `/packages/staged/compare${query(path)}`),
   applyStaged: (selection: ApplyRequest) => request('POST', '/packages/staged/apply', selection),
   discardStaged: () => request('DELETE', '/packages/staged'),

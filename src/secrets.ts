@@ -1,4 +1,4 @@
-import { randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from 'node:crypto';
+import { createHash, randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from 'node:crypto';
 import fs from 'node:fs';
 import { z } from 'zod';
 import { writeAtomic } from './atomic.js';
@@ -127,3 +127,9 @@ export class SecretStore {
     this.current = next;
   }
 }
+
+/** Whether two secrets are the same, compared in a time that does not tell how much of one matches. */
+export const sameSecret = (a: string, b: string): boolean => {
+  const digest = (value: string) => createHash('sha256').update(value).digest();
+  return timingSafeEqual(digest(a), digest(b));
+};

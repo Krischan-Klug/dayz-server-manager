@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { fileStamp, formatBytes, formatDuration, plural } from './format.js';
+import { fileStamp, formatBytes, formatDuration, names, plural } from './format.js';
 
 describe('format', () => {
   it('counts with the plural from two on', () => {
     expect([plural(0, 'mod'), plural(1, 'mod'), plural(2, 'mod')]).toEqual(['0 mods', '1 mod', '2 mods']);
+  });
+
+  it('lists the first five names and counts the rest', () => {
+    expect(names([])).toBe('');
+    expect(names(['a', 'b'])).toBe('a, b');
+    expect(names(['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toBe('a, b, c, d, e and 2 more');
   });
 
   it('formats sizes in binary units', () => {

@@ -5,9 +5,8 @@ import { z } from 'zod';
 import { ArchiveDir, extract, originFields, receive, tar } from './archives.js';
 import { HttpError } from './errors.js';
 import type { RecordEvent } from './events.js';
-import { isNativeCode, NATIVE_EXTENSIONS } from './config/files.js';
-import { RUNTIME_EXTENSIONS } from './logfiles.js';
 import type { Downtime } from './server/controller.js';
+import { ACCESS_FILES, BATTLEYE, isNativeCode, isRuntimeFile, isWorldFolder, missionDir, missionPath, MISSIONS, PROFILES, profilesDir, worldFolders } from './server/layout.js';
 import { messageOf } from './shared/format.js';
 import { mapOf } from './shared/missions.js';
 import {
@@ -20,11 +19,11 @@ import {
   type Origin,
   type WipeScope,
 } from './shared/types.js';
-import { missionDir, STORAGE_DIR, storageDirs, wipeWorld } from './world.js';
+import { wipeWorld } from './world.js';
 
 const MANIFEST = 'backup.json';
-/** Access lists in the server folder, as far as they exist */
-const ACCESS_FILES = ['ban.txt', 'whitelist.txt', 'priority.txt', 'battleye/bans.txt'];
+/** The access lists in the server folder, as far as they exist */
+const ACCESS: string[] = Object.values(ACCESS_FILES);
 /** Only these count against `backup.keep`; manual and uploaded backups stay until deleted. */
 const AUTOMATIC: BackupReason[] = ['restart', 'before-restore', 'before-wipe'];
 const WIPED: Record<WipeScope, string> = { all: 'world and players', world: 'world, players kept', players: 'players, world kept' };
@@ -40,13 +39,16 @@ const manifestSchema = z.object({
   parts: z.array(z.enum(BACKUP_PARTS)).min(1),
 }) satisfies z.ZodType<BackupManifest>;
 
-/** The archive layout below the manifest: `world/storage_<n>/…`, `profiles/…`, `access/<list>`. */
+/**
+ * The archive layout below the manifest: `world/storage_<n>/…`, `profiles/…`, `access/<list>`.
+ * `take` leaves out what this refuses, by the same predicates.
+ */
 function allows(entry: string, type: 'file' | 'directory'): boolean {
   const [part, ...rest] = entry.split('/');
   if (rest.length === 0) return type === 'directory' && (BACKUP_PARTS as readonly string[]).includes(part!);
-  if (part === 'world') return STORAGE_DIR.test(rest[0]!) && (rest.length > 1 || type === 'directory');
+  if (part === 'world') return isWorldFolder(rest[0]!) && (rest.length > 1 || type === 'directory');
   if (part === 'profiles') return type === 'directory' || !isNativeCode(entry);
-  if (part === 'access') return type === 'file' ? ACCESS_FILES.includes(rest.join('/')) : rest.join('/') === 'battleye';
+  if (part === 'access') return type === 'file' ? ACCESS.includes(rest.join('/')) : rest.join('/') === BATTLEYE;
   return false;
 }
 
@@ -65,8 +67,8 @@ interface BackupsOptions {
  *
  * ```
  * backup.json          manifest, first entry
- * world/storage_<n>/…  the current mission's storage_* folders
- * profiles/…           mod data and config, without logs and dumps
+ * world/storage_<n>/…  the current mission's world folders
+ * profiles/…           mod data and config, without logs, dumps and native code
  * access/…             ban.txt, whitelist.txt, priority.txt, battleye/bans.txt
  * ```
  */
@@ -193,9 +195,9 @@ export class Backups extends ArchiveDir<BackupManifest> {
     const { serverDir } = this.options;
     const origin = this.options.origin();
     const sources: Record<BackupPart, string[]> = {
-      world: storageDirs(serverDir, origin.mission).map((folder) => `mpmissions/${origin.mission}/${folder}`),
-      profiles: fs.existsSync(path.join(serverDir, 'profiles')) ? ['profiles'] : [],
-      access: ACCESS_FILES.filter((file) => fs.existsSync(path.join(serverDir, file))),
+      world: worldFolders(serverDir, origin.mission).map((folder) => missionPath(origin.mission, folder)),
+      profiles: fs.existsSync(profilesDir(serverDir)) ? [PROFILES] : [],
+      access: ACCESS.filter((file) => fs.existsSync(path.join(serverDir, file))),
     };
     const parts = BACKUP_PARTS.filter((part) => sources[part].length > 0);
     if (parts.length === 0) return null;
@@ -206,18 +208,15 @@ export class Backups extends ArchiveDir<BackupManifest> {
       fs.writeFileSync(path.join(work, MANIFEST), JSON.stringify(manifest, null, 2));
       return await this.addArchive(reason, (file) =>
         tar('-czf', file, [
-          '--ignore-case',
-          // Logs and dumps are runtime data; native code a backup could carry back in is refused on restore.
-          ...[...RUNTIME_EXTENSIONS, ...NATIVE_EXTENSIONS, 'so.*'].map((extension) => `--exclude=profiles/*.${extension}`),
-          // No links in a backup: a restore refuses them, since one planted by the game could point
-          // anywhere. Symbolic links stay out (each excluded literally, from the top), and a file
-          // with several hard links goes in as a copy each time.
+          // Each entry that stays out is excluded literally, from the top. No links in a backup: a
+          // restore refuses them, since one planted by the game could point anywhere; a file with
+          // several hard links goes in as a copy each time.
           '--hard-dereference',
           '--no-wildcards',
           '--anchored',
-          ...[...sources.world, ...sources.profiles].flatMap((dir) => linksBelow(serverDir, dir)).map((link) => `--exclude=${link}`),
+          ...[...sources.world, ...sources.profiles].flatMap((dir) => leftOut(serverDir, dir)).map((entry) => `--exclude=${entry}`),
           // Paths in the server folder become the archive layout.
-          '--transform=s,^mpmissions/[^/]*/,world/,',
+          `--transform=s,^${MISSIONS}/[^/]*/,world/,`,
           ...sources.access.map((access) => `--transform=s,^${access.replaceAll('.', '\\.')}$,access/${access},`),
           '-C', work, MANIFEST,
           '-C', serverDir, ...sources.world, ...sources.profiles, ...sources.access,
@@ -286,15 +285,15 @@ export class Backups extends ArchiveDir<BackupManifest> {
         if (parts.includes('world')) {
           const { mission } = this.options.origin();
           const dir = missionDir(serverDir, mission);
-          for (const folder of storageDirs(serverDir, mission)) putAside(path.join(dir, folder));
+          for (const folder of worldFolders(serverDir, mission)) putAside(path.join(dir, folder));
           for (const folder of fs.readdirSync(path.join(work, 'world'))) place(path.join(work, 'world', folder), path.join(dir, folder));
         }
         // Each top-level entry of profiles/ is replaced as a whole; others stay.
         if (parts.includes('profiles')) {
-          for (const entry of fs.readdirSync(path.join(work, 'profiles'))) place(path.join(work, 'profiles', entry), path.join(serverDir, 'profiles', entry));
+          for (const entry of fs.readdirSync(path.join(work, 'profiles'))) place(path.join(work, 'profiles', entry), path.join(profilesDir(serverDir), entry));
         }
         if (parts.includes('access')) {
-          for (const access of ACCESS_FILES) {
+          for (const access of ACCESS) {
             const source = path.join(work, 'access', access);
             if (fs.existsSync(source)) place(source, path.join(serverDir, access));
           }
@@ -310,10 +309,15 @@ export class Backups extends ArchiveDir<BackupManifest> {
   }
 }
 
-/** Symbolic links below `dir` of `root`, as paths relative to `root`. */
-function linksBelow(root: string, dir: string): string[] {
+/**
+ * What a backup leaves out below `dir` of `root`, as paths relative to `root`: symbolic links, and
+ * of profiles/ the logs and dumps, which are runtime data, and native code, which `allows` refuses
+ * in an archive since a restore could carry it back in.
+ */
+function leftOut(root: string, dir: string): string[] {
   return fs
     .readdirSync(path.join(root, dir), { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isSymbolicLink())
-    .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'));
+    .map((entry) => ({ entry, relative: path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join('/') }))
+    .filter(({ entry, relative }) => entry.isSymbolicLink() || (dir === PROFILES && entry.isFile() && (isRuntimeFile(relative) || isNativeCode(relative))))
+    .map(({ relative }) => relative);
 }

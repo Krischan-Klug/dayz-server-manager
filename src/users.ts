@@ -1,7 +1,7 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { HttpError } from './errors.js';
-import { hashPassword, readSecretFile, verifyPassword, writeSecretFile } from './secrets.js';
+import { hashPassword, readSecretFile, sameSecret, verifyPassword, writeSecretFile } from './secrets.js';
 import { BUILT_IN_OWNER, MIN_PASSWORD_LENGTH, ROLES, USER_NAME, USER_NAME_RULE } from './shared/roles.js';
 import type { NewUser, SessionUser, User, UserUpdate } from './shared/types.js';
 
@@ -44,8 +44,6 @@ const newUser = z.object({ name: userName, role: z.enum(ROLES), password: newPas
 export interface Principal extends SessionUser {
   session: string;
 }
-
-const sha256 = (value: string) => createHash('sha256').update(value).digest();
 
 /**
  * The users of the manager, in `users.json` in the manager's secrets volume. With `UI_PASSWORD`
@@ -93,7 +91,7 @@ export class UserStore {
   async authenticate(name: string, password: string): Promise<Principal | null> {
     const key = name.trim().toLowerCase();
     if (this.isBuiltIn(key)) {
-      if (!timingSafeEqual(sha256(password), sha256(this.envPassword))) return null;
+      if (!sameSecret(password, this.envPassword)) return null;
       this.state.builtIn.lastLogin = new Date().toISOString();
     } else {
       const user = this.stored(key);

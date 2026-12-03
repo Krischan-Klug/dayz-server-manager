@@ -130,6 +130,26 @@ describe('Backups', () => {
     expect(entries.filter((entry) => /\.(log|rpt)$/i.test(entry) || entry.includes('init.c'))).toEqual([]);
   });
 
+  // What the check of a new archive refuses must not get into one: each such backup would fail.
+  it('leaves out of profiles/ exactly what an archive refuses or never needs: native code under any ending, logs and dumps', async () => {
+    for (const name of ['x.dll.1', 'libmod.so.1.2', 'Mod/tool.EXE', 'Mod/crash.mdmp', 'server.ADM']) put(`server/profiles/${name}`, 'x');
+    put('server/profiles/Mod/also.json', 'kept');
+    const backup = (await backups().create('manual', true))!;
+    const entries = (await entriesOf(backups().fileOf(backup.name))).filter((entry) => entry.startsWith('profiles/'));
+    expect(entries.filter((entry) => !entry.endsWith('/')).sort()).toEqual(['profiles/Mod/also.json', 'profiles/Mod/config.json']);
+  });
+
+  it('counts every storage_* folder of the mission as world: backed up, wiped and replaced by a restore', async () => {
+    put('server/mpmissions/empty.sahrani/storage_old/data/events.bin', 'old world');
+    const backup = (await backups().create('manual', true))!;
+    expect(await entriesOf(backups().fileOf(backup.name))).toEqual(expect.arrayContaining(['world/storage_1/players.db', 'world/storage_old/data/events.bin']));
+    await backups().wipe('all', new StoppedGame());
+    expect(exists('server/mpmissions/empty.sahrani/storage_old')).toBe(false);
+    expect(exists('server/mpmissions/empty.sahrani/init.c')).toBe(true);
+    await backups().restore(backup.name, ['world'], new StoppedGame());
+    expect(text('server/mpmissions/empty.sahrani/storage_old/data/events.bin')).toBe('old world');
+  });
+
   it('lists archives without a valid manifest as invalid', async () => {
     await backups().create('manual', true);
     put('backups/2020-01-01_00-00-00.tar.gz', 'not an archive');

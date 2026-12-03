@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto';
 import { EVENT_INFO, type Severity } from '../shared/events.js';
 import { type HookEventType } from '../shared/hooks.js';
 import { reasonText } from '../shared/restart.js';
-import type { EventData, RestartPlan, ServerState } from '../shared/types.js';
+import { STATE_LABELS, type EventData, type RestartPlan, type ServerState } from '../shared/types.js';
 import type { StoredHook } from './store.js';
 
 /** Something to send: an event, or the test the UI asks for. */
@@ -37,12 +37,12 @@ export const TEST_TEXT = 'Test from the DayZ server manager';
 
 const COLOURS: Record<Severity, number> = { neutral: 0x95a5a6, good: 0x2ecc71, warning: 0xf1a400, failure: 0xe74c3c };
 
-const STATES: Record<ServerState, { label: string; severity: Severity }> = {
-  running: { label: 'Running', severity: 'good' },
-  starting: { label: 'Starting', severity: 'warning' },
-  updating: { label: 'Updating', severity: 'warning' },
-  stopping: { label: 'Stopping', severity: 'warning' },
-  stopped: { label: 'Stopped', severity: 'neutral' },
+const STATE_SEVERITY: Record<ServerState, Severity> = {
+  running: 'good',
+  starting: 'warning',
+  updating: 'warning',
+  stopping: 'warning',
+  stopped: 'neutral',
 };
 
 /** Discord's limits: title 256, description 4096, field value 1024 characters. */
@@ -104,7 +104,7 @@ export function eventRequest(hook: StoredHook, signal: HookSignal, instance: str
 
 /** The live status as an embed, without its time: equal embeds need no edit. */
 export function statusEmbed(server: ServerSnapshot): object {
-  const { label, severity } = STATES[server.state];
+  const [label, severity] = [STATE_LABELS[server.state], STATE_SEVERITY[server.state]];
   const restart = server.restart && `<t:${Math.floor(Date.parse(server.restart.at) / 1000)}:t>, ${reasonText(server.restart.reasons)}`;
   return {
     title: cut(server.name, 256),

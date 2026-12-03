@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { formatBytes, messageOf, plural } from '../../../../src/shared/format';
-import { LOG_KINDS, type LogFile, type LogKind, type LogSearch } from '../../../../src/shared/types';
+import { LOG_KINDS, type LogChunk, type LogFile, type LogKind, type LogSearch } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
 import { Badge, Button, ButtonLink, Card, Empty, IconButton, Loading, RetryBanner } from '../../components';
@@ -78,14 +78,6 @@ export function LogFiles() {
   );
 }
 
-interface Loaded {
-  /** Oldest first */
-  lines: string[];
-  /** Byte offset of the first line */
-  start: number;
-  size: number;
-}
-
 /** One line of the file; lines out of view skip layout and paint (CSS). */
 const Line = memo(function Line({ text }: { text: string }) {
   return <div className="log-text">{text || ' '}</div>;
@@ -93,7 +85,7 @@ const Line = memo(function Line({ text }: { text: string }) {
 
 /** The end of a log file, earlier parts on request, a search and the download. */
 function Viewer({ file }: { file: LogFile }) {
-  const [loaded, setLoaded] = useState<Loaded>();
+  const [loaded, setLoaded] = useState<LogChunk>();
   const [loadError, setLoadError] = useState<string>();
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState<LogSearch & { query: string }>();
@@ -106,7 +98,7 @@ function Viewer({ file }: { file: LogFile }) {
     try {
       const chunk = await api.logChunk(file.name);
       keep.current = 'end';
-      setLoaded({ lines: chunk.lines, start: chunk.start, size: chunk.size });
+      setLoaded(chunk);
       setLoadError(undefined);
     } catch (error) {
       setLoadError(messageOf(error));

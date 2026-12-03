@@ -44,7 +44,7 @@ export interface MetricsOptions {
   /** The data volume, whose free space is watched */
   dataDir: string;
   runner: Pick<Runner, 'stats'>;
-  /** Players online, null while the server is stopped */
+  /** Players online, null while unknown: the server is down or RCon is not connected */
   players: () => number | null;
   record: RecordEvent;
   log: (text: string) => void;
@@ -65,7 +65,6 @@ export class Metrics {
   /** The memory limit the runner reported last */
   private memoryTotal: number | null = null;
   private diskLow = false;
-  private timer?: NodeJS.Timeout;
   private readonly now: () => number;
 
   constructor(private readonly options: MetricsOptions) {
@@ -75,17 +74,15 @@ export class Metrics {
     this.samples = this.store.read((value) => (Date.parse((value as MetricSample).at) >= since ? (value as MetricSample) : null));
   }
 
-  /** Samples now and then at the start of every minute, so each minute holds one sample. */
-  start(): void {
+  /** Samples now and then at the start of every minute, so each minute holds one sample. Returns what stops it. */
+  start(): () => void {
+    let timer: NodeJS.Timeout;
     const next = () => {
-      this.timer = setTimeout(() => void this.sample().finally(next), MINUTE - (this.now() % MINUTE));
+      timer = setTimeout(() => void this.sample().finally(next), MINUTE - (this.now() % MINUTE));
     };
     void this.sample();
     next();
-  }
-
-  stop(): void {
-    clearTimeout(this.timer);
+    return () => clearTimeout(timer);
   }
 
   /** Takes one sample and checks the disk. Never throws. */

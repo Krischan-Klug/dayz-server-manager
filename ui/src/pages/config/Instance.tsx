@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { DEFAULT_INSTANCE } from '../../../../src/config/defaults';
 import { hasFlag, withFlag } from '../../../../src/shared/launch';
+import { INSTANCE_BOUNDS } from '../../../../src/shared/limits';
 import { restartMessage } from '../../../../src/shared/restart';
 import { Button, Chip, ConfigLoading, Field, Fields, FormSection, IconButton, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
 import { BackupsIcon, DownloadIcon, LiveIcon, PlusIcon, RestartIcon, TrashIcon } from '../../icons';
@@ -190,7 +191,10 @@ const UPDATES: FormSpec<UpdateForm> = {
     ...instance,
     updates: { game: form.game, mods: form.mods, checkMinutes: Number(form.checkMinutes), restartDelayMinutes: Number(form.restartDelayMinutes) },
   }),
-  problems: (form) => ({ checkMinutes: numberError(form.checkMinutes, 2), restartDelayMinutes: numberError(form.restartDelayMinutes, 0) }),
+  problems: (form) => ({
+    checkMinutes: numberError(form.checkMinutes, INSTANCE_BOUNDS.checkMinutes.min),
+    restartDelayMinutes: numberError(form.restartDelayMinutes, INSTANCE_BOUNDS.restartDelayMinutes.min),
+  }),
 };
 
 export function Updates() {
@@ -216,7 +220,7 @@ export function Updates() {
           <Field label="Check every" error={problems.checkMinutes} width="xs">
             <NumberInput
               value={draft.checkMinutes}
-              min={2}
+              min={INSTANCE_BOUNDS.checkMinutes.min}
               unit="min"
               placeholder={String(defaults.checkMinutes)}
               onChange={(checkMinutes) => patch({ checkMinutes })}
@@ -225,7 +229,7 @@ export function Updates() {
           <Field label="Restart delay" help="Time between finding an update and the restart that installs it." error={problems.restartDelayMinutes} width="xs">
             <NumberInput
               value={draft.restartDelayMinutes}
-              min={0}
+              min={INSTANCE_BOUNDS.restartDelayMinutes.min}
               unit="min"
               placeholder={String(defaults.restartDelayMinutes)}
               onChange={(restartDelayMinutes) => patch({ restartDelayMinutes })}
@@ -248,7 +252,10 @@ interface BackupForm {
 const BACKUPS: FormSpec<BackupForm> = {
   read: ({ backup, keepLogs }) => ({ onRestart: backup.onRestart, keep: String(backup.keep), keepLogs: String(keepLogs) }),
   write: (form, instance) => ({ ...instance, backup: { onRestart: form.onRestart, keep: Number(form.keep) }, keepLogs: Number(form.keepLogs) }),
-  problems: (form) => ({ keep: numberError(form.keep, 1), keepLogs: numberError(form.keepLogs, 1) }),
+  problems: (form) => ({
+    keep: numberError(form.keep, INSTANCE_BOUNDS.backupKeep.min),
+    keepLogs: numberError(form.keepLogs, INSTANCE_BOUNDS.keepLogs.min),
+  }),
 };
 
 export function BackupsAndLogs() {
@@ -280,7 +287,12 @@ function BackupsAndLogFiles() {
           error={problems.keep}
           width="s"
         >
-          <NumberInput value={draft.keep} min={1} placeholder={String(DEFAULT_INSTANCE.backup.keep)} onChange={(keep) => patch({ keep })} />
+          <NumberInput
+            value={draft.keep}
+            min={INSTANCE_BOUNDS.backupKeep.min}
+            placeholder={String(DEFAULT_INSTANCE.backup.keep)}
+            onChange={(keep) => patch({ keep })}
+          />
         </Field>
       </FormSection>
 
@@ -293,7 +305,7 @@ function BackupsAndLogFiles() {
         >
           <NumberInput
             value={draft.keepLogs}
-            min={1}
+            min={INSTANCE_BOUNDS.keepLogs.min}
             unit="starts"
             placeholder={String(DEFAULT_INSTANCE.keepLogs)}
             onChange={(keepLogs) => patch({ keepLogs })}

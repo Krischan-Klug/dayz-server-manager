@@ -6,8 +6,8 @@ interface AnnouncerOptions {
   /** Runs an RCon command; rejects while RCon is not connected */
   command: (command: string) => Promise<string>;
   settings: () => InstanceConfig;
-  /** Players online now */
-  players: () => number;
+  /** Players online now; null while RCon is not connected, when nothing can be said either */
+  playersOnline: () => number | null;
   /** When the planned restart is, null without one */
   nextRestart: () => Date | null;
 }
@@ -37,6 +37,6 @@ export class Announcer {
   private values(): Record<Placeholder, string> {
     const { name, maxPlayers } = this.options.settings();
     const next = this.options.nextRestart();
-    return { players: String(this.options.players()), maxPlayers: String(maxPlayers), serverName: name, nextRestart: next ? clock(next) : '-' };
+    return { players: String(this.options.playersOnline() ?? 0), maxPlayers: String(maxPlayers), serverName: name, nextRestart: next ? clock(next) : '-' };
   }
 }
