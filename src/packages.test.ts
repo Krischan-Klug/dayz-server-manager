@@ -134,6 +134,39 @@ describe('Packages', () => {
     expect(history[0]!.manifest).toMatchObject({ label: 'before-import', automatic: true });
   });
 
+  it('imports before the server is installed, and the first install keeps the imported mission', async () => {
+    put('content/content.yaml', 'mission: m\nmods: [{ id: "1", name: a }]');
+    put(`${mission}/init.c`, 'ours');
+    put('install/profiles/Mod/settings.json', 'tuned');
+    await packages().create('export');
+
+    // A new instance: no server folder at all, the default content.
+    fs.rmSync(at('install'), { recursive: true });
+    fs.rmSync(at('content'), { recursive: true });
+    expect(store().load().content.mission).toBe(DEFAULT_CONTENT.mission);
+    const preview = await stageLatest();
+    expect(preview).toMatchObject({
+      mission: { from: DEFAULT_CONTENT.mission, to: 'm' },
+      mods: { added: [{ id: '1', name: 'a' }], removed: [] },
+      files: { added: ['mpmissions/m/init.c'], changed: [], removed: [] },
+      profiles: { added: ['profiles/Mod/settings.json'], changed: [] },
+    });
+
+    const server = new FakeServer(false);
+    await packages().apply({ profiles: preview.profiles.added, keepWorld: false }, server);
+    expect(server.steps).toEqual(['Applying config package', 'changing']);
+    expect(store().load().content).toMatchObject({ mission: 'm', mods: [{ id: '1', name: 'a' }] });
+    expect(text('install/profiles/Mod/settings.json')).toBe('tuned');
+
+    // The install delivers its own files; a mission of that name would not replace the imported one.
+    await files().keepMission(async () => {
+      expect(fs.existsSync(at(mission))).toBe(false);
+      put('install/DayZServer', '');
+      put(`${mission}/init.c`, 'from Steam');
+    });
+    expect(text(`${mission}/init.c`)).toBe('ours');
+  });
+
   it('keeps the staged package as it is while it is imported', async () => {
     put('content/content.yaml', 'mission: m');
     put(`${mission}/a.xml`, 'v1');

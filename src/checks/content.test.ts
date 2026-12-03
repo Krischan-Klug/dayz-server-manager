@@ -24,6 +24,16 @@ describe('checkContent', () => {
     expect(checkContent(files, { ...DEFAULT_CONTENT, mission })).toEqual([]);
   });
 
+  it('tells a missing mission folder from a mission without cfgeconomycore.xml', () => {
+    expect(checkContent(files, { ...DEFAULT_CONTENT, mission: 'gone.test' })).toEqual([
+      { severity: 'error', file: 'mpmissions/gone.test', message: 'Mission folder not found' },
+    ]);
+    put('install/mpmissions/bare.test/init.c', '');
+    expect(checkContent(new ConfigFiles(at('install'), () => 'bare.test'), { ...DEFAULT_CONTENT, mission: 'bare.test' })).toEqual([
+      { severity: 'error', file: 'mpmissions/bare.test/cfgeconomycore.xml', message: 'The mission has no cfgeconomycore.xml' },
+    ]);
+  });
+
   it('reports broken syntax, missing or misspelled economy files and duplicate types', () => {
     put(`install/mpmissions/${mission}/cfggameplay.json`, '{ "a": [1,] }');
     put(`install/mpmissions/${mission}/cfgweather.xml`, '<weather><fog></weather>');

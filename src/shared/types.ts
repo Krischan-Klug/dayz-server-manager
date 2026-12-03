@@ -517,6 +517,13 @@ export interface Finding {
 }
 
 /**
+ * The config check. Its findings only say something about files at rest, so there are none while
+ * the server is not installed (no mission yet) or an operation runs (an update sets the mission
+ * folder aside, a restore or an import replaces files).
+ */
+export type ConfigCheck = { state: 'checked'; findings: Finding[] } | { state: 'not-installed' | 'busy' };
+
+/**
  * An economy file in a mod's Workshop download that is not added yet: either the type it can be
  * loaded as, or the mission file its entries must be merged into by hand.
  */

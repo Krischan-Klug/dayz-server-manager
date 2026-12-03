@@ -2,6 +2,7 @@ import { formatDuration } from '../../../../src/shared/format';
 import { useNow } from '../../async';
 import { Card, ServerStatus } from '../../components';
 import { ServerIcon } from '../../icons';
+import { useCan } from '../../session';
 import { useReachable, useStatus } from '../../status';
 
 /** The facts about the server; its actions are in the page header. */
@@ -33,7 +34,26 @@ export function ServerCard() {
           <dd className="mono">{status?.mission ?? '–'}</dd>
         </div>
       </dl>
+      {status && !status.installed && status.state === 'stopped' && !status.busy && <InstallHint />}
     </Card>
+  );
+}
+
+/** The way to a first install, for those who can start it: nothing is downloaded before someone asks for it. */
+function InstallHint() {
+  const control = useCan('server');
+  const data = useCan('data');
+  if (!control) return null;
+  return (
+    <p className="hint">
+      <strong>Install and start</strong> at the top right downloads the server (several gigabytes) and the mods.
+      {data && (
+        <>
+          {' '}
+          To take over an existing setup, <a href="#/config/export-import">import its config package</a> first.
+        </>
+      )}
+    </p>
   );
 }
 

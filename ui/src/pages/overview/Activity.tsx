@@ -1,7 +1,7 @@
 import { Fragment, useId, useState } from 'react';
 import { EVENT_GROUPS, EVENT_HISTORY, EVENT_INFO, type EventGroup, type Severity } from '../../../../src/shared/events';
 import { plural } from '../../../../src/shared/format';
-import { type Finding, type ServerEvent } from '../../../../src/shared/types';
+import { type ConfigCheck, type Finding, type ServerEvent } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
 import { Badge, Button, ButtonLink, Card, Chip, Empty, Help, IconButton, Loaded, Loading, RetryBanner, type Tone } from '../../components';
@@ -16,16 +16,24 @@ const REFRESH_MS = 15_000;
 /** The same colours as the Discord embeds of the events. */
 const SEVERITY_TONES: Record<Severity, Tone> = { neutral: 'muted', good: 'ok', warning: 'warn', failure: 'error' };
 
+/** What the header shows while the config cannot be checked. */
+const UNCHECKED: Record<Exclude<ConfigCheck['state'], 'checked'>, { label: string; title: string }> = {
+  'not-installed': { label: 'Nothing to check yet', title: 'The config is checked once the server is installed' },
+  busy: { label: 'Check paused', title: 'The config is checked again once the current operation is done' },
+};
+
 /**
  * The events of the server by day, filtered by group, a crash with its report, and the config
- * check as a status in the header. The config is checked again after every server start.
+ * check as a status in the header. `checkKey` changes whenever the config has to be checked again:
+ * after a server start, and when an operation or the install begins or ends.
  */
-export function ActivityCard({ startedAt }: { startedAt: string | null }) {
+export function ActivityCard({ checkKey }: { checkKey: string }) {
   const [group, setGroup] = useState<EventGroup>();
   const [limit, setLimit] = useState(PAGE);
   const events = useLoad(() => api.events(limit, group), REFRESH_MS, `${group}:${limit}`);
-  const checks = useLoad(api.checks, undefined, startedAt);
-  const findings = checks.data;
+  const checks = useLoad(api.checks, undefined, checkKey);
+  const check = checks.data;
+  const findings = check?.state === 'checked' ? check.findings : undefined;
   /** Set once the user opens or closes the findings; until then they are open for an error */
   const [open, setOpen] = useState<boolean>();
   const expanded = findings !== undefined && findings.length > 0 && (open ?? findings.some(isError));
@@ -43,6 +51,11 @@ export function ActivityCard({ startedAt }: { startedAt: string | null }) {
       actions={
         <>
           {findings && <CheckStatus findings={findings} expanded={expanded} panel={panel} onToggle={() => setOpen(!expanded)} />}
+          {check && check.state !== 'checked' && (
+            <Badge tone="muted" title={UNCHECKED[check.state].title}>
+              {UNCHECKED[check.state].label}
+            </Badge>
+          )}
           <Help topic="Config check">Config check: XML and JSON syntax, the economy files in cfgeconomycore.xml, loot types and flags, the shutdown message and the mod order.</Help>
           <IconButton icon={RefreshIcon} label="Check the config again" onClick={() => void checks.reload()} />
         </>

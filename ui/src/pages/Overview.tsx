@@ -10,7 +10,13 @@ import { UpdatesCard } from './overview/Updates';
 /** Each card reads the part of the status it shows, so a change re-renders only that card. */
 export function Overview() {
   const summary = useStatusOf(({ status }) =>
-    status && { steamConfigured: status.steamConfigured, lastError: status.lastError, state: status.state, startedAt: status.startedAt },
+    status && {
+      steamConfigured: status.steamConfigured,
+      lastError: status.lastError,
+      state: status.state,
+      // Everything the config check depends on, besides the files themselves.
+      checkKey: `${status.installed}:${status.busy}:${status.startedAt}`,
+    },
   );
   const reachable = useReachable();
   const refresh = useRefreshStatus();
@@ -34,7 +40,7 @@ export function Overview() {
         <UpdatesCard />
       </div>
       <PerformanceCard />
-      <ActivityCard startedAt={summary.startedAt} />
+      <ActivityCard checkKey={summary.checkKey} />
     </div>
   );
 }

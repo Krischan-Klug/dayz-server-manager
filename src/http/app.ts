@@ -6,7 +6,6 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z, ZodError } from 'zod';
 import type { Backups } from '../backups.js';
-import { checkContent } from '../checks/content.js';
 import { syntaxError } from '../checks/syntax.js';
 import type { ConfigFiles } from '../config/files.js';
 import type { ConfigStore } from '../config/store.js';
@@ -30,10 +29,10 @@ import {
   WIPE_SCOPES,
   type ApplyRequest,
   type Backup,
+  type ConfigCheck,
   type ConfigPackage,
   type ConfigState,
   type FileComparison,
-  type Finding,
   type LogChunk,
   type LogEntry,
   type LogFile,
@@ -166,7 +165,6 @@ export function buildApp(options: AppOptions): FastifyInstance {
     workshop,
     store,
     server: controller,
-    start: () => maintenance.act('start'),
     record,
     version: options.version,
   });
@@ -397,7 +395,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
     return added;
   });
 
-  app.get('/api/checks', allow('view'), async (): Promise<Finding[]> => checkContent(files, store.load().content));
+  app.get('/api/checks', allow('view'), async (): Promise<ConfigCheck> => controller.configCheck());
 
   // --- Crash reports -------------------------------------------------------
 

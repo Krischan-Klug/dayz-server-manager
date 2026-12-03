@@ -72,7 +72,9 @@ hand per mod where needed.
 A config package carries the mission name, the mod lists, the `serverDZ.cfg` entries, and a
 copy of the mission folder and the `profiles/` config files as they are on the server, without
 runtime data (`storage_*`, logs, dumps). It does not carry instance settings, accounts, users or
-hooks. The typical flow: export on a test instance, import on production.
+hooks. The typical flow: export on a test instance, import on production. A new instance can
+import before its server is installed: the first install then downloads the package's mods and
+keeps its mission.
 
 The history under Config → Export / Import holds the packages created there (Create package), the
 exports and the automatic `before-import` packages. Of the `before-import` packages the newest 30 are

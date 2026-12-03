@@ -24,9 +24,7 @@ interface SessionOptions {
   steam: Pick<SteamCmd, 'checkLogin' | 'installed'>;
   workshop: Pick<Workshop, 'checkKey'>;
   store: ConfigStore;
-  server: Pick<ServerController, 'installed' | 'busy' | 'state' | 'markRestartNeeded'>;
-  /** Starts the server as the Start button does, installing it first when needed */
-  start: () => Promise<void>;
+  server: Pick<ServerController, 'installed' | 'markRestartNeeded'>;
   /** For changes of the own password and the accounts; never with a value */
   record: RecordEvent;
   /** The manager's version, from package.json */
@@ -149,8 +147,8 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
   });
 
   /**
-   * Saves everything the wizard asked for, signs the user in and starts the server. Without a
-   * built-in owner, the wizard's visitor becomes the first owner.
+   * Saves everything the wizard asked for and signs the user in. Nothing is installed or started:
+   * that is the Start button's. Without a built-in owner, the wizard's visitor becomes the first owner.
    */
   app.post('/api/setup', allow('setup', open), async (request, reply) => {
     if (secrets.isSetUp) throw new HttpError(409, 'The manager is already set up');
@@ -178,8 +176,6 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
       'server settings saved',
     ];
     actingAs(user.name, () => options.record('changed', `Setup done: ${done.join(', ')}`));
-    // Long-running: the Overview shows the progress.
-    if (!server.busy && server.state === 'stopped') actingAs(user.name, options.start).catch(() => {});
     return reply.header('set-cookie', auth.issue(user, isSecure(request))).send({ user: sessionUser(user) });
   });
 

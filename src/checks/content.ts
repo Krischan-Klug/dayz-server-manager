@@ -209,12 +209,10 @@ export function checkContent(files: ConfigFiles, content: ContentConfig): Findin
   const syntax = checkSyntax(texts);
   const core = texts.get(missionPath(mission, 'cfgeconomycore.xml'));
   if (core === undefined) {
-    return [
-      ...checkModOrder(content),
-      ...syntax,
-      ...checkShutdownMessage(texts, mission),
-      { severity: 'error', file: missionPath(mission), message: 'Mission folder or its cfgeconomycore.xml not found' },
-    ];
+    const missing: Finding = files.findIgnoringCase(missionPath(mission))
+      ? { severity: 'error', file: missionPath(mission, 'cfgeconomycore.xml'), message: 'The mission has no cfgeconomycore.xml' }
+      : { severity: 'error', file: missionPath(mission), message: 'Mission folder not found' };
+    return [...checkModOrder(content), ...syntax, ...checkShutdownMessage(texts, mission), missing];
   }
   const folders = parseCeFolders(core);
   const types = typeFiles(texts, mission, folders);

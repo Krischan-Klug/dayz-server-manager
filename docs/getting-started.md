@@ -74,9 +74,12 @@ docker compose --env-file .env.second up -d --build
 
 ## Setup wizard
 
-On a fresh instance the UI opens the setup wizard. Finishing it saves everything, signs you in
-and starts the server; the first start downloads SteamCMD, the server and the mods, and the
-Overview shows the progress.
+On a fresh instance the UI opens the setup wizard. Finishing it saves everything and signs you
+in. Nothing is downloaded yet: the manager never installs the server on its own. **Install and
+start** in the page header downloads the server and the mods (several gigabytes) and starts it;
+the Overview shows the progress. To take over a tested setup, import its
+[config package](backups-and-config-packages.md#config-packages) first, so the one download
+already brings its mission and mods.
 
 - **Setup code and owner**: skipped when `UI_PASSWORD` is set; you then sign in as `owner` first.
   Otherwise enter the setup code from the manager log and choose the first owner's name and

@@ -52,7 +52,8 @@ function isValid(step: Step, form: Form, info: SetupInfo, first: boolean): boole
 
 /**
  * First-run setup: one screen per step, everything kept while going back and forth, saved in one
- * request at the end. The Steam login and the API key are checked with Steam on "Next".
+ * request at the end. The Steam login and the API key are checked with Steam on "Next". It only
+ * saves: installing and starting the server is the Start button's.
  */
 export function Setup({ askOwner, onDone }: { askOwner: boolean; onDone: () => void }) {
   const { data: info, error, reload } = useLoad(api.setupInfo);
@@ -193,7 +194,7 @@ function Wizard({ info: loaded, askOwner, onDone }: { info: SetupInfo; askOwner:
 
 function nextLabel(step: Step, form: Form, info: SetupInfo): string {
   if (step === 'apiKey' && !form.steamApiKey.trim()) return 'Skip';
-  if (step === 'finish') return info.serverInstalled ? 'Finish and start the server' : 'Finish and install the server';
+  if (step === 'finish') return 'Finish';
   return 'Next';
 }
 
@@ -329,7 +330,12 @@ function StepContent({ step, form, info, askOwner, patch }: StepProps) {
             <Summary label="Join password">{server.password ? 'Set' : 'None'}</Summary>
             <Summary label="Admin password">{form.adminPassword ? 'Set' : 'Not set'}</Summary>
           </dl>
-          {!info.serverInstalled && <p className="hint">The server download is several gigabytes.</p>}
+          {!info.serverInstalled && (
+            <p className="hint">
+              Nothing is downloaded yet. Install the server afterwards with <strong>Install and start</strong> at the top right; to take over an existing setup, import its
+              config package first.
+            </p>
+          )}
         </>
       );
   }

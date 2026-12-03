@@ -28,7 +28,7 @@ contents, 16 KB on routes open without a session); archive uploads are the raw
 | `GET /api/setup` | setup | `codeRequired`, whether server and SteamCMD are installed, current server name, max players and join password. Prints the setup code to the log again while it is required. |
 | `POST /api/verify/steam` | setup | Signs in to Steam with `{ username, password, code? }`, nothing else. |
 | `POST /api/verify/api-key` | setup | `{ key, code? }`: one Workshop search with it. |
-| `POST /api/setup` | setup | Saves the wizard (with `code` while required), signs in, starts the server. `409` once set up. |
+| `POST /api/setup` | setup | Saves the wizard (with `code` while required) and signs in. Nothing is installed or started. `409` once set up. |
 | `GET /api/accounts` | accounts | The Steam account name and which secrets are set, never their values. |
 | `PUT /api/accounts` | accounts | `{ steam?: { username, password }, steamApiKey?, adminPassword? }`, checked like in the wizard; an empty key or admin password removes it. Steam failures give `422` with Steam's reason. |
 | `GET /api/users` | users | The users. |
@@ -50,7 +50,7 @@ Each `/api/users` route answers with the whole list.
 | `POST /api/updates/apply` | server | Restart to install what was found. |
 | `POST /api/rcon` | server | `{ command }`, answers `{ response }`. |
 | `GET /api/events?limit=&group=` | view | The history, newest first, 50 by default, at most 2000, optionally of one [group](#events); a crash with `report` while the report is kept. |
-| `GET /api/checks` | view | The config check's findings of the config files as they are now. |
+| `GET /api/checks` | view | The config check of the config files as they are now: `{ state: "checked", findings }`, or `{ state: "not-installed" }` or `{ state: "busy" }` while there is nothing at rest to check. |
 | `GET /api/metrics?range=1h\|24h\|7d` | view | Performance samples. |
 | `GET /api/logs/live` | view | Manager log and game output as Server-Sent Events: the retained lines first, then live. |
 | `GET /api/logs` | view | The log files. |

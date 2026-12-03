@@ -8,6 +8,7 @@ import { ConfigStore } from '../config/store.js';
 import { HttpError } from '../errors.js';
 import { LogBus } from '../logs.js';
 import { PlayerTracker } from '../players/tracker.js';
+import type { ConfigCheck, Finding } from '../shared/types.js';
 import type { UpdateRequest } from '../steam/steamcmd.js';
 import { tempDir } from '../testing.js';
 import { ServerController, type ServerSteam, type UpdatePolicy } from './controller.js';
@@ -201,7 +202,7 @@ describe('ServerController', () => {
 
   /** A controller around a fake runner, with a fake Steam that records its update requests. */
   function setup(
-    options: { updates?: Partial<UpdatePolicy>; autoStart?: boolean; rconPort?: number; readyTimeoutMs?: number; onUpdate?: () => void } = {},
+    options: { updates?: Partial<UpdatePolicy>; autoStart?: boolean; rconPort?: number; readyTimeoutMs?: number; onUpdate?: () => void; findings?: Finding[] } = {},
   ) {
     const root = tempDir();
     const serverDir = path.join(root, 'server');
@@ -252,7 +253,7 @@ describe('ServerController', () => {
       log,
       record: (type, text, data) => events.push(`${type}: ${text}${data?.report ? ` (${data.report})` : ''}${actor() ? ` (by ${actor()})` : ''}`),
       tracker: new PlayerTracker(),
-      checkContent: () => [],
+      checkContent: () => options.findings ?? [],
       timing: {
         rconPollMs: 10,
         readyTimeoutMs: options.readyTimeoutMs ?? 60_000,
@@ -502,6 +503,39 @@ describe('ServerController', () => {
     runner.connect();
     await vi.waitFor(() => expect(events).toEqual(['started: Server started']));
     expect(runner.starts).toHaveLength(1);
+  });
+
+  it('never installs on its own: a server that is not installed waits for its first start', async () => {
+    const installed = (serverDir: string) => path.join(serverDir, 'DayZServer');
+    const instance = setup({ autoStart: true, onUpdate: () => fs.writeFileSync(installed(instance.serverDir), '') });
+    const { controller, runner, serverDir, updates, events, managerLog } = instance;
+    fs.rmSync(installed(serverDir));
+    runner.connect();
+    expect(managerLog()).toContain('Server is not installed. Install it with "Install and start" in the UI.');
+    expect(controller.status()).toMatchObject({ state: 'stopped', busy: false, installed: false });
+    expect(updates).toEqual([]);
+
+    // The Start button installs it, with the mods, and starts it.
+    await controller.start();
+    expect(updates).toEqual([{ game: true, modIds: ['1', '2'] }]);
+    expect(controller.status()).toMatchObject({ state: 'starting', installed: true });
+    expect(events).toEqual(['started: Server started']);
+    await controller.stop();
+  });
+
+  it('checks the config only while its files are at rest: not before the install and not during an operation', async () => {
+    const findings: Finding[] = [{ severity: 'warning', message: 'Something to look at' }];
+    const { controller, runner, serverDir } = setup({ findings });
+    runner.connect();
+    expect(controller.configCheck()).toEqual({ state: 'checked', findings });
+
+    let during: ConfigCheck | undefined;
+    await controller.whileStopped('Restoring backup', async () => void (during = controller.configCheck()));
+    expect(during).toEqual({ state: 'busy' });
+    expect(controller.configCheck()).toEqual({ state: 'checked', findings });
+
+    fs.rmSync(path.join(serverDir, 'DayZServer'));
+    expect(controller.configCheck()).toEqual({ state: 'not-installed' });
   });
 
   it('takes over a running server on boot and supervises it', async () => {

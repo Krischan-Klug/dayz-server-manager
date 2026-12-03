@@ -70,6 +70,7 @@ function manager(envPassword = '', secureCookies = false, allowPrivateHooks = tr
     state: 'stopped',
     restartNotes: 0,
     markRestartNeeded: () => server.restartNotes++,
+    configCheck: () => ({ state: 'not-installed' }),
     /** RCon as the player routes see it: connected */
     status: () => ({ state: 'running' as const, rconConnected: true }),
     /** Answers `players` with one player in slot 0, `bans` with one ban of each kind */
@@ -262,7 +263,8 @@ describe('first-run setup', () => {
     const done = await call('POST', '/api/setup', { ...setup, owner: { name: 'Boss', password: 'owner-pass-1' } });
     expect(done).toMatchObject({ status: 200, body: { user: { name: 'boss', role: 'owner', builtIn: false } } });
     expect(done.cookie).toMatch(/^dzm_session=/);
-    expect(actions).toEqual(['start']);
+    // The setup only saves: installing and starting is the Start button's.
+    expect(actions).toEqual([]);
     expect(events).toEqual(['changed: Setup done: owner boss added, Steam account set, admin password set, server settings saved (by boss)']);
     expect(users.list()).toMatchObject([{ name: 'boss', role: 'owner' }]);
     expect(store.load().instance).toMatchObject({ name: 'Wizard Server', maxPlayers: 40 });

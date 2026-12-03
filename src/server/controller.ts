@@ -12,7 +12,7 @@ import { pruneLogs } from '../logfiles.js';
 import type { LogBus } from '../logs.js';
 import type { PlayerTracker } from '../players/tracker.js';
 import { messageOf, plural } from '../shared/format.js';
-import type { Finding, ServerState, Status } from '../shared/types.js';
+import type { ConfigCheck, Finding, ServerState, Status } from '../shared/types.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 import { launchArgs, writeBattlEyeCfg, writeServerCfg } from './cfg.js';
 import type { GameExit, Runner, RunnerStatus, StopSignal } from './runner.js';
@@ -245,6 +245,13 @@ export class ServerController implements Downtime {
     };
   }
 
+  /** The config check of the files as they are now, once they are at rest. */
+  configCheck(): ConfigCheck {
+    if (!this.installed) return { state: 'not-installed' };
+    if (this.isBusy) return { state: 'busy' };
+    return { state: 'checked', findings: this.options.checkContent() };
+  }
+
   /**
    * Notes a change that only the next start applies: content, config files, economy files and the
    * settings written into serverDZ.cfg. A server that is down picks it up anyway.
@@ -379,14 +386,14 @@ export class ServerController implements Downtime {
     if (!status.running) this.autoStart();
   }
 
-  /** Starts on boot when it can work: either the server is installed or Steam can install it. */
+  /** Starts an installed server on boot. The first install is a download of several gigabytes that someone asks for. */
   private autoStart(): void {
     try {
-      if (this.options.store.load().instance.autoStart && (this.installed || this.options.steam.configured)) {
+      if (!this.installed) {
+        this.log('Server is not installed. Install it with "Install and start" in the UI.');
+      } else if (this.options.store.load().instance.autoStart) {
         this.wanted = true;
         this.startUnattended();
-      } else if (!this.installed) {
-        this.log('Server is not installed. Add a Steam account in the UI to install it.');
       }
     } catch (error) {
       this.log(`Invalid config: ${messageOf(error)}`);

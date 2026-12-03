@@ -27,7 +27,9 @@ Every start, whether from Start, a planned restart or crash recovery, runs these
    again, see [Log files](#log-files).
 2. Install or update the server and the mods through SteamCMD, as the [update](#updates) settings
    say. A missing server and missing mods are always downloaded. During a game update the mission
-   folder is set aside, see [Config files](mods-and-config.md#config-files).
+   folder is set aside, see [Config files](mods-and-config.md#config-files). The very first
+   install only happens on a start someone asks for (**Install and start**): on its own, the
+   manager starts an installed server only.
 3. Mirror each mod into the server folder as `@<folder name>` with every path in lowercase (the
    Linux server cannot resolve mixed-case mod files), copy its `.bikey` files to `keys/`, and
    remove `@` folders of mods no longer in the list.

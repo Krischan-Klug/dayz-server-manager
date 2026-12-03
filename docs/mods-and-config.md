@@ -45,8 +45,8 @@ Without a key, add required mods by hand.
   does not stop the server or the schedule: they go on with the file's last valid version, and the
   manager log says so once. The Config pages name the problem until the file is fixed, and a save
   based on the version they showed before is refused.
-- Name, max players, join password and **Start automatically** (start the server when the manager
-  comes up and finds it stopped) belong to the instance, not the content, see
+- Name, max players, join password and **Start automatically** (start the installed server when the
+  manager comes up and finds it stopped) belong to the instance, not the content, see
   [Architecture](architecture.md#instance-and-content).
 
 ## Config files
@@ -118,11 +118,14 @@ those out, and the comparison treats them as left out on purpose.
 ## Config check
 
 The config check reads the config files as the server will run with them and reports; it never
-changes a file and never stops a start. It runs after every start (its result also goes to the
-manager log) and on request from the Activity card. It reports:
+changes a file and never stops a start. It runs at every start (its result also goes to the
+manager log) and on request from the Activity card. Its findings only say something about files
+at rest: while the server is not installed, or an operation runs (a start with its updates, a
+backup, restore, wipe or import), the card shows that instead of findings, and checks again once
+the operation is done. It reports:
 
 - XML and JSON that is not well-formed, in the mission and in `profiles/`.
-- A missing mission folder or `cfgeconomycore.xml`.
+- A missing mission folder, or a mission without `cfgeconomycore.xml`.
 - Registered economy files that do not exist in exactly that spelling (Linux is case-sensitive),
   or whose content does not match the type they are registered as.
 - Loot types defined more than once; the game uses the definition it loads last.

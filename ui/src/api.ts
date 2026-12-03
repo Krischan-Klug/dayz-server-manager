@@ -5,13 +5,13 @@ import type {
   Backup,
   Ban,
   BanRequest,
+  ConfigCheck,
   ConfigFile,
   ConfigPackage,
   ConfigState,
   ContentSave,
   EconomyOverview,
   FileComparison,
-  Finding,
   InstanceSave,
   KickRequest,
   KnownPlayer,
@@ -194,7 +194,7 @@ export const api = {
   moveEconomyFolder: (from: string, modId: string | null) =>
     request<{ folder: string; count: number }>('POST', '/economy/folders/move', { from, modId }),
   addVanilla: () => request<{ file: string; count: number }>('POST', '/economy/vanilla'),
-  checks: () => request<Finding[]>('GET', '/checks'),
+  checks: () => request<ConfigCheck>('GET', '/checks'),
   /** A crash report as Markdown */
   crash: (name: string) => text(`/crashes/${name}`),
   crashUrl: (name: string) => `/api/crashes/${name}/download`,
