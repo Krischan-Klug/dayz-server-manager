@@ -111,6 +111,15 @@ describe('runner', () => {
     if (process.platform !== 'win32') expect(fs.statSync(path.join(root, 'runner-token')).mode & 0o777).toBe(0o600);
   });
 
+  it('answers the health check without the token, and nothing else', async () => {
+    const { base } = await setup();
+    const health = await fetch(`${base}/health`);
+    expect(health.status).toBe(200);
+    expect(await health.json()).toEqual({ ok: true });
+    expect((await fetch(`${base}/health`, { method: 'POST' })).status).toBe(401);
+    expect((await fetch(`${base}/healthy`)).status).toBe(401);
+  });
+
   it('starts, reports, stops and records the exit', async () => {
     const { call, collect } = await setup();
     expect((await call('GET', '/status')).body).toEqual({ running: false, pid: null, startedAt: null, exit: null, stopping: false });

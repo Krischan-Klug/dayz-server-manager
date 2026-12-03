@@ -16,6 +16,9 @@
  *                             of one core over the last 5 s, memory resident bytes, both null while
  *                             no game runs; memoryTotal is the container's memory limit, else the
  *                             machine's memory.
+ * Without the token:
+ *   GET  /health              { ok: true } while the runner answers, whether or not a game runs:
+ *                             for the container health check.
  *
  * On SIGTERM it announces `stopping` and gives the manager a minute to shut the game down cleanly,
  * then sends SIGTERM, SIGKILL only once the game still runs 10.5 minutes after the stop began, and exits.
@@ -273,10 +276,13 @@ export function createRunner({ dataDir = DATA_DIR, launch, graceMs = GRACE_MS, k
 
   /** @param {http.IncomingMessage} request @param {http.ServerResponse} response */
   async function handle(request, response) {
+    const url = new URL(request.url ?? '/', 'http://runner');
+    // The health check of the image has no token and learns nothing but that the runner answers.
+    if (request.method === 'GET' && url.pathname === '/health') return reply(response, 200, { ok: true });
+
     const auth = Buffer.from(request.headers.authorization ?? '');
     if (auth.length !== token.length || !timingSafeEqual(auth, token)) throw new RequestError(401, 'Unauthorized');
 
-    const url = new URL(request.url ?? '/', 'http://runner');
     switch (`${request.method} ${url.pathname}`) {
       case 'GET /status':
         return reply(response, 200, status());

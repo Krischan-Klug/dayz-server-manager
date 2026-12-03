@@ -26,4 +26,8 @@ USER node
 # Shared with the manager: installation, content and the runner token.
 VOLUME /data
 EXPOSE 8090
+# Healthy means the runner answers. A stopped game is a normal state (backup, update), not a failure.
+# With Node, because the image has no curl.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:8090/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 CMD ["node", "runner.mjs"]

@@ -50,7 +50,9 @@ containers with a shorter timeout of its own cuts that short.
 - The live log is a Server-Sent Events stream (`/api/logs/live`). The manager sends
   `X-Accel-Buffering: no` and a heartbeat every 25 seconds; a proxy that buffers responses or
   closes idle connections sooner must be configured for it.
-- The `manager` image has a health check on `GET /api/health`.
+- Both images have a health check: the manager's asks `GET /api/health`, the runner's its own
+  `GET /health`. Healthy means that the manager or the runner answers, not that the game runs: a
+  stopped game is a normal state.
 
 ## Security
 

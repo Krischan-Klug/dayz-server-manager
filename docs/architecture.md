@@ -12,7 +12,8 @@ instance and live in its volume.
 | `server` | The runner (`runner/runner.mjs`): a small script whose only job is to own the `DayZServer` process. It publishes the game ports. |
 
 The manager starts and stops the game through the runner's HTTP API on port 8090. It is reachable
-only inside the compose network and authenticated with a token both sides keep in the data volume.
+only inside the compose network and authenticated with a token both sides keep in the data volume;
+only `GET /health`, which the image's health check asks, needs none and tells nothing else.
 The runner streams the game's output to the manager and reports the game's CPU load (sampled every
 5 seconds from `/proc`), its resident memory, the container's memory limit and the CPU count. RCon
 goes from the manager to the `server` container directly and is never published; it listens on the
