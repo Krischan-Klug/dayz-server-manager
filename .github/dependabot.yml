@@ -1,5 +1,5 @@
 # Weekly pull requests for new versions: npm packages, the Node base images of both Dockerfiles
-# and the GitHub Actions of the CI workflow.
+# and the GitHub Actions of the CI workflow. Node itself only within its major version.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -9,10 +9,19 @@ updates:
     groups:
       npm:
         patterns: ["*"]
+    ignore:
+      # The Node types follow the Node version of the images.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker
     directories: [/, /runner]
     schedule:
       interval: weekly
+    ignore:
+      # A new Node major is a decision (only even versions get long-term support) and changes both
+      # images, the CI workflow, `engines` and the Node types together.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
