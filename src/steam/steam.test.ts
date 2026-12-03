@@ -67,7 +67,11 @@ describe('KeyValues', () => {
 
 describe('SteamCmd', () => {
 
-  function steam(serverDir: string, answer: (args: string[]) => string | Promise<string>, credentials = { username: 'user', password: 'pass' }) {
+  function steam(
+    serverDir: string,
+    answer: (args: string[], signal?: AbortSignal) => string | Promise<string>,
+    credentials = { username: 'user', password: 'pass' },
+  ) {
     const runs: string[][] = [];
     /** The runs made while the mission was kept */
     const kept: string[][] = [];
@@ -87,10 +91,10 @@ describe('SteamCmd', () => {
             keeping = false;
           }
         },
-        exec: async (args) => {
+        exec: async (args, signal) => {
           runs.push(args);
           if (keeping) kept.push(args);
-          return answer(args);
+          return answer(args, signal);
         },
       },
       log,
@@ -122,18 +126,6 @@ describe('SteamCmd', () => {
 
     await expect(cmd.latestBuild()).resolves.toBe('26900000');
     expect(runs[0]).toEqual(['@NoPromptForPassword 1', 'login anonymous', 'app_info_update 1', 'app_info_print 223350', 'quit']);
-  });
-
-  it('tells whether anything in a downloaded mod changed after a time', () => {
-    const serverDir = tempDir();
-    const { cmd } = steam(serverDir, () => '');
-    const hour = 60 * 60_000;
-    expect(cmd.modChangedSince('7', new Date(Date.now() - hour))).toBe(false);
-
-    fs.mkdirSync(path.join(cmd.modDir('7'), 'addons'), { recursive: true });
-    fs.writeFileSync(path.join(cmd.modDir('7'), 'addons', 'a.pbo'), 'x');
-    expect(cmd.modChangedSince('7', new Date(Date.now() - hour))).toBe(true);
-    expect(cmd.modChangedSince('7', new Date(Date.now() + hour))).toBe(false);
   });
 
   it('sets the mission aside only once a queued game update really runs', async () => {
@@ -175,7 +167,7 @@ describe('SteamCmd', () => {
     expect(runs).toEqual([]);
 
     const steps: SteamEvent[] = [];
-    await cmd.update({ game: false, modIds: ['7'] }, (step) => steps.push(step));
+    await cmd.update({ game: false, modIds: ['7'] }, { progress: (step) => steps.push(step) });
     expect(runs).toHaveLength(2);
     expect(runs.some((script) => script.includes('app_update 223350'))).toBe(false);
     expect(kept).toHaveLength(1);
@@ -200,6 +192,26 @@ describe('SteamCmd', () => {
     });
     await Promise.all([cmd.latestBuild(), cmd.latestBuild(), cmd.latestBuild()]);
     expect(most).toBe(1);
+  });
+
+  it('ends an aborted update without another attempt, never starts one aborted while it waits, and runs the next after it', async () => {
+    const serverDir = tempDir();
+    installGame(serverDir, '1');
+    /** A download that goes on until it is aborted, like the SteamCMD process. */
+    const { cmd, runs } = steam(serverDir, (script, signal) =>
+      script.includes('login anonymous') ? APP_INFO : new Promise((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason))),
+    );
+    const stop = new AbortController();
+    const running = cmd.update({ game: false, modIds: ['7'] }, { signal: stop.signal });
+    const waiting = cmd.update({ game: false, modIds: ['8'] }, { signal: stop.signal });
+    const next = cmd.latestBuild();
+    await vi.waitFor(() => expect(runs).toHaveLength(1));
+
+    stop.abort(new Error('taken over'));
+    await expect(running).rejects.toThrow('taken over');
+    await expect(waiting).rejects.toThrow('taken over');
+    await expect(next).resolves.toBe('26900000');
+    expect(runs.map((script) => script.at(-2))).toEqual(['workshop_download_item 221100 7', 'app_info_print 223350']);
   });
 
   it('checks a login without downloading and reports what Steam says', async () => {
@@ -261,6 +273,28 @@ describe('runProcess', () => {
     await expect(runProcess(process.execPath, node('setInterval(() => {}, 1000)'), options)).rejects.toThrow('silent too long');
     const talking = "let n = 0; const t = setInterval(() => { console.log('tick ' + n); if (++n === 6) clearInterval(t); }, 100)";
     await expect(runProcess(process.execPath, node(talking), options)).resolves.toBe('tick 0\ntick 1\ntick 2\ntick 3\ntick 4\ntick 5');
+  });
+
+  it('ends an aborted process and rejects with the reason, and does not start one aborted before', async () => {
+    const stop = new AbortController();
+    const started = runProcess(process.execPath, node("console.log('up'); setInterval(() => {}, 1000)"), {
+      ...options,
+      idleMs: 60_000,
+      signal: stop.signal,
+      onLine: () => stop.abort(new Error('taken over')),
+    });
+    await expect(started).rejects.toThrow('taken over');
+    await expect(runProcess(process.execPath, node("console.log('never')"), { ...options, signal: stop.signal })).rejects.toThrow('taken over');
+  });
+
+  // steamcmd.sh runs the SteamCMD binary as a child, like this script its `sleep`. Ending only the
+  // script would leave the child running and the output open, so the run would never settle.
+  it.skipIf(process.platform === 'win32')('ends a process with everything it started, when it stays silent and when it is aborted', async () => {
+    const script = ['-c', 'echo up; sleep 600; echo done'];
+    await expect(runProcess('sh', script, options)).rejects.toThrow('silent too long');
+    const stop = new AbortController();
+    const aborted = runProcess('sh', script, { ...options, idleMs: 60_000, signal: stop.signal, onLine: () => stop.abort(new Error('taken over')) });
+    await expect(aborted).rejects.toThrow('taken over');
   });
 
   it('rejects on a non-zero exit code when asked to check it', async () => {

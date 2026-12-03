@@ -8,7 +8,7 @@ import { fileKind, parseCeFolders, writeCeFolders } from './core.js';
 import { Economy } from './economy.js';
 import { blocks, rootElement, withoutComments } from './xml.js';
 
-const { at, put, exists } = testFolder();
+const { at, put, text, exists } = testFolder();
 let files: ConfigFiles;
 let content: ContentConfig;
 const mission = 'empty.test';
@@ -138,6 +138,35 @@ describe('Economy', () => {
     put(`install/mpmissions/${mission}/mods/x/Loose.xml`, types('Mine'));
     expect(() => economy().addFile('1', 'loose.xml', types('Truck'))).toThrow('already exists');
     expect(files.text(`mpmissions/${mission}/mods/x/Loose.xml`)).toBe(types('Mine'));
+  });
+
+  it('refuses every change before its first write while cfgeconomycore.xml has a block it cannot write back', () => {
+    const core = `install/mpmissions/${mission}/cfgeconomycore.xml`;
+    content.mods = [{ id: '1', name: 'guns' }];
+    put('workshop/1/types.xml', types('Rifle'));
+    put('install/mpmissions/dayzOffline.chernarusplus/db/types.xml', types('NewGun'));
+    // A comment in the block: writing the block again would drop it.
+    const commented = CORE.replace('<ce folder="extra">', '<ce folder="extra"><!-- cars -->');
+    put(core, commented);
+    const before = files.list();
+
+    const adds = [
+      () => economy().addFile(null, 'loot.xml', types('Stone')),
+      () => economy().addShipped('1', 'types.xml'),
+      () => economy().addMissingVanilla(),
+    ];
+    const changes = [...adds, () => economy().removeFile('extra', 'Cars.xml'), () => economy().moveFolder('extra', null)];
+    for (const change of changes) expect(failure(change)).toMatchObject({ status: 409, message: expect.stringContaining('cannot keep') });
+    expect(files.list()).toEqual(before);
+    expect(text(core)).toBe(commented);
+
+    // Once the block is fixed, no file left behind stands in the way of the same additions.
+    put(core, CORE);
+    for (const add of adds) add();
+    expect(economy().overview()).toMatchObject({
+      mods: [{ files: [{ name: 'types.xml' }] }],
+      misc: { files: [{ name: 'loot.xml' }, { name: expect.stringMatching(/^vanilla_types_/) }] },
+    });
   });
 
   it('reads a shipped file again only once it changed', () => {

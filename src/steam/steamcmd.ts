@@ -13,8 +13,11 @@ const GAME_APP = '221100';
 const TARBALL = 'https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz';
 const MOD_ATTEMPTS = 3;
 
+/** Process groups are how a run is ended with everything it started. Windows, where only the tests run, has none. */
+const GROUPS = process.platform !== 'win32';
+
 /**
- * How long each kind of run may stay silent before it is killed. A login waits silently at a
+ * How long each kind of run may stay silent before it is ended. A login waits silently at a
  * Steam Guard prompt; a Workshop download prints nothing until the item is complete.
  */
 const IDLE_MS = {
@@ -51,8 +54,8 @@ interface SteamOptions {
   credentials: () => SteamCredentials;
   /** Runs a game install or update so that it cannot replace the current mission folder */
   keepMission: <T>(task: () => Promise<T>) => Promise<T>;
-  /** Replaces the SteamCMD process, for tests: gets the script lines, resolves with the output. */
-  exec?: (script: string[]) => Promise<string>;
+  /** Replaces the SteamCMD process, for tests: gets the script lines and the run's abort signal, resolves with the output. */
+  exec?: (script: string[], signal?: AbortSignal) => Promise<string>;
 }
 
 /** The problem SteamCMD reports in its output, null when there is none. */
@@ -83,6 +86,16 @@ export interface UpdateRequest {
   modIds: string[];
 }
 
+export interface UpdateOptions {
+  /** Hears where the run is: each step SteamCMD reports, and each further attempt */
+  progress?: (event: SteamEvent) => void;
+  /**
+   * Ends the update when aborted: the SteamCMD run in progress is ended, none follows, and the
+   * update rejects with the signal's reason. SteamCMD resumes a partial download on its next run.
+   */
+  signal?: AbortSignal;
+}
+
 /** The latest public build of the server in `app_info_print` output. */
 export function parseLatestBuild(output: string): string {
   const app = readBlock(output, SERVER_APP) ?? undefined;
@@ -94,25 +107,52 @@ export function parseLatestBuild(output: string): string {
 interface ProcessOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
-  /** Killed and rejected with `idleMessage` after this long without any output */
+  /** Ended and rejected with `idleMessage` after this long without any output */
   idleMs: number;
   idleMessage: string;
+  /** Ended and rejected with the signal's reason when aborted */
+  signal?: AbortSignal;
   /** Hears every line of output, without colour codes */
   onLine?: (line: string) => void;
   /** Rejects on a non-zero exit code */
   check?: boolean;
 }
 
-/** Runs a command and resolves with its output lines. A process that falls silent for `idleMs` is killed. */
+/**
+ * Runs a command and resolves with its output lines. A process that falls silent for `idleMs`, or
+ * whose `signal` is aborted, is ended, the one way for both: with everything it started. The
+ * command runs in a process group of its own and the whole group is killed, since `steamcmd.sh`
+ * runs the SteamCMD binary as a child that would outlive the script, hold the output open and
+ * overlap with the next run. The promise settles only once the output is closed, which is once
+ * nothing of the run is left.
+ */
 export function runProcess(command: string, args: string[], options: ProcessOptions): Promise<string> {
   return new Promise((resolve, reject) => {
+    const { signal } = options;
+    if (signal?.aborted) {
+      reject(signal.reason);
+      return;
+    }
     const lines: string[] = [];
-    const child = spawn(command, args, { cwd: options.cwd, env: options.env, stdio: ['ignore', 'pipe', 'pipe'] });
-    let idle = false;
-    const timer = setTimeout(() => {
-      idle = true;
-      child.kill('SIGKILL');
-    }, options.idleMs);
+    const child = spawn(command, args, { cwd: options.cwd, env: options.env, stdio: ['ignore', 'pipe', 'pipe'], detached: GROUPS });
+    /** Why the run was ended, once it was */
+    let ended: { reason: unknown } | undefined;
+    const end = (reason: unknown) => {
+      ended ??= { reason };
+      try {
+        if (GROUPS && child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
+        else child.kill('SIGKILL');
+      } catch {
+        // Nothing of it is left to end.
+      }
+    };
+    const abort = () => end(signal?.reason);
+    const timer = setTimeout(() => end(new Error(options.idleMessage)), options.idleMs);
+    const settled = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+    };
+    signal?.addEventListener('abort', abort);
     for (const stream of [child.stdout, child.stderr]) {
       stream.on('data', () => timer.refresh());
       readline.createInterface({ input: stream }).on('line', (raw) => {
@@ -122,24 +162,23 @@ export function runProcess(command: string, args: string[], options: ProcessOpti
       });
     }
     child.once('error', (error) => {
-      clearTimeout(timer);
+      settled();
       reject(error);
     });
     child.once('close', (code) => {
-      clearTimeout(timer);
-      if (idle) reject(new Error(options.idleMessage));
+      settled();
+      if (ended) reject(ended.reason);
       else if (options.check && code !== 0) reject(new Error(`${path.basename(command)} failed (exit code ${code}): ${lines.at(-1) ?? 'no output'}`));
       else resolve(lines.join('\n'));
     });
   });
 }
 
-interface RunOptions {
+interface RunOptions extends UpdateOptions {
   idleMs: number;
   idleMessage?: string;
   logged?: boolean;
   keepMission?: boolean;
-  progress?: (event: SteamEvent) => void;
 }
 
 /** Both parts of SteamCMD are there: the script and the binary it runs. */
@@ -218,18 +257,6 @@ export class SteamCmd {
     return installed;
   }
 
-  /**
-   * Whether anything in a downloaded Workshop item, a file or a folder, changed after `since`.
-   * SteamCMD replaces a changed file with a new one instead of rewriting it, so a version downloaded
-   * after the game started shows up here, while the game keeps running the files it linked.
-   */
-  modChangedSince(id: string, since: Date): boolean {
-    const dir = this.modDir(id);
-    const changed = (file: string) => (fs.lstatSync(file, { throwIfNoEntry: false })?.ctimeMs ?? 0) > since.getTime();
-    if (!fs.existsSync(dir)) return false;
-    return changed(dir) || fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).some((entry) => changed(path.join(dir, entry)));
-  }
-
   /** The latest public build of the server, asked anonymously. */
   async latestBuild(): Promise<string> {
     const output = await this.run([['login', 'anonymous'], ['app_info_update', '1'], ['app_info_print', SERVER_APP], ['quit']], {
@@ -261,9 +288,9 @@ export class SteamCmd {
 
   /**
    * Brings the server (when asked or missing) and the given Workshop items up to date in one Steam
-   * session. `progress` hears where the run is: each step SteamCMD reports, and each further attempt.
+   * session.
    */
-  async update(request: UpdateRequest, progress?: (event: SteamEvent) => void): Promise<void> {
+  async update(request: UpdateRequest, { progress, signal }: UpdateOptions = {}): Promise<void> {
     const game = request.game || this.installedBuild() === null;
     if (!game && request.modIds.length === 0) return;
     if (!this.configured) throw new Error('No Steam account is set. Add one under Config → Accounts.');
@@ -279,7 +306,7 @@ export class SteamCmd {
         ...pending.map((id) => ['workshop_download_item', GAME_APP, id]),
         ['quit'],
       ];
-      const output = await this.run(commands, { idleMs: IDLE_MS.download, keepMission: withGame, progress });
+      const output = await this.run(commands, { idleMs: IDLE_MS.download, keepMission: withGame, progress, signal });
 
       const failure = failureOf(output);
       if (failure) throw new Error(failure);
@@ -314,9 +341,10 @@ export class SteamCmd {
    * Runs SteamCMD with these commands once all earlier runs are done. The output streams into the
    * log when `logged`; `progress` hears the steps in it either way, never the lines. SteamCMD never
    * prompts: it fails instead, e.g. at a Steam Guard code. With `keepMission`, the mission folder is
-   * set aside only while this run itself goes, not while it waits for the runs before it.
+   * set aside only while this run itself goes, not while it waits for the runs before it. A run
+   * whose `signal` is aborted while it waits never starts.
    */
-  private run(commands: string[][], { idleMs, idleMessage, logged = true, keepMission = false, progress }: RunOptions): Promise<string> {
+  private run(commands: string[][], { idleMs, idleMessage, logged = true, keepMission = false, progress, signal }: RunOptions): Promise<string> {
     const execute = async () => {
       const script = ['@NoPromptForPassword 1', ...commands.map(scriptLine)];
       const log = (line: string) => this.log.push('steam', line);
@@ -326,7 +354,7 @@ export class SteamCmd {
         if (step) progress(step);
       };
       if (this.options.exec) {
-        const output = await this.options.exec(script);
+        const output = await this.options.exec(script, signal);
         output.split('\n').forEach(onLine);
         return output;
       }
@@ -348,13 +376,17 @@ export class SteamCmd {
           idleMessage:
             idleMessage ??
             `SteamCMD gave no output for ${idleMs / 60_000} minutes and was stopped. Steam may be unreachable, or the account waits for a Steam Guard code.`,
+          signal,
           onLine,
         });
       } finally {
         fs.rmSync(temp, { recursive: true, force: true });
       }
     };
-    const task = () => (keepMission ? this.options.keepMission(execute) : execute());
+    const task = () => {
+      signal?.throwIfAborted();
+      return keepMission ? this.options.keepMission(execute) : execute();
+    };
     const result = this.queue.then(task, task);
     this.queue = result.catch(() => {});
     return result;

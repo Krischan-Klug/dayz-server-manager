@@ -211,9 +211,23 @@ describe('Packages', () => {
   });
 
   it('refuses a package whose content.yaml a save would refuse', async () => {
-    put('content/content.yaml', 'mission: m\nmods: [{ id: "1", name: a }, { id: "2", name: a }]');
-    const { name } = await packages().create('export');
-    await expect(packages().stage(packages().fileOf(name))).rejects.toThrow('Not a valid config package: content.yaml is not valid: mods: Two mods have the folder name a');
+    put('content/content.yaml', 'mission: m');
+    const { manifest } = await packages().create('export');
+    // A package put together by hand: no instance loads such a content.yaml, so none exports it.
+    const stageWith = async (content: string) => {
+      put('edited/manifest.json', JSON.stringify(manifest));
+      put('edited/content.yaml', content);
+      await tar('-czf', at('edited.tar.gz'), ['-C', at('edited'), 'manifest.json', 'content.yaml']);
+      return packages().stage(at('edited.tar.gz'));
+    };
+    await expect(stageWith('mission: m\nmods: [{ id: "1", name: a }, { id: "2", name: a }]')).rejects.toThrow(
+      'Not a valid config package: content.yaml is not valid: mods: Two mods have the folder name a',
+    );
+    await expect(stageWith('mission: m\nsettings: { hostname: x }')).rejects.toThrow('content.yaml is not valid: settings: hostname is written by the manager');
+    await expect(stageWith('mission: "../m"')).rejects.toThrow('Not a valid config package: content.yaml is not valid: mission: ');
+    expect(packages().preview()).toBeNull();
+    // Keys this version does not know are no reason to refuse.
+    expect((await stageWith('mission: m\nfuture: 1\nmods: [{ id: "1", name: a, future: 1 }]')).mods.added).toEqual([{ id: '1', name: 'a', title: 'a' }]);
   });
 
   it('prunes only the before-import packages; packages a person made stay until deleted', async () => {

@@ -12,9 +12,10 @@ import type { ConfigCheck, Finding } from '../shared/types.js';
 import type { SteamEvent } from '../steam/progress.js';
 import type { UpdateRequest } from '../steam/steamcmd.js';
 import { tempDir } from '../testing.js';
+import { UpdateWatcher } from '../maintenance/updates.js';
 import { ServerController, type ServerSteam, type UpdatePolicy } from './controller.js';
 import type { GameExit, Runner, RunnerListener, RunnerStats, RunnerStatus, StopSignal } from './runner.js';
-import { installMods } from './mods.js';
+import { installMods, mirrorOf } from './mods.js';
 import { decodePacket, encodePacket, parsePlayers, RconClient } from './rcon.js';
 
 
@@ -113,7 +114,123 @@ describe('installMods', () => {
     expect(fs.readdirSync(path.join(serverDir, '@sahrani/addons'))).toEqual(['world.pbo']);
     expect(fs.existsSync(path.join(serverDir, '@old'))).toBe(false);
     expect(fs.readdirSync(path.join(serverDir, 'keys')).map((key) => key.toLowerCase()).sort()).toEqual(['author.bikey', 'dayz.bikey']);
-    expect(() => installMods([{ id: '2', name: 'missing' }], (id) => path.join(root, 'ws', id), serverDir)).toThrow();
+  });
+
+  it('refuses a mod that is not downloaded before it mirrors any other', () => {
+    const root = tempDir();
+    const serverDir = path.join(root, 'server');
+    const modDir = (id: string) => path.join(root, 'ws', id);
+    const here = { id: '1', name: 'here' };
+    fs.mkdirSync(modDir('1'), { recursive: true });
+    fs.writeFileSync(path.join(modDir('1'), 'meta.cpp'), 'meta');
+    installMods([here], modDir, serverDir);
+    // The next version of the first mod, and a second mod whose download failed.
+    fs.rmSync(path.join(modDir('1'), 'meta.cpp'));
+    fs.writeFileSync(path.join(modDir('1'), 'meta.cpp'), 'meta, the next version');
+
+    expect(() => installMods([here, { id: '2', name: 'absent' }], modDir, serverDir)).toThrow('Mod absent (2) has not been downloaded');
+    // Still to be mirrored, so the start that does it is the one that tells of the update.
+    expect(mirrorOf(here, modDir('1'), serverDir)).toBe('outdated');
+  });
+
+  it.skipIf(process.platform === 'win32')('mirrors one of two files that differ only in case, and leaves both downloads as they are', () => {
+    const root = tempDir();
+    const serverDir = path.join(root, 'server');
+    const source = path.join(root, 'ws/1');
+    const mod = { id: '1', name: 'here' };
+    fs.mkdirSync(source, { recursive: true });
+    fs.writeFileSync(path.join(source, 'Meta.cpp'), 'first');
+    fs.writeFileSync(path.join(source, 'meta.cpp'), 'second');
+
+    installMods([mod], () => source, serverDir);
+    expect(fs.readdirSync(path.join(serverDir, '@here'))).toEqual(['meta.cpp']);
+    expect(fs.readFileSync(path.join(serverDir, '@here/meta.cpp'), 'utf8')).toBe('first');
+    expect(fs.readFileSync(path.join(source, 'Meta.cpp'), 'utf8')).toBe('first');
+    expect(fs.readFileSync(path.join(source, 'meta.cpp'), 'utf8')).toBe('second');
+    expect(mirrorOf(mod, source, serverDir)).toBe('current');
+  });
+});
+
+describe('mirrorOf', () => {
+  const MOD = { id: '1', name: 'sahrani' };
+
+  /** A downloaded mod with two files, a server folder and what a test does to them. */
+  function workshop() {
+    const root = tempDir();
+    const serverDir = path.join(root, 'server');
+    const source = path.join(root, 'ws/1');
+    const twin = (file: string) => path.join(serverDir, '@sahrani', file);
+    /** What SteamCMD does with a changed file: a new file in its place, never the old one rewritten. */
+    const replace = (file: string, content: string) => {
+      fs.rmSync(path.join(source, file), { force: true });
+      fs.mkdirSync(path.dirname(path.join(source, file)), { recursive: true });
+      fs.writeFileSync(path.join(source, file), content);
+    };
+    replace('Addons/World.PBO', 'world');
+    replace('meta.cpp', 'meta');
+    return {
+      source,
+      twin,
+      replace,
+      mirror: () => installMods([MOD], () => source, serverDir),
+      mirrorOf: () => mirrorOf(MOD, source, serverDir),
+    };
+  }
+
+  it('is missing before the first mirroring, current after it, and outdated once a file of the download is replaced, added or removed', () => {
+    const { source, replace, mirror, mirrorOf } = workshop();
+    expect(mirrorOf()).toBe('missing');
+    mirror();
+    expect(mirrorOf()).toBe('current');
+
+    replace('Addons/World.PBO', 'world, the next version');
+    expect(mirrorOf()).toBe('outdated');
+    mirror();
+    expect(mirrorOf()).toBe('current');
+
+    replace('Addons/New.pbo', 'new');
+    expect(mirrorOf()).toBe('outdated');
+    mirror();
+    fs.rmSync(path.join(source, 'meta.cpp'));
+    expect(mirrorOf()).toBe('outdated');
+    mirror();
+    expect(mirrorOf()).toBe('current');
+  });
+
+  it('is outdated with a file the download does not have, or without the download, and current for a download without files', () => {
+    const { source, twin, mirror, mirrorOf } = workshop();
+    mirror();
+    fs.writeFileSync(twin('addons/left.pbo'), 'left');
+    expect(mirrorOf()).toBe('outdated');
+    mirror();
+    expect(mirrorOf()).toBe('current');
+
+    fs.rmSync(source, { recursive: true });
+    expect(mirrorOf()).toBe('outdated');
+    fs.mkdirSync(source);
+    mirror();
+    expect(mirrorOf()).toBe('current');
+  });
+
+  it('knows a copy by its size and time where linking is impossible', () => {
+    const { source, twin, replace, mirror, mirrorOf } = workshop();
+    // Downloaded a while ago, so a copy made now only has the download's time when it was given it.
+    const earlier = new Date(Date.now() - 3_600_000);
+    for (const file of ['Addons/World.PBO', 'meta.cpp']) fs.utimesSync(path.join(source, file), earlier, earlier);
+    const link = vi.spyOn(fs, 'linkSync').mockImplementation(() => {
+      throw new Error('EPERM: operation not permitted, link');
+    });
+    try {
+      mirror();
+    } finally {
+      link.mockRestore();
+    }
+    expect(fs.statSync(twin('meta.cpp'), { bigint: true }).ino).not.toBe(fs.statSync(path.join(source, 'meta.cpp'), { bigint: true }).ino);
+    expect(mirrorOf()).toBe('current');
+
+    // Another file of the same size, written now.
+    replace('meta.cpp', 'atem');
+    expect(mirrorOf()).toBe('outdated');
   });
 });
 
@@ -219,23 +336,22 @@ describe('ServerController', () => {
     store.saveContent({ ...DEFAULT_CONTENT, mods: [{ id: '1', name: 'here' }, { id: '2', name: 'missing' }] });
     const modDir = (id: string) => path.join(root, 'ws', id);
     fs.mkdirSync(modDir('1'), { recursive: true });
+    // As after an earlier start: both mods are mirrored, without files. The download of the second is gone since.
+    for (const name of ['here', 'missing']) fs.mkdirSync(path.join(serverDir, `@${name}`));
 
     const updates: UpdateRequest[] = [];
     const events: string[] = [];
-    /** When a mod was last downloaded ahead of its restart */
-    const downloadedAt = new Map<string, number>();
     const steam: ServerSteam = {
       configured: true,
       modDir,
       installedBuild: () => '100',
-      installedMods: () => new Map(),
-      modChangedSince: (id, since) => (downloadedAt.get(id) ?? 0) > since.getTime(),
-      update: async (request, progress) => {
+      update: async (request, { progress } = {}) => {
         updates.push(request);
         await options.onUpdate?.(progress!);
         fs.mkdirSync(modDir('2'), { recursive: true });
       },
     };
+    let downloads = 0;
     const runner = new FakeRunner();
     const log = new LogBus(1500, () => {});
     const crashes: { startedAt: string; exit: GameExit }[] = [];
@@ -276,8 +392,15 @@ describe('ServerController', () => {
       events,
       crashes,
       managerLog: () => log.history().filter((entry) => entry.source === 'manager').map((entry) => entry.text),
+      modDir,
       rmMod: () => fs.rmSync(modDir('2'), { recursive: true }),
-      downloadAhead: (id: string) => downloadedAt.set(id, Date.now()),
+      /** What SteamCMD does when it downloads a version of a mod: a new file in the place of the one before. */
+      download: (id: string) => {
+        const file = path.join(modDir(id), 'addons', 'mod.pbo');
+        fs.rmSync(file, { force: true });
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, `version ${'+'.repeat(++downloads)}`);
+      },
       setAdminPassword: (value: string) => (adminPassword = value),
     };
   }
@@ -382,16 +505,68 @@ describe('ServerController', () => {
   });
 
   it('records a mod downloaded ahead as updated when the next start loads it, also for a server taken over', async () => {
-    const { controller, runner, events, downloadAhead } = setup({ updates: { game: false, mods: false } });
+    const { controller, runner, events, download } = setup({ updates: { game: false, mods: false } });
     runner.game = { pid: 42, startedAt: new Date(Date.now() - 5000).toISOString() };
     runner.connect();
-    downloadAhead('1');
+    download('1');
     await controller.restart({ backup: false });
     expect(events).toEqual(['updated: Mod updated: here']);
 
     // Loaded now: the next start has nothing new.
     await controller.restart({ backup: false });
     expect(events).toEqual(['updated: Mod updated: here']);
+    await controller.stop();
+  });
+
+  it('records a mod update once, also when the start that loads it fails after the mirroring and is retried', async () => {
+    const { controller, runner, events, download } = setup({ updates: { game: false, mods: false } });
+    runner.connect();
+    await controller.start();
+    download('1');
+    // The launch fails twice, each time after the mods were mirrored again.
+    runner.failStarts = 2;
+    await expect(controller.restart({ backup: false })).rejects.toThrow('Could not start the server');
+    await vi.waitFor(() => expect(events.at(-1)).toBe('started: Server started'));
+    expect(runner.starts).toHaveLength(4);
+    expect(events.filter((event) => event.startsWith('updated'))).toEqual(['updated: Mod updated: here']);
+    await controller.stop();
+  });
+
+  it('shows a mod downloaded while the game runs as downloaded and not loaded, until the next start loads it', async () => {
+    const { controller, runner, serverDir, modDir, download } = setup({ updates: { game: false, mods: false } });
+    const mods = [{ id: '1', name: 'here' }];
+    const versions = { installed: 1000, latest: 1000 };
+    const watcher = new UpdateWatcher({
+      steam: { installedBuild: () => '100', installedMods: () => new Map([['1', versions.installed], ['3', 1000]]), latestBuild: async () => '100' },
+      workshop: { details: async () => new Map([['1', { title: 'Here', timeUpdated: versions.latest }], ['3', { title: 'Added', timeUpdated: 1000 }]]) },
+      mods: () => mods,
+      downloadedAhead: (mod) => mirrorOf(mod, modDir(mod.id), serverDir) === 'outdated',
+      busy: () => controller.busy,
+      log: () => {},
+    });
+    const shown = async () => {
+      await watcher.check();
+      return watcher.state().mods;
+    };
+    download('1');
+    runner.connect();
+    await controller.start();
+    expect(await shown()).toMatchObject([{ available: false, downloaded: false }]);
+
+    versions.latest = 2000;
+    expect(await shown()).toMatchObject([{ available: true, downloaded: false }]);
+    // The download ahead, while the game runs the files it was started with.
+    download('1');
+    versions.installed = 2000;
+    expect(await shown()).toMatchObject([{ available: true, downloaded: true }]);
+
+    // A mod added to the list meanwhile is no update, also when its download is there already: it waits for the next start.
+    download('3');
+    mods.push({ id: '3', name: 'added' });
+    expect(await shown()).toMatchObject([{ available: true, downloaded: true }, { id: '3', available: false, downloaded: false }]);
+
+    await controller.restart({ backup: false });
+    expect(await shown()).toMatchObject([{ available: false, downloaded: false }, { available: false, downloaded: false }]);
     await controller.stop();
   });
 
@@ -543,7 +718,8 @@ describe('ServerController', () => {
     const installed = (serverDir: string) => path.join(serverDir, 'DayZServer');
     const instance = setup({ autoStart: true, onUpdate: () => fs.writeFileSync(installed(instance.serverDir), '') });
     const { controller, runner, serverDir, updates, events, managerLog } = instance;
-    fs.rmSync(installed(serverDir));
+    // Nothing was ever started here.
+    for (const entry of ['DayZServer', '@here', '@missing']) fs.rmSync(path.join(serverDir, entry), { recursive: true });
     runner.connect();
     expect(managerLog()).toContain('Server is not installed. Install it with "Install and start" in the UI.');
     expect(controller.status()).toMatchObject({ state: 'stopped', busy: false, installed: false });
@@ -553,8 +729,36 @@ describe('ServerController', () => {
     await controller.start();
     expect(updates).toEqual([{ game: true, modIds: ['1', '2'] }]);
     expect(controller.status()).toMatchObject({ state: 'starting', installed: true });
-    expect(events).toEqual(['started: Server started']);
+    expect(events).toEqual(['updated: Mods installed: here, missing', 'started: Server started']);
     await controller.stop();
+  });
+
+  it('leaves a server stopped that a start by hand could not start: no operation after it installs or starts it', async () => {
+    const installed = (serverDir: string) => path.join(serverDir, 'DayZServer');
+    const { controller, runner, serverDir, updates, events } = setup({ onUpdate: () => Promise.reject(new Error('Steam is down')) });
+    fs.rmSync(installed(serverDir));
+    runner.connect();
+    // "Install and start" fails: nothing is installed, and nobody tries again.
+    await expect(controller.start()).rejects.toThrow('Steam is down');
+    expect(updates).toHaveLength(1);
+
+    // A backup or a config package import runs with the server stopped and leaves it stopped.
+    await controller.whileStopped('Creating backup', async () => {});
+    expect(updates).toHaveLength(1);
+    expect(runner.starts).toEqual([]);
+    expect(controller.status()).toMatchObject({ state: 'stopped', installed: false });
+    expect(events).toEqual(['update-failed: Update failed: Steam is down']);
+
+    // The same for an installed server whose launch failed, and for a restart of a stopped server.
+    const launching = setup();
+    launching.runner.connect();
+    launching.runner.failStarts = 2;
+    await expect(launching.controller.start()).rejects.toThrow('Could not start the server');
+    await expect(launching.controller.restart({ backup: false })).rejects.toThrow('Could not start the server');
+    await launching.controller.whileStopped('Creating backup', async () => {});
+    expect(launching.runner.starts).toHaveLength(2);
+    expect(launching.controller.state).toBe('stopped');
+    expect(launching.events).toEqual([]);
   });
 
   it('checks the config only while its files are at rest: not before the install and not during an operation', async () => {
@@ -588,7 +792,7 @@ describe('ServerController', () => {
     // A crash of the adopted server is reported and restarted like any other.
     runner.exit({ code: 1 });
     await vi.waitFor(() => expect(runner.starts).toHaveLength(1));
-    expect(events).toEqual(['crashed: Crashed, restarting in 0.01 s (crash-1.md)', 'started: Server started']);
+    expect(events).toEqual(['crashed: Crashed. Starting again in 0.01 s (crash-1.md)', 'started: Server started']);
     expect(crashes).toEqual([{ startedAt, exit: expect.objectContaining({ code: 1 }) }]);
   });
 
@@ -599,13 +803,13 @@ describe('ServerController', () => {
     retried.runner.failStarts = 2;
     retried.runner.connect();
     await vi.advanceTimersByTimeAsync(30);
-    expect(retried.events).toEqual([`start-failed: ${failing}. Retrying in 0.01 s`, `start-failed: ${failing}. Retrying in 0.02 s`, 'started: Server started']);
+    expect(retried.events).toEqual([`start-failed: ${failing}. Starting again in 0.01 s`, `start-failed: ${failing}. Starting again in 0.02 s`, 'started: Server started']);
 
     const hopeless = setup({ autoStart: true });
     hopeless.runner.failStarts = 100;
     hopeless.runner.connect();
     await vi.advanceTimersByTimeAsync(150);
-    expect(hopeless.events.at(-1)).toMatch(/^start-failed: Automatic start stopped after 5 failures/);
+    expect(hopeless.events.at(-1)).toBe(`start-failed: ${failing}. Automatic start stopped after 5 failures within 10 minutes`);
     // Longer than the longest pause between retries: nothing tries again.
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(hopeless.runner.starts).toHaveLength(5);
@@ -619,7 +823,7 @@ describe('ServerController', () => {
     runner.failStarts = 1;
     await expect(controller.restart({ backup: false })).rejects.toThrow('Could not start the server');
     await vi.waitFor(() => expect(events.at(-1)).toBe('started: Server started'));
-    expect(events).toEqual(['started: Server started', 'start-failed: Start failed: Server container: Could not start the server. Retrying in 0.01 s', 'started: Server started']);
+    expect(events).toEqual(['started: Server started', 'start-failed: Start failed: Server container: Could not start the server. Starting again in 0.01 s', 'started: Server started']);
     await controller.stop();
   });
 
@@ -766,7 +970,7 @@ describe('ServerController', () => {
     runner.exit({ code: 1 });
     await controller.whileStopped('Creating backup', async () => {});
     expect(runner.starts).toHaveLength(2);
-    expect(events).toEqual(['started: Server started', 'crashed: Crashed, restarting in 0.01 s (crash-1.md)']);
+    expect(events).toEqual(['started: Server started', 'crashed: Crashed. Starting again in 0.01 s (crash-1.md)']);
     expect(controller.state).toBe('starting');
     await controller.stop();
   });
@@ -832,7 +1036,7 @@ describe('ServerController', () => {
     runner.connect();
     runner.exit({ code: 1 });
     await vi.waitFor(() => expect(events.at(-1)).toBe('started: Server started'));
-    expect(events).toEqual(['started: Server started', 'crashed: Crashed, restarting in 0.01 s (crash-1.md)', 'started: Server started']);
+    expect(events).toEqual(['started: Server started', 'crashed: Crashed. Starting again in 0.01 s (crash-1.md)', 'started: Server started']);
     await controller.stop();
   });
 

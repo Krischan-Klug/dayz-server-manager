@@ -44,7 +44,7 @@ Each `/api/users` route answers with the whole list.
 | Route | Access | Purpose |
 | --- | --- | --- |
 | `GET /api/status` | view | State, the running operation (`operation`, one sentence while busy or starting) and where it is (`progress`: `step`, and when known `series` `{ index, count }`, `percent` and `bytes` `{ done, total }`), players, plan and updates. |
-| `POST /api/server/<action>` | server | `start`, `stop` or `restart`. `202`; `409` while another operation runs or mod updates are being downloaded ahead of a planned restart (also for the other `202` routes below). |
+| `POST /api/server/<action>` | server | `start`, `stop` or `restart`. `202`; `409` while another operation runs (also for the other `202` routes below). A mod download ahead of a planned restart is aborted for it. |
 | `POST /api/restart/plan` | server | `{ minutes }` (1 to 1440): a manual restart with warnings. |
 | `DELETE /api/restart/plan` | server | Cancel the plan. |
 | `POST /api/updates/check` | server | Ask Steam now. |
@@ -110,7 +110,7 @@ A hook is returned with the host of its URL and `secretSet`, never with the URL 
 | `DELETE /api/players/bans/<index>?id=` | players | Removes entry `index`; `id` is the GUID or IP address it must still hold. |
 | `GET /api/players/whitelist` | players | `{ enabled, entries }`. |
 | `PUT /api/players/whitelist` | players | The whole list as `[{ id, note }]`. |
-| `PUT /api/players/whitelist/enabled` | players | `{ enabled }`. |
+| `PUT /api/players/whitelist/enabled` | players | `{ enabled }`; `422` naming the problem while a config file is invalid on disk. |
 | `GET /api/players/priority` | players | The priority queue. |
 | `PUT /api/players/priority` | players | The whole queue as a list of Steam64 IDs. |
 

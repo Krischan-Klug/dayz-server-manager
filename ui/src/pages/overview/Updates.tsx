@@ -15,7 +15,9 @@ export function UpdatesCard() {
   const { up } = view;
   const { checkedAt, checking, downloading, error, game, mods } = view.updates;
   const available = mods.filter((mod) => mod.available);
-  const anything = game.available || available.length > 0;
+  // An installation is not an update: until the first start has installed the game, there is nothing to apply.
+  const installed = game.installed !== null;
+  const anything = installed && (game.available || available.length > 0);
 
   const check = async () => {
     if (await run(api.checkUpdates)) await refresh();
@@ -47,13 +49,10 @@ export function UpdatesCard() {
         <li>
           <div className="grow">
             <div>Game</div>
-            <div className="hint">
-              Build {game.installed ?? 'not installed'}
-              {game.latest && game.latest !== game.installed && ` → ${game.latest}`}
-            </div>
+            <div className="hint">{installed ? `Build ${game.installed}${game.available ? ` → ${game.latest}` : ''}` : 'Not installed'}</div>
             {game.held && <div className="hint warn-text">{game.held}</div>}
           </div>
-          {game.available ? <Badge tone="warn">Update available</Badge> : game.latest && <Badge tone="ok">Up to date</Badge>}
+          {game.available ? <Badge tone="warn">Update available</Badge> : installed && game.latest && <Badge tone="ok">Up to date</Badge>}
         </li>
         {mods.length > 0 && available.length === 0 && (
           <li>

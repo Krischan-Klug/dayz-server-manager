@@ -64,7 +64,7 @@ describe('Hooks', () => {
     add({ name: 'Off', enabled: false });
     add({ name: 'Other events', events: ['started'] });
 
-    hooks.emit('crashed', 'Crashed, restarting in 10 s');
+    hooks.emit('crashed', 'Crashed. Starting again in 10 s');
     hooks.emit('player-killed', 'Ann was killed by Bob', { victim: 'Ann', killer: 'Bob' });
     hooks.emit('stopped', 'Server stopped');
     await vi.waitFor(() => expect(requests).toHaveLength(4));
@@ -82,7 +82,7 @@ describe('Hooks', () => {
     expect(discord!.headers).toMatchObject({ 'content-type': 'application/json', 'user-agent': 'dayz-server-manager' });
     expect(discord!.body).toEqual({
       embeds: [
-        { title: 'Server crashed', description: 'Crashed, restarting in 10 s', color: 0xe74c3c, footer: { text: 'Test Island' }, timestamp: NOW.toISOString() },
+        { title: 'Server crashed', description: 'Crashed. Starting again in 10 s', color: 0xe74c3c, footer: { text: 'Test Island' }, timestamp: NOW.toISOString() },
       ],
       allowed_mentions: { parse: [] },
     });

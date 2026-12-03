@@ -48,8 +48,8 @@ export class Maintenance {
   private seenStart: string | null = null;
   /** [item, target] of the updates the last restart installs; they count as attempted once the server is back */
   private pending: [string, string][] = [];
-  /** The mod download in progress and the reasons of the restart that waits for it, null while none runs */
-  private download: { reasons: RestartReason[] } | null = null;
+  /** The mod download in progress: the reasons of the restart that waits for it and what aborts it; null while none runs */
+  private download: { reasons: RestartReason[]; abort: AbortController } | null = null;
 
   constructor(private readonly options: MaintenanceOptions) {
     this.now = options.now ?? (() => new Date());
@@ -101,13 +101,15 @@ export class Maintenance {
   }
 
   /**
-   * Starts a manual server operation, such as a restore; whatever was planned is dropped. Throws
-   * at once when the server is busy or the operation refuses to start.
+   * Starts a manual server operation, such as a restore; whatever was planned is dropped, and so is
+   * a mod download ahead of a planned restart. Throws at once when the server is busy or the
+   * operation refuses to start.
    */
   manual(operation: () => Promise<void>): Promise<void> {
     if (this.options.server.busy) throw new HttpError(409, 'Another operation is in progress');
-    // Its start would wait for SteamCMD, with the game down, until the download is done.
-    if (this.download) throw new HttpError(409, 'Mod updates are being downloaded for the planned restart; try again once the download is done');
+    // An operation by hand begins now, whatever SteamCMD is at; a start it leads to downloads what is left.
+    this.download?.abort.abort();
+    this.download = null;
     this.planner.reset(this.now());
     return operation();
   }
@@ -230,10 +232,13 @@ export class Maintenance {
    * changed files, the game keeps the ones it linked), then requests the restart. Reasons that
    * join while it downloads are downloaded as well. Without anything to download, the restart is
    * requested at once. A failed download requests it as well: the restart downloads again and
-   * reports a failure itself. Never rejects.
+   * reports a failure itself. A download that a manual operation aborted requests nothing and is
+   * no failure: what it left undone is found again by the next check, or installed by the start
+   * the operation leads to. Never rejects.
    */
   private async prepare(reasons: RestartReason[]): Promise<void> {
-    const download = { reasons };
+    const download = { reasons, abort: new AbortController() };
+    const { signal } = download.abort;
     this.download = download;
     try {
       const { startedAt } = this.options.server.runStatus();
@@ -243,10 +248,14 @@ export class Maintenance {
         for (const mod of mods) tried.add(mod.id);
         this.options.log(`Downloading mod updates ahead of the restart: ${titles}`);
         try {
-          await this.options.steam.update({ game: false, modIds: mods.map((mod) => mod.id) });
+          await this.options.steam.update({ game: false, modIds: mods.map((mod) => mod.id) }, { signal });
           this.options.log(`Mod updates downloaded: ${titles}`);
         } catch (error) {
-          this.options.log(`Mod update download failed, the restart tries again: ${messageOf(error)}`);
+          if (!signal.aborted) this.options.log(`Mod update download failed, the restart tries again: ${messageOf(error)}`);
+        }
+        if (signal.aborted) {
+          this.options.log(`Mod update download ended for a manual operation: ${titles}`);
+          return;
         }
         // A restart or stop in the meantime took care of the updates.
         if (this.options.server.runStatus().startedAt !== startedAt) return;
@@ -256,7 +265,8 @@ export class Maintenance {
     } catch (error) {
       this.options.log(`Update: ${messageOf(error)}`);
     } finally {
-      this.download = null;
+      // An aborted download is gone already, and the next one may have begun.
+      if (this.download === download) this.download = null;
     }
   }
 

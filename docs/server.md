@@ -79,9 +79,9 @@ One coordinator owns every planned restart, so restarts never overlap or loop:
   again until Steam reports a newer version or it is applied by hand; the Updates card notes this.
   Cancelling a plan skips its updates the same way, and its fixed time.
 - **Start, Stop, Restart** and every operation that stops the game (backup, restore, wipe, config
-  package import) act at once and drop the plan; only one of them runs at a time, and none while
-  mod updates are being downloaded ahead of a planned restart (see below). While the server is
-  stopped, nothing is planned.
+  package import) act at once and drop the plan; only one of them runs at a time. A mod download
+  ahead of a planned restart (see below) is ended for them, so that they begin at once instead of
+  waiting for SteamCMD. While the server is stopped, nothing is planned.
 - **Backups**: a planned restart takes a world backup while the game is stopped, when **Back up on
   every planned restart** is on. The Restart button takes none. A failed backup does not keep the
   server down; it is recorded as `backup-failed`.
@@ -102,16 +102,25 @@ The manager asks Steam for the latest server build and mod versions every **Chec
   failed, and the delay counts from then, so the downtime stays short. Updates found while a
   download runs are downloaded as well before the restart is planned, and any other restart that
   falls due meanwhile waits for the download. A failed download is tried again during the
-  restart, which reports the failure.
+  restart, which reports the failure. A download ended for a manual operation is no failure
+  and plans nothing. With **Mod updates** on, the start that operation leads to downloads what is
+  left, with the game down; if it starts nothing, the next check finds the update again. With
+  them off, the update stays available and the item stays as the download left it, which can be
+  half replaced, until **Update and restart** finishes it.
 - **Game updates are not downloaded ahead**, since SteamCMD updates the server folder in place. A
   check that finds both plans one restart once the mods are downloaded.
-- A mod update counts as available until the running game has loaded it. A downloaded mod is told
-  from its files (anything changed after the game started), so this holds across a manager
-  restart; such a mod plans its restart at the next check without downloading again. A cancelled
-  restart skips its updates until a newer version; a downloaded mod simply loads with the next
-  start.
+- A mod update counts as available until a start has loaded it. A downloaded mod is told from its
+  files: SteamCMD puts a new file in the place of a changed one, so the mod's `@` folder in the
+  server folder, which the last start mirrored, no longer holds the files of the download. This
+  needs no clock and holds across a manager restart; such a mod plans its restart at the next
+  check without downloading again. A cancelled restart skips its updates until a newer version; a
+  downloaded mod simply loads with the next start.
 - A newly added mod plans no restart and is not downloaded ahead; it is downloaded at the next
-  start. The `updated` event for mods is recorded with the start that loads them.
+  start. The `updated` event for mods is recorded once, by the start that mirrors them, also when
+  that start fails afterwards and is tried again: **Mods installed** for mods the server folder
+  did not have, **Mods updated** for another version of ones it had.
+- A server that is not installed has no game update: the installation is the first start
+  (**Install and start**), and the Updates card says **Not installed** until then.
 - What the manager remembers about failed and skipped updates is kept in memory only; after a
   manager restart the same update may be tried once more.
 
@@ -120,8 +129,11 @@ The manager asks Steam for the latest server build and mod versions every **Chec
 While the server is wanted (started and not stopped on purpose), the manager keeps it running:
 
 - A crash is restarted after 10 seconds.
-- A start nobody waits for that fails (on boot, after a crash or after a restart) is retried after
-  10 s, 20 s, 40 s and so on, up to 5 minutes, and recorded as `start-failed`.
+- A start nobody waits for that fails (on boot, after a crash, or when a restart or another
+  operation starts the game again) is retried after 10 s, 20 s, 40 s and so on, up to 5 minutes,
+  and recorded as `start-failed`.
+- A start by hand that fails is not retried and does not make the server wanted: it stays stopped,
+  and no later backup or import starts or installs it.
 - Crashes and failed starts count together: after five within ten minutes the manager stops trying
   and says so in one last event.
 - A frozen game is only restarted with **Restarts → Recovery → Restart a frozen server** (launch

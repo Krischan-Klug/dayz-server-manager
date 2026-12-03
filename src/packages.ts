@@ -6,8 +6,8 @@ import { z } from 'zod';
 import { ArchiveDir, extract, originFields, receive, tar } from './archives.js';
 import { writeAtomic } from './atomic.js';
 import { isNativeCode, type ConfigFiles } from './config/files.js';
-import { contentSchema, type ModRef } from './config/schema.js';
-import { problemOf, readContent } from './config/store.js';
+import type { ModRef } from './config/schema.js';
+import { readContent } from './config/store.js';
 import { HttpError } from './errors.js';
 import type { RecordEvent } from './events.js';
 import type { Downtime } from './server/controller.js';
@@ -150,9 +150,8 @@ export class Packages extends ArchiveDir<PackageManifest> {
         if (!entries.includes(SETTINGS)) throw new Error(`${SETTINGS} is missing`);
         fs.mkdirSync(this.options.stagingDir, { recursive: true });
         await extract(archiveFile, this.options.stagingDir);
-        // Read tolerantly like the live file, then held to what a save accepts.
-        const settings = contentSchema.safeParse(readSettings(this.options.stagingDir));
-        if (!settings.success) throw new Error(problemOf(SETTINGS, settings.error));
+        // Refused here unless it reads like the live file, which is held to what a save accepts.
+        readSettings(this.options.stagingDir);
       } catch (error) {
         this.clear();
         throw new HttpError(400, `Not a valid config package: ${messageOf(error)}`);

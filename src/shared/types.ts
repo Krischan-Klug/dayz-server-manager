@@ -284,8 +284,10 @@ export interface RestartPlan {
 }
 
 export interface GameUpdate {
+  /** Build of the installed server, null while it is not installed */
   installed: string | null;
   latest: string | null;
+  /** A newer build than the installed one exists; never for a server that is not installed, whose installation is no update */
   available: boolean;
   /** Why an available update is not planned on its own: it failed to install, or a cancelled restart skipped it */
   held: string | null;

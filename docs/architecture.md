@@ -69,11 +69,13 @@ and their scripts, can neither read nor change them:
 Keys that this version does not know are ignored when `instance.yaml`, `content.yaml`,
 `secrets.json`, `users.json`, `hooks.json` or `players.json` is read, at every level, and missing
 keys take their defaults. So files and config packages of older or newer versions still load. The
-next save writes only the keys this version knows. The four JSON files carry `"version": 1`, the
-place for a migration should their meaning ever change. A file in `/secrets` that cannot be read at
-all stops the manager with a message that names it, instead of starting with empty accounts, users
-or hooks; repair it or put back a copy. An unreadable `players.json`, only a list of who was seen,
-is renamed to `players.json.unreadable` and a new list begins.
+next save writes only the keys this version knows. Tolerance ends there: what remains of
+`instance.yaml` or `content.yaml` must be what a save would accept, values and the rules across
+keys alike, or the file is [invalid](mods-and-config.md#game-settings). The four JSON files carry
+`"version": 1`, the place for a migration should their meaning ever change. A file in `/secrets`
+that cannot be read at all stops the manager with a message that names it, instead of starting with
+empty accounts, users or hooks; repair it or put back a copy. An unreadable `players.json`, only a
+list of who was seen, is renamed to `players.json.unreadable` and a new list begins.
 
 Every file is written to a temporary name, flushed to disk and then renamed, so after a power loss
 it holds the old or the new content.
@@ -145,6 +147,9 @@ so a password like `x +quit` would turn into commands.
   or, when Steam waits for a confirmation instead, the check gives up after 3 minutes and says so.
 - A run that prints nothing for too long is stopped with a message: 3 minutes for a login check,
   5 for the update check, 60 for downloads, since a Workshop item prints nothing until complete.
+- Stopping a run, after such a silence or when a manual operation takes over from a mod download,
+  ends its whole process group: `steamcmd.sh` and the SteamCMD binary it runs. The next run starts
+  only once nothing of the one before is left.
 - SteamCMD installs itself on first use. A failed or incomplete download leaves nothing behind and
   is retried cleanly the next time.
 

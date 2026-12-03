@@ -18,16 +18,25 @@ const write = (file: string, value: object) => writeAtomic(file, YAML.stringify(
 /** Changes with every change of a text, also one made on disk. */
 export const revisionOf = (text: string) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
 
-/** Reads and validates a content.yaml, wherever it lies. */
-export const readContent = (file: string): ContentConfig => storedContent.parse(YAML.parse(fs.readFileSync(file, 'utf8')) ?? {});
-
 /** Why a config file cannot be used, in one line. */
-export function problemOf(file: string, error: unknown): string {
+function problemOf(file: string, error: unknown): string {
   const issue = error instanceof ZodError ? error.issues[0] : undefined;
   // A YAML error shows the lines around the problem below its first line.
   const reason = issue ? `${issue.path.join('.') || 'file'}: ${issue.message}` : messageOf(error).split('\n')[0];
   return `${path.basename(file)} is not valid: ${reason}`;
 }
+
+/** The value of a config file's text as `schema` reads it; throws 422 with the problem in one line. */
+function parse<T>(file: string, text: string, schema: z.ZodType<T>): T {
+  try {
+    return schema.parse(YAML.parse(text) ?? {});
+  } catch (error) {
+    throw new HttpError(422, problemOf(file, error));
+  }
+}
+
+/** Reads a content.yaml, wherever it lies, as the live one is read: refused when a save would not accept it. */
+export const readContent = (file: string): ContentConfig => parse(file, fs.readFileSync(file, 'utf8'), storedContent);
 
 interface Loaded<T> {
   /** Inode, change and modification time and size of the file this was read from */
@@ -95,11 +104,11 @@ export class ConfigStore {
       if (problem === null) {
         const text = fs.readFileSync(file, 'utf8');
         try {
-          loaded = { stamp, value: schema.parse(YAML.parse(text) ?? {}), revision: revisionOf(text) };
+          loaded = { stamp, value: parse(file, text, schema), revision: revisionOf(text) };
           this.loaded.set(file, loaded);
           this.invalid.delete(file);
         } catch (error) {
-          problem = problemOf(file, error);
+          problem = messageOf(error);
           if (loaded && known?.problem !== problem) this.log(`${problem}. Its last valid version is used until it is fixed.`);
           this.invalid.set(file, { stamp, problem });
         }

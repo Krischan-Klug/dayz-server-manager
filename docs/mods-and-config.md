@@ -33,18 +33,20 @@ Without a key, add required mods by hand.
 - **Mission**: a folder inside `mpmissions/`.
 - **serverDZ.cfg**: the entries as text, one `key = value;` per line. The manager writes
   `hostname`, `password`, `passwordAdmin`, `maxPlayers`, `steamQueryPort` and the mission from
-  other settings, so these cannot be set here. Comments, an entry set twice and line breaks in a
-  value are refused, also in a `content.yaml` from a config package; so is a mod listed twice or two
-  mods with the same folder name. The logging entries also have switches, see
-  [Logging](server.md#logging).
+  other settings, so these cannot be set here. Comments, an entry set twice (also in different
+  case) and line breaks in a value are refused; so is a mod listed twice or two mods with the same
+  folder name. A `content.yaml` edited by hand or brought by a config package is held to the same
+  rules when it is read. The logging entries also have switches, see [Logging](server.md#logging).
 - **Server FPS limit** (launch argument `-limitFPS=<n>`, 1 to 200, default 200, empty for none):
   a ceiling for the server's frame rate. Without it an empty server renders thousands of frames
   per second and keeps one to two CPU cores busy. Under load a server runs far below 200, so the
   default costs players nothing. It takes effect at the next start.
-- A hand edit that breaks `instance.yaml` or `content.yaml` (YAML syntax or a value out of range)
-  does not stop the server or the schedule: they go on with the file's last valid version, and the
-  manager log says so once. The Config pages name the problem until the file is fixed, and a save
-  based on the version they showed before is refused.
+- A hand edit that breaks `instance.yaml` or `content.yaml` (YAML syntax, a value out of range, or
+  one of the rules above) does not stop the server or the schedule: they go on with the file's last
+  valid version, and the manager log says so once, naming the file, the key and the problem. The
+  Config pages name the problem until the file is fixed, and a save based on the version they
+  showed before is refused. A manager that starts while a file is invalid has no valid version to
+  go on with: it answers with the problem instead of the settings until the file is fixed.
 - Name, max players, join password and **Start automatically** (start the installed server when the
   manager comes up and finds it stopped) belong to the instance, not the content, see
   [Architecture](architecture.md#instance-and-content).
@@ -65,6 +67,9 @@ server is stopped; the mod may overwrite them while it runs or when it shuts dow
 - A save never replaces a version the editor has not shown: when the file changed on the server
   since it was opened (a mod, another person), the save is refused and the editor offers to reload
   or compare. **New file** never replaces an existing one.
+- The open file is part of the address (`#/config/files?path=<file>`): a link opens it, and the
+  browser's Back and Forward step through the files opened. Leaving a file with unsaved changes
+  asks first, whichever way: another file, another page, Back, Forward or closing the tab.
 - Native code and scripts (`.so`, `.dll`, `.exe` and the like) are never configuration: they are
   not shown, exported or imported.
 - **Game updates**: SteamCMD would replace the files of a mission Steam ships, such as
@@ -81,9 +86,9 @@ Mods bring their own loot, event and spawnable-type tables. Instead of pasting t
 to no mod and lies in `misc/`.** `cfgeconomycore.xml` is the only truth for which files the game
 loads; the manager edits only its `<ce>` blocks and keeps no state of its own. A folder belongs to
 a mod by its name alone. Everything else in that file stays byte for byte, commented-out blocks
-included. A `<ce>` block the manager could not write back exactly as it is (other attributes,
-single quotes, comments inside it) is refused with a message instead of changed; edit that file
-under Config files then.
+included. While it has a `<ce>` block the manager could not write back exactly as it is (other
+attributes, single quotes, comments inside it), every change is refused with a message and nothing
+is written: no file is added, moved or removed. Edit that file under Config files then.
 
 Config → Economy shows one card per mod that has economy files or ships some, in load order, then
 the **Misc** card. A filter at the top narrows every card to the files whose name matches. Mods with

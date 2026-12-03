@@ -13,12 +13,15 @@ type WatchedUpdates = Omit<UpdateState, 'game' | 'mods' | 'downloading'> & {
 };
 
 interface WatcherOptions {
-  steam: Pick<SteamCmd, 'latestBuild' | 'installedBuild' | 'installedMods' | 'modChangedSince'>;
+  steam: Pick<SteamCmd, 'latestBuild' | 'installedBuild' | 'installedMods'>;
   workshop: { details(ids: string[]): Promise<Map<string, { title: string; timeUpdated: number }>> };
   /** The mods of the content, in load order */
   mods: () => ModRef[];
-  /** When the running game was started, null while it is not running */
-  startedAt: () => string | null;
+  /**
+   * Whether the server folder holds another version of the mod than the downloaded one (an
+   * outdated mirror, see `mirrorOf`): the game runs the one before, the next start loads this one.
+   */
+  downloadedAhead: (mod: ModRef) => boolean;
   /** No check while the server is being updated or restarted */
   busy: () => boolean;
   log: (text: string) => void;
@@ -34,7 +37,7 @@ export class UpdateWatcher {
   private modList: ModRef[] = [];
   private installedBuild: string | null = null;
   private installedMods = new Map<string, number>();
-  /** Mods whose files on disk changed since the running game started: it still runs the version before */
+  /** Mods downloaded since the last start loaded them: the game runs the version before, the next start loads this one */
   private notLoaded = new Set<string>();
   private latestBuild: string | null = null;
   private latestMods = new Map<string, { title: string; timeUpdated: number }>();
@@ -56,7 +59,8 @@ export class UpdateWatcher {
       game: {
         installed: this.installedBuild,
         latest: this.latestBuild,
-        available: this.latestBuild !== null && this.latestBuild !== this.installedBuild,
+        // An installation is not an update: nothing is available for a game that is not installed.
+        available: this.installedBuild !== null && this.latestBuild !== null && this.latestBuild !== this.installedBuild,
       },
       mods: this.modList.map((mod) => {
         const latest = this.latestMods.get(mod.id);
@@ -83,11 +87,11 @@ export class UpdateWatcher {
   }
 
   /**
-   * Re-reads the installed versions, the mod list and which downloaded mods the running game has
-   * not loaded yet. From the files, so it holds across a restart of the manager as well.
+   * Re-reads the installed versions, the mod list and which downloaded mods no start has loaded
+   * yet. From the files, so it holds across a restart of the manager as well.
    */
   refreshInstalled(): void {
-    const { steam, mods, startedAt } = this.options;
+    const { steam, mods, downloadedAhead } = this.options;
     try {
       this.modList = mods();
     } catch {
@@ -95,10 +99,7 @@ export class UpdateWatcher {
     }
     this.installedBuild = steam.installedBuild();
     this.installedMods = steam.installedMods();
-    // The mods are linked right before the launch, so nothing in them is newer than a start.
-    const started = startedAt();
-    const changed = started === null ? [] : this.modList.filter((mod) => steam.modChangedSince(mod.id, new Date(started)));
-    this.notLoaded = new Set(changed.map((mod) => mod.id));
+    this.notLoaded = new Set(this.modList.filter(downloadedAhead).map((mod) => mod.id));
   }
 
   /** Asks Steam for the latest versions. Resolves false when skipped because the server is busy. */
@@ -133,7 +134,7 @@ export class UpdateWatcher {
   private logNews(before: WatchedUpdates, after: WatchedUpdates): void {
     const { game } = after;
     if (game.available && (!before.game.available || before.game.latest !== game.latest)) {
-      this.options.log(`Update check: game build ${game.installed ?? 'not installed'} → ${game.latest}`);
+      this.options.log(`Update check: game build ${game.installed} → ${game.latest}`);
     }
     const news = after.mods.filter((mod) => {
       const earlier = before.mods.find((candidate) => candidate.id === mod.id);

@@ -114,21 +114,63 @@ describe('router', () => {
     expect(router.current()).toBe('#/mods');
   });
 
-  it('changes the query of the same page without asking', async () => {
-    const { browser, router, confirm } = setup({ unsaved: true });
-    browser.link('#/overview?tab=1');
-    await settle();
-    expect(router.current()).toBe('#/overview?tab=1');
+  it('asks before another query of the same page too, by Back, Forward and link', async () => {
+    const { browser, router, confirm, changes, answer } = setup();
+    // The file editor: file a opened by link, the page without a file, then file b.
+    for (const hash of ['#/config/files?path=a', '#/config/files', '#/config/files?path=b']) {
+      browser.link(hash);
+      await settle();
+    }
     expect(confirm).not.toHaveBeenCalled();
+
+    // Back would show the page without b, so b's changes stay until the user decides.
+    changes.unsaved = true;
+    browser.go(-1);
+    await settle();
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(router.current()).toBe('#/config/files?path=b');
+    answer(false);
+    await settle();
+    expect(browser.hash).toBe('#/config/files?path=b');
+    expect(router.current()).toBe('#/config/files?path=b');
+
+    // Discarded, then back to a, which is changed in turn.
+    browser.go(-1);
+    await settle();
+    answer(true);
+    await settle();
+    expect(router.current()).toBe('#/config/files');
+    changes.unsaved = false;
+    browser.go(-1);
+    await settle();
+    expect(router.current()).toBe('#/config/files?path=a');
+    expect(confirm).toHaveBeenCalledTimes(2);
+
+    changes.unsaved = true;
+    browser.go(1);
+    await settle();
+    expect(confirm).toHaveBeenCalledTimes(3);
+    answer(false);
+    await settle();
+    expect(browser.hash).toBe('#/config/files?path=a');
+
+    browser.link('#/config/files?path=b');
+    await settle();
+    expect(confirm).toHaveBeenCalledTimes(4);
+    expect(router.current()).toBe('#/config/files?path=a');
+    answer(true);
+    await settle();
+    expect(router.current()).toBe('#/config/files?path=b');
   });
 
-  it('replaces the query in place and keeps the entry index', () => {
-    const { browser, router } = setup();
+  it('replaces the query in place without asking and keeps the entry index', () => {
+    const { browser, router, confirm } = setup({ unsaved: true });
     const listener = vi.fn();
     router.subscribe(listener);
     router.replaceQuery(new URLSearchParams({ name: 'types' }));
     expect(browser.entries).toEqual([{ hash: '#/overview?name=types', state: { index: 0 } }]);
     expect(router.current()).toBe('#/overview?name=types');
     expect(listener).toHaveBeenCalledOnce();
+    expect(confirm).not.toHaveBeenCalled();
   });
 });

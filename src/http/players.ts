@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import type { ContentConfig } from '../config/schema.js';
 import type { ConfigStore } from '../config/store.js';
 import { HttpError } from '../errors.js';
 import type { RecordEvent } from '../events.js';
@@ -11,6 +12,7 @@ import type { KnownPlayers } from '../players/known.js';
 import { parsePlayers } from '../server/rcon.js';
 import { plural } from '../shared/format.js';
 import { MAX_MESSAGE, oneLine } from '../shared/messages.js';
+import { settingValue, withSetting } from '../shared/settings.js';
 import type { Ban, BanRequest, KickRequest, KnownPlayer, TellRequest, Whitelist, WhitelistInput } from '../shared/types.js';
 import { allow } from './access.js';
 import { counted } from './changes.js';
@@ -42,6 +44,10 @@ const whitelistInput = z.array(z.object({ id: z.string(), note: z.string().max(M
 const KNOWN_LIMIT = 100;
 const idOf = (entry: { id: string }) => entry.id;
 
+/** The serverDZ.cfg entry behind the whitelist switch; like every entry it is matched in any case. */
+const ENABLE_WHITELIST = 'enableWhitelist';
+const whitelistOn = ({ settings }: ContentConfig) => Number(settingValue(settings, ENABLE_WHITELIST) ?? 0) === 1;
+
 /**
  * "1 hour", "7 days", "90 minutes": the length of a ban for the history. Bans are chosen in whole
  * units, so this names the unit instead of formatting a span like `formatDuration`.
@@ -55,7 +61,7 @@ function banLength(minutes: number): string {
 export function playerRoutes(app: FastifyInstance, options: PlayerOptions): void {
   const { command, announcer, known, bans, access, store, record } = options;
   const nameOf = (id: string) => known.get(id)?.name ?? null;
-  const whitelist = (): Whitelist => ({ enabled: Number(store.load().content.settings.enableWhitelist ?? 0) === 1, entries: access.whitelist() });
+  const whitelist = (): Whitelist => ({ enabled: whitelistOn(store.load().content), entries: access.whitelist() });
 
   /** Slots are reused as players come and go: the slot is checked against a fresh player list first. */
   async function playerIn(slot: number, expected: string) {
@@ -137,12 +143,18 @@ export function playerRoutes(app: FastifyInstance, options: PlayerOptions): void
     return whitelist();
   });
 
-  /** Whether only the players on the whitelist can join; the next start applies it. */
+  /**
+   * Whether only the players on the whitelist can join; the next start applies it. The request
+   * names one entry's value, not a version of content.yaml, so it carries no revision: the entry is
+   * set in the file as it is on disk now, read and saved over that revision in one step, and
+   * everything else in it stays. A file that is invalid on disk is refused (422) instead of
+   * replaced by its last valid version with the switch set.
+   */
   app.put('/api/players/whitelist/enabled', allow('players'), async (request): Promise<Whitelist> => {
     const { enabled } = z.object({ enabled: z.boolean() }).parse(request.body);
-    if (enabled !== whitelist().enabled) {
-      const { content } = store.load();
-      store.saveContent({ ...content, settings: { ...content.settings, enableWhitelist: enabled ? 1 : 0 } });
+    const { content, revisions } = store.loadExact();
+    if (enabled !== whitelistOn(content)) {
+      store.saveContent({ ...content, settings: withSetting(content.settings, ENABLE_WHITELIST, enabled ? 1 : 0) }, revisions.content);
       options.restartNeeded();
       record('changed', `Whitelist switched ${enabled ? 'on' : 'off'}`);
     }

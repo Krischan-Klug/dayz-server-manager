@@ -60,8 +60,14 @@ export class Economy {
     return core;
   }
 
-  private saveFolders(mission: string, core: string, folders: CeFolder[]): void {
-    this.files.write(missionPath(mission, 'cfgeconomycore.xml'), writeCeFolders(core, folders));
+  /**
+   * The one way this class changes the registration, in two steps. The call works out the next
+   * cfgeconomycore.xml, so a registration the manager cannot write is refused while the mission is
+   * still untouched; every change makes it before its first write. The returned function writes it.
+   */
+  private registration(mission: string, core: string, folders: CeFolder[]): () => void {
+    const next = writeCeFolders(core, folders);
+    return () => void this.files.write(missionPath(mission, 'cfgeconomycore.xml'), next);
   }
 
   private mod({ mods }: Current, id: string): ModRef {
@@ -173,9 +179,11 @@ export class Economy {
     const target = folders.find((entry) => entry.folder === folder) ?? { folder, files: [] };
     if (!folders.includes(target)) folders.push(target);
     target.files = [...target.files, { name, type: kind.type }];
+    const register = this.registration(mission, core, folders);
 
+    // The file before its registration: the game never finds a file registered that is not there.
     this.files.write(missionPath(mission, folder, name), content);
-    this.saveFolders(mission, core, folders);
+    register();
     return kind.type;
   }
 
@@ -193,8 +201,10 @@ export class Economy {
     const target = folders.find((entry) => entry.folder === folder);
     if (!target?.files.some((file) => file.name === name)) throw new HttpError(404, 'File is not registered');
     target.files = target.files.filter((file) => file.name !== name);
+    const unregister = this.registration(mission, core, folders);
 
-    this.saveFolders(mission, core, folders);
+    // The registration before its file, for the same reason as in `add`.
+    unregister();
     this.files.removeIfPresent(missionPath(mission, folder, name));
   }
 
@@ -222,17 +232,19 @@ export class Economy {
 
     // A registered file that does not exist only changes its registration.
     const present = names.filter((name) => this.files.findIgnoringCase(missionPath(mission, from, name)) === missionPath(mission, from, name));
+    const destination = target ?? sources[0]!;
+    for (const source of sources) source.files = [];
+    destination.folder = to;
+    destination.files = [...destination.files, ...moving];
+    const register = this.registration(mission, core, folders);
+
     const moved: string[] = [];
     try {
       for (const name of present) {
         this.files.move(missionPath(mission, from, name), missionPath(mission, to, name));
         moved.push(name);
       }
-      const destination = target ?? sources[0]!;
-      for (const source of sources) source.files = [];
-      destination.folder = to;
-      destination.files = [...destination.files, ...moving];
-      this.saveFolders(mission, core, folders);
+      register();
     } catch (error) {
       for (const name of moved) this.files.move(missionPath(mission, to, name), missionPath(mission, from, name));
       throw error;

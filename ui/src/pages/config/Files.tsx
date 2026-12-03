@@ -5,9 +5,9 @@ import type { EditorHandle } from '../../CodeEditor';
 import { api, ApiError, isStale } from '../../api';
 import { useAction, useLoad, useNotify } from '../../async';
 import { Banner, Button, Card, CodeEditor, CompareView, Empty, IconButton, isUp, Loading, RetryBanner } from '../../components';
-import { CompareDialog, useConfirm, useConfirmDiscard, usePrompt } from '../../confirm';
+import { CompareDialog, useConfirm, usePrompt } from '../../confirm';
 import { FileTreeIcon, PlusIcon, SaveIcon } from '../../icons';
-import { useRouteQuery, useUnsaved } from '../../navigation';
+import { replaceRouteQuery, useRouteQuery, useUnsaved } from '../../navigation';
 import { useStatusOf } from '../../status';
 
 /** Folders up to this depth start expanded. */
@@ -34,27 +34,28 @@ function buildTree(files: ConfigFile[]): Folder {
 const countFiles = (folder: Folder): number =>
   folder.files.length + [...folder.folders.values()].reduce((sum, child) => sum + countFiles(child), 0);
 
+/**
+ * Opens a file. Which file is open is the `path` of the route's query and nothing else: opening
+ * one is a step in the browser's history like a link to it, so the router asks about unsaved
+ * changes here as it does for Back, Forward and every other way of leaving the open file.
+ */
+const openFile = (path: string) => {
+  window.location.hash = `#/config/files?path=${encodeURIComponent(path)}`;
+};
+
+/** After the open file was deleted: its history entry becomes the page without a file, instead of one that finds nothing. */
+const closeFile = () => replaceRouteQuery(new URLSearchParams());
+
 export function Files() {
   const [filter, setFilter] = useState('');
-  const [selected, setSelected] = useState<string>();
   const { data: files, error, reload } = useLoad(api.files);
   const { run } = useAction();
   const prompt = usePrompt();
-  const confirmDiscard = useConfirmDiscard();
-  const requested = useRouteQuery().get('path');
-
-  // A file opened by link.
-  useEffect(() => {
-    if (requested) setSelected(requested);
-  }, [requested]);
+  const selected = useRouteQuery().get('path') ?? undefined;
 
   const current = files?.find((file) => file.path === selected);
   const matches = (path: string) => path.toLowerCase().includes(filter.toLowerCase());
   const shown = files?.filter((file) => matches(file.path));
-
-  const open = async (path: string) => {
-    if (path !== selected && (await confirmDiscard())) setSelected(path);
-  };
 
   const create = async () => {
     const path = await prompt({
@@ -66,12 +67,12 @@ export function Files() {
       required: true,
       problem: (text) => (files?.some((file) => file.path === text) ? 'This file exists already; open it in the list.' : undefined),
     });
-    if (!path || !(await confirmDiscard())) return;
+    if (!path) return;
     // Only creates: the manager refuses a path that exists. An empty file is not well-formed XML
     // or JSON yet, and is meant to be filled in.
     if (await run(() => api.writeFile(path, '', null, true), 'File created')) {
       await reload();
-      setSelected(path);
+      openFile(path);
     }
   };
 
@@ -86,16 +87,16 @@ export function Files() {
           ) : shown.length === 0 ? (
             <Empty>No files</Empty>
           ) : (
-            <Tree folder={buildTree(shown)} path="" depth={0} expandAll={filter !== ''} selected={selected} onSelect={(path) => void open(path)} />
+            <Tree folder={buildTree(shown)} path="" depth={0} expandAll={filter !== ''} selected={selected} onSelect={(path) => path !== selected && openFile(path)} />
           )}
         </div>
       </Card>
 
       {current ? (
-        <Editor key={current.path} file={current} onChanged={reload} onRemoved={() => setSelected(undefined)} />
+        <Editor key={current.path} file={current} onChanged={reload} onRemoved={closeFile} />
       ) : (
         <Card>
-          <Empty>No file selected</Empty>
+          <Empty>{selected && files ? 'File not found' : 'No file selected'}</Empty>
         </Card>
       )}
     </div>

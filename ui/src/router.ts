@@ -71,7 +71,10 @@ export function createRouter({ history, location, confirmLeave, hasUnsaved }: Ro
     }
     if (next === current) return;
     const confirm = confirmLeave();
-    if (!confirm || !hasUnsaved() || pathOf(next) === pathOf(current)) {
+    // Asked for every other address, also one that differs only in its query: what a query means
+    // is the page's business, and it may name what is being edited, like the open file of the file
+    // editor. A page that only notes something in its query uses `replaceQuery`, which asks nothing.
+    if (!confirm || !hasUnsaved()) {
       shown = index;
       return show(next);
     }

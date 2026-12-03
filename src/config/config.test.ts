@@ -105,6 +105,36 @@ describe('ConfigStore', () => {
     expect(() => readContent(at('content/content.yaml'))).toThrow();
   });
 
+  it('holds a content.yaml it reads to what a save accepts, and names what to fix', () => {
+    const read = (yaml: string) => () => {
+      put('content/content.yaml', yaml);
+      return readContent(at('content/content.yaml'));
+    };
+    expect(read('mods: [{ id: "1", name: a }]\nserverMods: [{ id: "1", name: b }]')).toThrow('content.yaml is not valid: mods: Two mods have the Workshop id 1');
+    expect(read('mods: [{ id: "1", name: a }, { id: "2", name: a }]')).toThrow('content.yaml is not valid: mods: Two mods have the folder name a');
+    expect(read('settings: { Hostname: x }')).toThrow('content.yaml is not valid: settings: Hostname is written by the manager');
+    expect(read('settings: { motd: a, MOTD: b }')).toThrow('content.yaml is not valid: settings: MOTD is set twice');
+    expect(read('settings: { motd: ["a\\nb"] }')).toThrow('content.yaml is not valid: settings: motd: line breaks are not allowed');
+    expect(read('mods: [{ id: "1" }]')).toThrow('content.yaml is not valid: mods.0.name: ');
+    expect(read('- not\n- settings')).toThrow('content.yaml is not valid: file: ');
+    expect(read('')()).toEqual(DEFAULT_CONTENT);
+  });
+
+  it('treats a hand edit that breaks a rule across keys like any other invalid file', () => {
+    const logs: string[] = [];
+    const config = new ConfigStore(at('instance.yaml'), at('content/content.yaml'), (line) => logs.push(line));
+    config.saveContent({ ...DEFAULT_CONTENT, mods: [{ id: '1', name: 'a' }] });
+    expect(config.load().content.mods).toEqual([{ id: '1', name: 'a' }]);
+
+    const problem = 'content.yaml is not valid: mods: Two mods have the folder name a';
+    put('content/content.yaml', 'mods: [{ id: "1", name: a }, { id: "2", name: a }]\n');
+    expect(config.load().content.mods).toEqual([{ id: '1', name: 'a' }]);
+    expect(logs).toEqual([`${problem}. Its last valid version is used until it is fixed.`]);
+    expect(() => config.loadExact()).toThrow(expect.objectContaining({ status: 422, message: problem }));
+    // A manager that starts while the file is like this has no valid version to go on with.
+    expect(() => store().load()).toThrow(expect.objectContaining({ status: 422, message: problem }));
+  });
+
   it('accepts only mission folder names that stay one folder', () => {
     for (const mission of ['.', '..', '...', '.hidden', 'trailing.', 'a..b', 'a/b', '']) {
       expect(() => store().saveContent({ ...DEFAULT_CONTENT, mission }), mission).toThrow();

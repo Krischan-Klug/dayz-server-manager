@@ -63,5 +63,10 @@ From a 0.1.0 installation (pre-release); a new installation needs none of this.
   (`/data/home/Steam/`, `/data/home/.steam/`).
 - **`players.json`** in the old format is moved aside as `players.json.unreadable` on the first
   start; the list of known players begins anew.
+- **`content.yaml`** holding something a save would refuse, edited in by hand or written by an
+  early pre-release (a mod twice, two mods with one folder name, a `serverDZ.cfg` entry the
+  manager writes or one set twice in different case, a line break in a value) is no longer
+  loaded: the manager log and the Config pages name the problem, and nothing that needs the
+  settings works until the file is fixed.
 - `UI_PASSWORD` shorter than 10 characters stops the manager: set a longer one.
 - This release changes the runner image, so updating restarts the game once.

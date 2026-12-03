@@ -83,7 +83,7 @@ export const contentSchema = z.strictObject({
   /** serverDZ.cfg entries, passed through as they are */
   settings: z.record(z.string().regex(/^[A-Za-z_]\w*$/), cfgValue),
 }).superRefine(({ mods, serverMods, settings }, context) => {
-  // What the UI refuses as well; a content.yaml from a package or written by hand must not get around it.
+  // What the UI refuses as well. Reading holds a file to these too, see `tolerant`.
   const problem = settingsProblem(settings);
   if (problem) context.addIssue({ code: 'custom', path: ['settings'], message: problem });
   const all = [...mods, ...serverMods];
@@ -103,22 +103,29 @@ export interface ServerConfig {
   content: ContentConfig;
 }
 
-function loosen(schema: z.ZodType, defaults: unknown): z.ZodType {
-  if (schema instanceof z.ZodObject) {
-    const shape = Object.entries(schema.shape as Record<string, z.ZodType>).map(([key, field]) => {
-      const fallback = (defaults as Record<string, unknown> | undefined)?.[key];
-      const loose = loosen(field, fallback);
-      return [key, fallback === undefined ? loose : loose.default(() => structuredClone(fallback))];
-    });
-    return z.object(Object.fromEntries(shape));
-  }
-  if (schema instanceof z.ZodArray) return z.array(loosen(schema.element as z.ZodType, undefined));
-  return schema;
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * `value` in the shape `schema` describes: object keys the schema does not know are dropped at
+ * every level, missing ones take their value from `defaults`. Whether the values are valid is not
+ * judged here; anything that is not the object or list the schema expects is passed on as it is.
+ */
+function shaped(schema: z.ZodType, value: unknown, defaults: unknown): unknown {
+  if (schema instanceof z.ZodArray && Array.isArray(value)) return value.map((item) => shaped(schema.element as z.ZodType, item, undefined));
+  if (!(schema instanceof z.ZodObject) || !isRecord(value)) return value;
+  const entries = Object.entries(schema.shape as Record<string, z.ZodType>).flatMap(([key, field]): [string, unknown][] => {
+    const fallback = isRecord(defaults) ? defaults[key] : undefined;
+    if (value[key] !== undefined) return [[key, shaped(field, value[key], fallback)]];
+    return fallback === undefined ? [] : [[key, structuredClone(fallback)]];
+  });
+  return Object.fromEntries(entries);
 }
 
 /**
  * `schema` as a config file is read, so that a file written by an older or newer version still
- * loads: object keys it does not know are dropped at every level, missing ones take their value
- * from `defaults`. Values of known keys are still validated; saves use the strict `schema`.
+ * loads: unknown keys are dropped and missing ones filled from `defaults` (see `shaped`). What
+ * remains is parsed by `schema` itself, so a file is held to exactly what a save accepts, the
+ * rules across keys included: a file edited by hand or brought by a config package gets around
+ * none of them.
  */
-export const tolerant = <T>(schema: z.ZodType<T>, defaults: T): z.ZodType<T> => loosen(schema, defaults) as z.ZodType<T>;
+export const tolerant = <T>(schema: z.ZodType<T>, defaults: T): z.ZodType<T> => z.preprocess((value) => shaped(schema, value, defaults), schema);

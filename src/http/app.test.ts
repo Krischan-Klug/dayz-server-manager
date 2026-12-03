@@ -906,6 +906,25 @@ describe('players', () => {
     expect((await call('PUT', '/api/players/priority', [STEAM_ID, STEAM_ID], cookie)).body).toEqual([STEAM_ID]);
     expect((await call('GET', '/api/players/priority', undefined, cookie)).body).toEqual([STEAM_ID]);
   });
+
+  it('switches the whitelist through its entry however it is spelled, and only in a content.yaml that is valid on disk', async () => {
+    const { call, cookie, store, dir } = await setUp();
+    store.saveContent({ ...store.load().content, settings: { EnableWhitelist: 1, disableVoN: 0 } });
+    expect((await call('GET', '/api/players/whitelist', undefined, cookie)).body).toMatchObject({ enabled: true });
+    expect(await call('PUT', '/api/players/whitelist/enabled', { enabled: false }, cookie)).toMatchObject({ status: 200, body: { enabled: false } });
+    expect(Object.entries(store.load().content.settings)).toEqual([['EnableWhitelist', 0], ['disableVoN', 0]]);
+
+    // A hand edit that broke the file stays for its author to fix; the last valid version does not replace it.
+    const file = path.join(dir, 'content/content.yaml');
+    fs.appendFileSync(file, 'mission: "../elsewhere"\n');
+    const broken = fs.readFileSync(file, 'utf8');
+    expect(await call('PUT', '/api/players/whitelist/enabled', { enabled: true }, cookie)).toMatchObject({
+      status: 422,
+      body: { error: expect.stringMatching(/^content\.yaml is not valid: /) },
+    });
+    expect(fs.readFileSync(file, 'utf8')).toBe(broken);
+    expect((await call('GET', '/api/players/whitelist', undefined, cookie)).body).toMatchObject({ enabled: false });
+  });
 });
 
 describe('config file syntax on save', () => {

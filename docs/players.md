@@ -34,7 +34,9 @@ Both are the game's own files in the server folder, edited in place.
   (the 44-character ID of the admin log). A Steam64 ID entered in the UI is converted and kept at
   the start of the entry's comment, so the list can show it. Other lines, such as the stock header,
   stay. The switch **Only whitelisted players can join** is the `enableWhitelist` entry of
-  `serverDZ.cfg` and takes effect with the next start.
+  `serverDZ.cfg`, in whatever case it is spelled under Game settings, and takes effect with the
+  next start. It changes only that entry of `content.yaml`, and is refused while a hand edit has
+  left `instance.yaml` or `content.yaml` invalid.
 - **`priority.txt`**: Steam64 IDs of players who skip the login queue, separated by `;`.
 
 ## In-game messages

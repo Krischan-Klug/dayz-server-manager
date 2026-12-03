@@ -27,6 +27,7 @@ import { ScheduledMessages } from './players/messages.js';
 import { PlayerTracker } from './players/tracker.js';
 import { SecretStore } from './secrets.js';
 import { ServerController } from './server/controller.js';
+import { mirrorOf } from './server/mods.js';
 import { RunnerClient } from './server/runner.js';
 import type { Origin } from './shared/types.js';
 import { SteamCmd } from './steam/steamcmd.js';
@@ -124,7 +125,7 @@ const watcher = new UpdateWatcher({
     const { content } = store.load();
     return [...content.mods, ...content.serverMods];
   },
-  startedAt: () => controller.runStatus().startedAt,
+  downloadedAhead: (mod) => mirrorOf(mod, steam.modDir(mod.id), env.serverDir) === 'outdated',
   busy: () => controller.busy,
   log: logManager,
 });

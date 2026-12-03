@@ -55,7 +55,7 @@ describe('EventLog', () => {
       events.record('kicked', 'Kicked Ann', { name: 'Ann' });
       await new Promise((resolve) => setTimeout(resolve, 1));
       events.record('stopped', 'Server stopped');
-      unattended(() => events.record('crashed', 'Crashed, restarting in 10 s'));
+      unattended(() => events.record('crashed', 'Crashed. Starting again in 10 s'));
     });
     events.record('started', 'Server started');
 
@@ -74,7 +74,7 @@ describe('EventLog', () => {
     const events = new EventLog(tempFile('events.jsonl'), () => {});
     events.record('started', 'Server started');
     events.record('changed', 'Changed serverDZ.cfg');
-    events.record('crashed', 'Crashed, restarting in 10 s');
+    events.record('crashed', 'Crashed. Starting again in 10 s');
     for (let i = 0; i < 5; i++) events.record('backup', `Backup created: ${i}`);
 
     expect(events.list(2, 'Server').map((event) => event.type)).toEqual(['crashed', 'started']);
@@ -93,8 +93,8 @@ describe('EventLog', () => {
   it('keeps the crash report of a crash in the history', () => {
     const file = tempFile('events.jsonl');
     const events = new EventLog(file, () => {});
-    events.record('crashed', 'Crashed, restarting in 10 s', { report: '2026-12-01_10-00-00.md' });
-    events.record('crashed', 'Crashed, restarting in 10 s');
+    events.record('crashed', 'Crashed. Starting again in 10 s', { report: '2026-12-01_10-00-00.md' });
+    events.record('crashed', 'Crashed. Starting again in 10 s');
     expect(new EventLog(file, () => {}).list(2).map((event) => event.report)).toEqual([undefined, '2026-12-01_10-00-00.md']);
   });
 
@@ -111,9 +111,9 @@ describe('EventLog', () => {
       throw new Error('listener broke');
     });
 
-    expect(() => events.record('crashed', 'Crashed, restarting in 10 s')).not.toThrow();
+    expect(() => events.record('crashed', 'Crashed. Starting again in 10 s')).not.toThrow();
     expect(() => events.record('started', 'Server started')).not.toThrow();
-    expect(heard).toEqual(['Crashed, restarting in 10 s', 'Server started']);
+    expect(heard).toEqual(['Crashed. Starting again in 10 s', 'Server started']);
     expect(events.list(5).map((event) => event.type)).toEqual(['started', 'crashed']);
     expect(logs.filter((text) => text.startsWith('Event history could not be written'))).toHaveLength(1);
     expect(logs.filter((text) => text === 'Event listener failed: listener broke')).toHaveLength(2);

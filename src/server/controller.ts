@@ -12,12 +12,12 @@ import { pruneLogs } from '../logfiles.js';
 import type { LogBus } from '../logs.js';
 import type { PlayerTracker } from '../players/tracker.js';
 import { messageOf, plural } from '../shared/format.js';
-import type { ConfigCheck, Finding, Progress, ServerState, Status } from '../shared/types.js';
+import type { ConfigCheck, EventData, Finding, Progress, ServerState, Status } from '../shared/types.js';
 import { steamProgress } from '../steam/progress.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 import { launchArgs, writeBattlEyeCfg, writeServerCfg } from './cfg.js';
 import type { GameExit, Runner, RunnerStatus, StopSignal } from './runner.js';
-import { installMods } from './mods.js';
+import { installMods, mirrorOf } from './mods.js';
 import { parsePlayers, RconClient } from './rcon.js';
 
 const TIMING = {
@@ -66,7 +66,7 @@ export interface RestartOptions {
 /** The state of the game process, without what costs a look at the disk. */
 export type RunStatus = Pick<Status, 'state' | 'startedAt' | 'rconConnected' | 'players'>;
 
-export type ServerSteam = Pick<SteamCmd, 'configured' | 'modDir' | 'update' | 'installedBuild' | 'installedMods' | 'modChangedSince'>;
+export type ServerSteam = Pick<SteamCmd, 'configured' | 'modDir' | 'update' | 'installedBuild'>;
 
 /**
  * Work that needs the game stopped. It calls `changing` right before it changes anything on the
@@ -180,14 +180,14 @@ export class ServerController implements Downtime {
 
   private readonly rcon = new RconClient();
   private run?: Run;
-  /** When the last run this manager knows of started, kept after its exit for the next start's install */
-  private lastStartedAt: string | null = null;
   private lastExit?: GameExit;
+  /** The server is to run: it runs, or the manager is about to start it on its own, on boot or after a crash or a failed start */
   private wanted = false;
-  /** Whether the boot decision (take over or auto-start) was made with the current runner */
-  private booted = false;
-  /** The runner announced its shutdown and has not come back since */
-  private runnerStopping = false;
+  /**
+   * Where the runner is, as far as the boot decision (take over or auto-start) goes: not seen yet,
+   * decided with, or shutting down, so that the decision is made again once it is back.
+   */
+  private runnerPhase: 'new' | 'ready' | 'stopping' = 'new';
   /** The runner announced its shutdown while an operation ran: stop the game once it is done */
   private shutdownPending = false;
   private lastError: string | null = null;
@@ -310,6 +310,7 @@ export class ServerController implements Downtime {
 
   restart(options: RestartOptions): Promise<void> {
     return this.exclusive(async () => {
+      const wasUp = this.up;
       await this.doStop();
       if (options.backup) {
         this.setOperation('Creating backup');
@@ -319,14 +320,14 @@ export class ServerController implements Downtime {
           (error) => this.options.record('backup-failed', `Backup before the restart failed: ${messageOf(error)}`),
         );
       }
-      await this.startAgain(options.update);
+      // A server that was down is started as by Start: when that fails, nobody tries again.
+      await (wasUp ? this.startAgain(options.update) : this.doStart(options.update));
     });
   }
 
   whileStopped(operation: string, task: StoppedTask): Promise<void> {
     return this.exclusive(async () => {
-      // A server waiting to be started again after a crash or a failed start counts as running.
-      const wasRunning = Boolean(this.run) || this.wanted;
+      const wasUp = this.up;
       await this.doStop();
       this.setOperation(operation);
       let changing = false;
@@ -334,10 +335,10 @@ export class ServerController implements Downtime {
         await task(() => (changing = true));
       } catch (error) {
         // The task's error stays the outcome; a failed start is retried and recorded by startAgain.
-        if (wasRunning && !changing) await this.startAgain().catch(() => {});
+        if (wasUp && !changing) await this.startAgain().catch(() => {});
         throw error;
       }
-      if (wasRunning) await this.startAgain();
+      if (wasUp) await this.startAgain();
     });
   }
 
@@ -348,6 +349,11 @@ export class ServerController implements Downtime {
 
   private log(text: string): void {
     this.options.log.push('manager', text);
+  }
+
+  /** The game runs, or waits to be started again after a crash or a failed start: an operation that stops it starts it again. */
+  private get up(): boolean {
+    return Boolean(this.run) || this.wanted;
   }
 
   /** Names what runs from now on, null for nothing. */
@@ -383,11 +389,9 @@ export class ServerController implements Downtime {
 
   private onConnected(status: RunnerStatus): void {
     this.log('Connected to the server container');
-    this.runnerStopping = status.stopping;
     // The runner keeps the last exit, so how the game ended survives a manager restart.
     if (status.exit) this.lastExit = status.exit;
     if (status.running && !this.run && !this.isBusy) {
-      this.wanted = true;
       this.log(`Server is already running (pid ${status.pid}), taking it over`);
       this.begin(status.startedAt ?? new Date().toISOString());
     } else if (!status.running && this.run) {
@@ -397,9 +401,9 @@ export class ServerController implements Downtime {
       this.lastExit = exit;
       this.onExit(exit);
     }
-    if (this.booted || status.stopping) return;
-    this.booted = true;
-    if (!status.running) this.autoStart();
+    const decided = this.runnerPhase === 'ready';
+    this.runnerPhase = status.stopping ? 'stopping' : 'ready';
+    if (!decided && !status.stopping && !status.running) this.autoStart();
   }
 
   /** Starts an installed server on boot. The first install is a download of several gigabytes that someone asks for. */
@@ -443,21 +447,31 @@ export class ServerController implements Downtime {
   }
 
   /**
-   * A start of a wanted server failed: retried with a growing pause, counting toward the crash
-   * limit. Not while the server container shuts down: once it is back, the boot decision applies.
+   * A start the manager stands behind failed: one nobody waits for, or one that brings back a
+   * server an operation stopped. The server is wanted, so the start is retried, with a growing
+   * pause. Not while the server container shuts down: once it is back, the boot decision applies.
+   * A start by hand never comes here: its failure is the answer, and the server stays as it was.
    */
   private startFailed(error: unknown): void {
-    if (!this.wanted || this.run || this.runnerStopping) return;
-    const reason = messageOf(error);
+    if (this.run || this.runnerPhase === 'stopping') return;
+    this.wanted = true;
+    const delay = Math.min(this.timing.crashRestartMs * 2 ** this.failedStarts++, MAX_RETRY_MS);
+    this.recover('start-failed', `Start failed: ${messageOf(error)}`, delay);
+  }
+
+  /**
+   * The one recovery of a wanted server that is down, after a crash or a failed start: starts it
+   * again after `delay`, or gives up once too many of either piled up. `what` names what happened;
+   * the event of `type` adds what follows.
+   */
+  private recover(type: 'crashed' | 'start-failed', what: string, delay: number, data?: EventData): void {
     if (!this.countFailure()) {
       this.wanted = false;
-      const stopped = `Automatic start stopped after ${CRASH_LIMIT} failures within ${minutes(CRASH_WINDOW_MS)}`;
-      this.lastError = `Start failed: ${reason}. ${stopped}.`;
-      this.options.record('start-failed', `${stopped}: ${reason}`);
+      this.lastError = `${what}. Automatic start stopped after ${CRASH_LIMIT} failures within ${minutes(CRASH_WINDOW_MS)}`;
+      this.options.record(type, this.lastError, data);
       return;
     }
-    const delay = Math.min(this.timing.crashRestartMs * 2 ** this.failedStarts++, MAX_RETRY_MS);
-    this.options.record('start-failed', `Start failed: ${reason}. Retrying in ${delay / 1000} s`);
+    this.options.record(type, `${what}. Starting again in ${delay / 1000} s`, data);
     clearTimeout(this.retryTimer);
     this.retryTimer = setTimeout(() => this.startUnattended(), delay);
   }
@@ -475,8 +489,7 @@ export class ServerController implements Downtime {
    */
   private onStopping(): void {
     // Once it is back, decide again as on boot.
-    this.booted = false;
-    this.runnerStopping = true;
+    this.runnerPhase = 'stopping';
     clearTimeout(this.retryTimer);
     if (!this.run && !this.isBusy) return;
     this.log('The server container is shutting down');
@@ -494,8 +507,7 @@ export class ServerController implements Downtime {
 
   private async doStart(override?: UpdatePolicy): Promise<void> {
     if (this.run) return;
-    if (this.runnerStopping) throw new HttpError(503, 'The server container is shutting down');
-    this.wanted = true;
+    if (this.runnerPhase === 'stopping') throw new HttpError(503, 'The server container is shutting down');
     if (!this.options.runner.reachable) throw new HttpError(503, 'The server container is not reachable');
     // This start reads everything changed so far; a change from here on is noted again.
     this.restartNeeded = false;
@@ -516,7 +528,16 @@ export class ServerController implements Downtime {
 
     this.currentState = 'starting';
     this.setOperation('Applying config');
+    // What this start brings to the server, told before the mirroring: after it every mirror is
+    // current, so a retry of this start finds nothing to record again.
+    const mirrors = allMods.map((mod) => ({ mod, mirror: mirrorOf(mod, steam.modDir(mod.id), serverDir) }));
     const folders = installMods(allMods, (id) => steam.modDir(id), serverDir);
+    for (const [mirror, done] of [['missing', 'installed'], ['outdated', 'updated']] as const) {
+      const mods = mirrors.filter((entry) => entry.mirror === mirror).map((entry) => entry.mod);
+      if (mods.length === 0) continue;
+      const titles = mods.map((mod) => mod.title ?? mod.name).join(', ');
+      this.options.record('updated', `${mods.length === 1 ? 'Mod' : 'Mods'} ${done}: ${titles}`, { mods: mods.map((mod) => mod.id) });
+    }
     const problems = this.options.checkContent();
     const errors = problems.filter((finding) => finding.severity === 'error').length;
     if (problems.length > 0) this.log(`Config check: ${errors} errors, ${problems.length - errors} warnings. Details on the Overview.`);
@@ -548,11 +569,11 @@ export class ServerController implements Downtime {
     }
   }
 
-  /** Supervises a server the runner has just started or already runs. */
+  /** Supervises a server the runner has just started or already runs. It is wanted until it is stopped on purpose. */
   private begin(startedAt: string): void {
     const run = new Run(startedAt);
     this.run = run;
-    this.lastStartedAt = startedAt;
+    this.wanted = true;
     // Joinable once RCon answers: the game opens it when it is ready for players.
     const { readyTimeoutMs, rconPollMs } = this.timing;
     const remaining = readyTimeoutMs - (Date.now() - Date.parse(startedAt));
@@ -582,11 +603,7 @@ export class ServerController implements Downtime {
     const installed = this.installed;
     const game = policy.game || !installed;
     const updated = mods.filter((mod) => policy.mods || !fs.existsSync(steam.modDir(mod.id)));
-    // Mod updates downloaded ahead while the previous run went on: this start loads them.
-    const previous = this.lastStartedAt;
-    const ahead = previous === null ? [] : mods.filter((mod) => steam.modChangedSince(mod.id, new Date(previous)));
     const buildBefore = steam.installedBuild();
-    const modsBefore = steam.installedMods();
 
     if (game || updated.length > 0) {
       const what = [game && 'game', updated.length > 0 && plural(updated.length, 'mod')].filter(Boolean).join(' and ');
@@ -594,7 +611,7 @@ export class ServerController implements Downtime {
       this.setOperation(`${installed ? 'Updating' : 'Installing'} ${what}`);
       const describe = steamProgress(updated.map((mod) => ({ id: mod.id, title: mod.title ?? mod.name })));
       try {
-        await steam.update({ game, modIds: updated.map((mod) => mod.id) }, (event) => this.setProgress(describe(event)));
+        await steam.update({ game, modIds: updated.map((mod) => mod.id) }, { progress: (event) => this.setProgress(describe(event)) });
       } catch (error) {
         this.options.record('update-failed', `Update failed: ${messageOf(error)}`);
         // Without an installation there is nothing to start; otherwise run what is there.
@@ -605,14 +622,6 @@ export class ServerController implements Downtime {
     const build = steam.installedBuild();
     if (build && build !== buildBefore) {
       this.options.record('updated', buildBefore ? `Game updated to build ${build}` : `Game installed: build ${build}`, { build });
-    }
-    const modsAfter = steam.installedMods();
-    const changed = mods.filter(
-      (mod) => ahead.includes(mod) || (modsAfter.has(mod.id) && modsAfter.get(mod.id) !== modsBefore.get(mod.id)),
-    );
-    if (changed.length > 0) {
-      const titles = changed.map((mod) => mod.title ?? mod.name).join(', ');
-      this.options.record('updated', `${changed.length === 1 ? 'Mod' : 'Mods'} updated: ${titles}`, { mods: changed.map((mod) => mod.id) });
     }
   }
 
@@ -684,16 +693,7 @@ export class ServerController implements Downtime {
     if (!this.wanted) return;
 
     const report = run && this.options.crashes.record(run.startedAt, exit);
-    const data = report ? { report } : undefined;
-    if (!this.countFailure()) {
-      this.wanted = false;
-      this.lastError = `Server crashed ${CRASH_LIMIT} times within ${minutes(CRASH_WINDOW_MS)}, automatic restart stopped`;
-      this.options.record('crashed', `Automatic restart stopped after ${CRASH_LIMIT} crashes`, data);
-      return;
-    }
-    this.options.record('crashed', `Crashed, restarting in ${this.timing.crashRestartMs / 1000} s`, data);
-    clearTimeout(this.retryTimer);
-    this.retryTimer = setTimeout(() => this.startUnattended(), this.timing.crashRestartMs);
+    this.recover('crashed', 'Crashed', this.timing.crashRestartMs, report ? { report } : undefined);
   }
 
   private async pollRcon(): Promise<void> {
