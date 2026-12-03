@@ -7,6 +7,7 @@ import { HttpError } from '../errors.js';
 import { LogBus } from '../logs.js';
 import { tempDir, tempFile } from '../testing.js';
 import { lookup, parseKeyValues, readBlock } from './acf.js';
+import type { SteamEvent } from './progress.js';
 import { installSteamCmd, parseLatestBuild, runProcess, scriptLine, steamAccountProblem, SteamCmd } from './steamcmd.js';
 import { folderName, parseWorkshopId, Workshop, type Fetch } from './workshop.js';
 
@@ -71,6 +72,7 @@ describe('SteamCmd', () => {
     /** The runs made while the mission was kept */
     const kept: string[][] = [];
     let keeping = false;
+    const log = new LogBus(1500, () => {});
     const cmd = new SteamCmd(
       {
         dir: serverDir,
@@ -91,9 +93,9 @@ describe('SteamCmd', () => {
           return answer(args);
         },
       },
-      new LogBus(1500, () => {}),
+      log,
     );
-    return { cmd, runs, kept, keeping: () => keeping };
+    return { cmd, runs, kept, log, keeping: () => keeping };
   }
 
   const installGame = (serverDir: string, build: string) => {
@@ -157,6 +159,7 @@ describe('SteamCmd', () => {
     let modRuns = 0;
     const { cmd, runs, kept } = steam(serverDir, (script) => {
       const lines = script.includes('app_update 223350') ? ["Success! App '223350' fully installed."] : [];
+      if (script.includes('workshop_download_item 221100 7')) lines.push('Downloading item 7 ...');
       if (script.includes('workshop_download_item 221100 7') && ++modRuns > 1) lines.push('Success. Downloaded item 7 to "..."');
       return lines.join('\n');
     });
@@ -171,12 +174,18 @@ describe('SteamCmd', () => {
     await cmd.update({ game: false, modIds: [] });
     expect(runs).toEqual([]);
 
-    const steps: string[] = [];
+    const steps: SteamEvent[] = [];
     await cmd.update({ game: false, modIds: ['7'] }, (step) => steps.push(step));
     expect(runs).toHaveLength(2);
     expect(runs.some((script) => script.includes('app_update 223350'))).toBe(false);
     expect(kept).toHaveLength(1);
-    expect(steps).toEqual(['Downloading mods (attempt 2/3)']);
+    // Every step SteamCMD reports, and the second attempt in between.
+    expect(steps).toEqual([
+      { kind: 'mod', id: '7' },
+      { kind: 'attempt', attempt: 2, attempts: 3 },
+      { kind: 'mod', id: '7' },
+      { kind: 'mod-done', id: '7' },
+    ]);
   });
 
   it('runs one SteamCMD process at a time', async () => {
@@ -194,10 +203,14 @@ describe('SteamCmd', () => {
   });
 
   it('checks a login without downloading and reports what Steam says', async () => {
-    let output = "Logging in user 'someone' [U:1:1] to Steam Public...OK\nWaiting for user info...OK";
-    const { cmd, runs } = steam(tempDir(), () => output);
-    await cmd.checkLogin({ username: 'someone', password: 'candidate' });
+    let output = "Loading Steam API...OK\nLogging in user 'someone' [U:1:1] to Steam Public...OK\nWaiting for user info...OK";
+    const { cmd, runs, log } = steam(tempDir(), () => output);
+    const steps: SteamEvent[] = [];
+    await cmd.checkLogin({ username: 'someone', password: 'candidate' }, (step) => steps.push(step));
     expect(runs[0]).toEqual(['@NoPromptForPassword 1', 'login someone candidate', 'quit']);
+    // The caller hears the step, and the log nothing: nothing would mask an account that is not saved.
+    expect(steps).toEqual([{ kind: 'login' }]);
+    expect(log.history()).toEqual([]);
 
     output = "Logging in user 'someone' to Steam Public...FAILED (Invalid Password)";
     await expect(cmd.checkLogin({ username: 'someone', password: 'x' })).rejects.toThrow('wrong account name or password');

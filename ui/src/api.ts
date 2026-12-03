@@ -24,6 +24,7 @@ import type {
   NewUser,
   PackagePreview,
   PasswordChange,
+  Progress,
   RestartPlan,
   RestoreRequest,
   ServerAction,
@@ -111,6 +112,8 @@ export const api = {
   setup: (setup: SetupRequest) => request('POST', '/setup', setup),
   /** `code` while `SetupInfo.codeRequired`; a wrong one is refused with 403 */
   verifySteam: (username: string, password: string, code?: string) => request('POST', '/verify/steam', { username, password, code }),
+  /** Where the Steam check that runs is, null without one or before its first step */
+  steamCheck: () => request<{ progress: Progress | null }>('GET', '/verify/steam'),
   /** `code` while `SetupInfo.codeRequired`; a wrong one is refused with 403 */
   verifyApiKey: (key: string, code?: string) => request('POST', '/verify/api-key', { key, code }),
   accounts: () => request<Accounts>('GET', '/accounts'),

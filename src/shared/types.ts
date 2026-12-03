@@ -152,15 +152,6 @@ export interface SetupInfo {
   serverInstalled: boolean;
   /** False until the first Steam login check installs it */
   steamcmdInstalled: boolean;
-  /** The current server settings, as defaults for the wizard */
-  server: SetupServer;
-}
-
-export interface SetupServer {
-  name: string;
-  maxPlayers: number;
-  /** Join password, empty for a public server */
-  password: string;
 }
 
 /** Everything the wizard asks for, saved in one request. Empty strings mean "not set". */
@@ -172,8 +163,6 @@ export interface SetupRequest {
   steamUsername: string;
   steamPassword: string;
   steamApiKey: string;
-  adminPassword: string;
-  server: SetupServer;
 }
 
 /** The stored accounts as the UI sees them: secrets only as set / not set. */
@@ -324,14 +313,28 @@ export interface UpdateState {
   mods: ModUpdate[];
 }
 
+/** Where a running operation is right now. Only what is known is set: a bar is never made up. */
+export interface Progress {
+  /** What is being done, e.g. "Mod 4 of 14: CF" */
+  step: string;
+  /** The item of a series that is being worked on, counted from 1 */
+  series?: { index: number; count: number };
+  /** 0 to 100, of the step, or of the item when there is a series */
+  percent?: number;
+  /** Where SteamCMD reports them */
+  bytes?: { done: number; total: number };
+}
+
 export interface Status {
   /** Server name, player limit and mission from the config, for those who may not read the config */
   name: string;
   maxPlayers: number;
   mission: string;
   state: ServerState;
-  /** The current step while busy or starting, null when idle */
+  /** What runs while busy or starting, in one sentence, null when idle */
   operation: string | null;
+  /** Where `operation` is right now, null when it does not say or nothing runs */
+  progress: Progress | null;
   busy: boolean;
   installed: boolean;
   steamConfigured: boolean;

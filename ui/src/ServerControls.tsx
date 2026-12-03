@@ -36,14 +36,14 @@ export function ServerControls() {
   const reachable = useReachable();
   const { act, pending } = useServerAction();
   const control = useCan('server');
-  if (!status || !control) return <ServerStatus status={status} reachable={reachable} />;
+  if (!status || !control) return <ServerStatus status={status} reachable={reachable} bar />;
 
   const locked = pending || status.busy || !reachable || !status.runnerConnected;
   const up = isUp(status);
 
   return (
     <div className="server-controls">
-      <ServerStatus status={status} reachable={reachable} />
+      <ServerStatus status={status} reachable={reachable} bar />
       {/* The Restart button next to it is the action that clears it. */}
       {reachable && up && status.restartNeeded && (
         <Badge tone="warn" title="Saved changes apply with the next start">

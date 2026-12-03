@@ -25,10 +25,11 @@ contents, 16 KB on routes open without a session); archive uploads are the raw
 | `POST /api/logout` | session | Removes the session cookie from this browser. |
 | `POST /api/logout/all` | session | Ends all of the caller's sessions. |
 | `PUT /api/account/password` | session | `{ current, next }`; not for the built-in owner. |
-| `GET /api/setup` | setup | `codeRequired`, whether server and SteamCMD are installed, current server name, max players and join password. Prints the setup code to the log again while it is required. |
+| `GET /api/setup` | setup | `codeRequired` and whether server and SteamCMD are installed. Prints the setup code to the log again while it is required. |
 | `POST /api/verify/steam` | setup | Signs in to Steam with `{ username, password, code? }`, nothing else. |
+| `GET /api/verify/steam` | setup | `{ progress }`: the step a running Steam check is at (downloading SteamCMD, SteamCMD updating itself, signing in), `null` without one. Never a line of SteamCMD's output. |
 | `POST /api/verify/api-key` | setup | `{ key, code? }`: one Workshop search with it. |
-| `POST /api/setup` | setup | Saves the wizard (with `code` while required) and signs in. Nothing is installed or started. `409` once set up. |
+| `POST /api/setup` | setup | Saves the wizard, `{ code?, owner?, steamUsername, steamPassword, steamApiKey }`, and signs in. Nothing is installed or started. `409` once set up. |
 | `GET /api/accounts` | accounts | The Steam account name and which secrets are set, never their values. |
 | `PUT /api/accounts` | accounts | `{ steam?: { username, password }, steamApiKey?, adminPassword? }`, checked like in the wizard; an empty key or admin password removes it. Steam failures give `422` with Steam's reason. |
 | `GET /api/users` | users | The users. |
@@ -42,7 +43,7 @@ Each `/api/users` route answers with the whole list.
 
 | Route | Access | Purpose |
 | --- | --- | --- |
-| `GET /api/status` | view | State, the running operation (`operation`, the current step while busy or starting), players, plan and updates. |
+| `GET /api/status` | view | State, the running operation (`operation`, one sentence while busy or starting) and where it is (`progress`: `step`, and when known `series` `{ index, count }`, `percent` and `bytes` `{ done, total }`), players, plan and updates. |
 | `POST /api/server/<action>` | server | `start`, `stop` or `restart`. `202`; `409` while another operation runs or mod updates are being downloaded ahead of a planned restart (also for the other `202` routes below). |
 | `POST /api/restart/plan` | server | `{ minutes }` (1 to 1440): a manual restart with warnings. |
 | `DELETE /api/restart/plan` | server | Cancel the plan. |

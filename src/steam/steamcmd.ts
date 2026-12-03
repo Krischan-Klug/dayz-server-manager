@@ -6,6 +6,7 @@ import readline from 'node:readline';
 import type { LogBus } from '../logs.js';
 import { messageOf } from '../shared/format.js';
 import { lookup, parseKeyValues, readBlock } from './acf.js';
+import { parseSteamLine, type SteamEvent } from './progress.js';
 
 const SERVER_APP = '223350';
 const GAME_APP = '221100';
@@ -133,6 +134,14 @@ export function runProcess(command: string, args: string[], options: ProcessOpti
   });
 }
 
+interface RunOptions {
+  idleMs: number;
+  idleMessage?: string;
+  logged?: boolean;
+  keepMission?: boolean;
+  progress?: (event: SteamEvent) => void;
+}
+
 /** Both parts of SteamCMD are there: the script and the binary it runs. */
 const isComplete = (dir: string) => ['steamcmd.sh', 'linux32/steamcmd'].every((file) => fs.existsSync(path.join(dir, file)));
 
@@ -232,14 +241,16 @@ export class SteamCmd {
 
   /**
    * Signs in with the given account and nothing else, to check it before it is saved. Throws
-   * with Steam's reason when the login fails. Installs SteamCMD first when it is missing.
+   * with Steam's reason when the login fails. Installs SteamCMD first when it is missing, which
+   * `progress` hears about like about the login itself.
    */
-  async checkLogin(account: SteamCredentials): Promise<void> {
+  async checkLogin(account: SteamCredentials, progress?: (event: SteamEvent) => void): Promise<void> {
     // Not streamed into the log: these credentials are not saved yet, so nothing would hide them.
     const output = await this.run([this.login(account), ['quit']], {
       idleMs: IDLE_MS.login,
       idleMessage: 'Steam did not answer in time. Is Steam Guard switched off for this account?',
       logged: false,
+      progress,
     });
     const failure = failureOf(output);
     if (failure) throw new Error(failure);
@@ -250,9 +261,9 @@ export class SteamCmd {
 
   /**
    * Brings the server (when asked or missing) and the given Workshop items up to date in one Steam
-   * session. `progress` hears about retries.
+   * session. `progress` hears where the run is: each step SteamCMD reports, and each further attempt.
    */
-  async update(request: UpdateRequest, progress?: (step: string) => void): Promise<void> {
+  async update(request: UpdateRequest, progress?: (event: SteamEvent) => void): Promise<void> {
     const game = request.game || this.installedBuild() === null;
     if (!game && request.modIds.length === 0) return;
     if (!this.configured) throw new Error('No Steam account is set. Add one under Config → Accounts.');
@@ -260,7 +271,7 @@ export class SteamCmd {
     let pending = request.modIds;
     for (let attempt = 1; attempt <= MOD_ATTEMPTS; attempt++) {
       const withGame = game && attempt === 1;
-      if (attempt > 1) progress?.(`Downloading mods (attempt ${attempt}/${MOD_ATTEMPTS})`);
+      if (attempt > 1) progress?.({ kind: 'attempt', attempt, attempts: MOD_ATTEMPTS });
       const commands = [
         ['force_install_dir', this.options.serverDir],
         this.login(this.options.credentials()),
@@ -268,7 +279,7 @@ export class SteamCmd {
         ...pending.map((id) => ['workshop_download_item', GAME_APP, id]),
         ['quit'],
       ];
-      const output = await this.run(commands, { idleMs: IDLE_MS.download, keepMission: withGame });
+      const output = await this.run(commands, { idleMs: IDLE_MS.download, keepMission: withGame, progress });
 
       const failure = failureOf(output);
       if (failure) throw new Error(failure);
@@ -301,19 +312,28 @@ export class SteamCmd {
 
   /**
    * Runs SteamCMD with these commands once all earlier runs are done. The output streams into the
-   * log when `logged`. SteamCMD never prompts: it fails instead, e.g. at a Steam Guard code. With
-   * `keepMission`, the mission folder is set aside only while this run itself goes, not while it
-   * waits for the runs before it.
+   * log when `logged`; `progress` hears the steps in it either way, never the lines. SteamCMD never
+   * prompts: it fails instead, e.g. at a Steam Guard code. With `keepMission`, the mission folder is
+   * set aside only while this run itself goes, not while it waits for the runs before it.
    */
-  private run(
-    commands: string[][],
-    { idleMs, idleMessage, logged = true, keepMission = false }: { idleMs: number; idleMessage?: string; logged?: boolean; keepMission?: boolean },
-  ): Promise<string> {
+  private run(commands: string[][], { idleMs, idleMessage, logged = true, keepMission = false, progress }: RunOptions): Promise<string> {
     const execute = async () => {
       const script = ['@NoPromptForPassword 1', ...commands.map(scriptLine)];
-      if (this.options.exec) return this.options.exec(script);
       const log = (line: string) => this.log.push('steam', line);
-      if (!this.installed) this.log.push('manager', 'Installing SteamCMD');
+      const onLine = (line: string) => {
+        if (logged) log(line);
+        const step = progress && parseSteamLine(line);
+        if (step) progress(step);
+      };
+      if (this.options.exec) {
+        const output = await this.options.exec(script);
+        output.split('\n').forEach(onLine);
+        return output;
+      }
+      if (!this.installed) {
+        this.log.push('manager', 'Installing SteamCMD');
+        progress?.({ kind: 'install' });
+      }
       await installSteamCmd(this.options.dir, TARBALL, log);
       fs.mkdirSync(this.options.homeDir, { recursive: true });
       fs.mkdirSync(this.options.serverDir, { recursive: true });
@@ -328,7 +348,7 @@ export class SteamCmd {
           idleMessage:
             idleMessage ??
             `SteamCMD gave no output for ${idleMs / 60_000} minutes and was stopped. Steam may be unreachable, or the account waits for a Steam Guard code.`,
-          onLine: logged ? log : undefined,
+          onLine,
         });
       } finally {
         fs.rmSync(temp, { recursive: true, force: true });

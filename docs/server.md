@@ -16,6 +16,11 @@ The server state and the controls are in the header of every page. Beyond the ob
   [Crash recovery](#crash-recovery).
 - **Unreachable**: the `server` container does not answer, see
   [Architecture](architecture.md#two-containers).
+- **Updating, Starting, Stopping, Busy** show what runs as a second line, and a thin bar along the
+  lower edge of the header. During a download the line names the step: the game with its
+  percentage, then each mod by its place and name ("Mod 4 of 14: …"). The bar fills only as far
+  as that is known: Steam reports a percentage for the game but none for a single mod, so mods
+  count one by one. The Server card on the Overview shows the same in full, with the sizes.
 - **Restart needed** (a badge next to the controls): settings were saved that the game reads only
   at start.
 

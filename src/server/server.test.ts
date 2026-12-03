@@ -9,6 +9,7 @@ import { HttpError } from '../errors.js';
 import { LogBus } from '../logs.js';
 import { PlayerTracker } from '../players/tracker.js';
 import type { ConfigCheck, Finding } from '../shared/types.js';
+import type { SteamEvent } from '../steam/progress.js';
 import type { UpdateRequest } from '../steam/steamcmd.js';
 import { tempDir } from '../testing.js';
 import { ServerController, type ServerSteam, type UpdatePolicy } from './controller.js';
@@ -202,7 +203,7 @@ describe('ServerController', () => {
 
   /** A controller around a fake runner, with a fake Steam that records its update requests. */
   function setup(
-    options: { updates?: Partial<UpdatePolicy>; autoStart?: boolean; rconPort?: number; readyTimeoutMs?: number; onUpdate?: () => void; findings?: Finding[] } = {},
+    options: { updates?: Partial<UpdatePolicy>; autoStart?: boolean; rconPort?: number; readyTimeoutMs?: number; onUpdate?: (progress: (event: SteamEvent) => void) => unknown; findings?: Finding[] } = {},
   ) {
     const root = tempDir();
     const serverDir = path.join(root, 'server');
@@ -229,9 +230,9 @@ describe('ServerController', () => {
       installedBuild: () => '100',
       installedMods: () => new Map(),
       modChangedSince: (id, since) => (downloadedAt.get(id) ?? 0) > since.getTime(),
-      update: async (request) => {
+      update: async (request, progress) => {
         updates.push(request);
-        options.onUpdate?.();
+        await options.onUpdate?.(progress!);
         fs.mkdirSync(modDir('2'), { recursive: true });
       },
     };
@@ -345,6 +346,39 @@ describe('ServerController', () => {
     await enabled.controller.start();
     expect(enabled.updates).toEqual([{ game: true, modIds: ['1', '2'] }]);
     await enabled.controller.stop();
+  });
+
+  it('shows where an update is, and drops that with the operation it belongs to', async () => {
+    let report!: (event: SteamEvent) => void;
+    let release!: () => void;
+    const { controller, runner } = setup({
+      onUpdate: (progress) => {
+        report = progress;
+        return new Promise<void>((resolve) => (release = resolve));
+      },
+    });
+    runner.connect();
+    const started = controller.start();
+    await vi.waitFor(() => expect(report).toBeDefined());
+    expect(controller.status()).toMatchObject({ state: 'updating', operation: 'Updating game and 2 mods', progress: null });
+
+    report({ kind: 'game', phase: 'downloading', percent: 45, bytes: { done: 45, total: 100 } });
+    expect(controller.status().progress).toEqual({ step: 'Downloading the game', percent: 45, bytes: { done: 45, total: 100 } });
+    report({ kind: 'mod', id: '1' });
+    report({ kind: 'mod-done', id: '1' });
+    report({ kind: 'attempt', attempt: 2, attempts: 3 });
+    report({ kind: 'mod', id: '2' });
+    // The sentence stays; the step names the mod by its place and its name.
+    expect(controller.status()).toMatchObject({
+      operation: 'Updating game and 2 mods',
+      progress: { step: 'Mod 2 of 2: missing (attempt 2 of 3)', series: { index: 2, count: 2 } },
+    });
+
+    release();
+    await started;
+    expect(controller.status()).toMatchObject({ state: 'starting', operation: 'Waiting for the server to accept players', progress: null });
+    await controller.stop();
+    expect(controller.status()).toMatchObject({ operation: null, progress: null });
   });
 
   it('records a mod downloaded ahead as updated when the next start loads it, also for a server taken over', async () => {

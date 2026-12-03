@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { HTTPMethods } from 'fastify';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { actor } from '../actor.js';
 import { ConfigFiles } from '../config/files.js';
+import { DEFAULT_INSTANCE } from '../config/defaults.js';
 import { ConfigStore } from '../config/store.js';
 import { Economy } from '../economy/economy.js';
 import { CrashReports } from '../crashes.js';
@@ -44,8 +45,6 @@ const SETUP: SetupRequest = {
   steamUsername: 'steam_user',
   steamPassword: 'steam-pass-1',
   steamApiKey: '',
-  adminPassword: 'admin-pass-1',
-  server: { name: 'Wizard Server', maxPlayers: 40, password: '' },
 };
 
 interface CallOptions {
@@ -86,6 +85,8 @@ function manager(envPassword = '', secureCookies = false, allowPrivateHooks = tr
   const actions: ServerAction[] = [];
   const logs = new LogBus(1500, () => {});
   let steamFailure: string | null = null;
+  /** A Steam check waits for this, so a test can look at it while it runs */
+  let steamGate: Promise<void> | undefined;
   const crashes = new CrashReports({
     dir: path.join(dir, 'crashes'),
     profilesDir: path.join(dir, 'server/profiles'),
@@ -117,8 +118,10 @@ function manager(envPassword = '', secureCookies = false, allowPrivateHooks = tr
     store,
     steam: {
       installed: true,
-      checkLogin: async ({ username }) => {
+      checkLogin: async ({ username }, progress) => {
         steamChecks.push(username);
+        progress?.({ kind: 'login' });
+        await steamGate;
         if (steamFailure) throw new Error(steamFailure);
       },
     },
@@ -196,6 +199,12 @@ function manager(envPassword = '', secureCookies = false, allowPrivateHooks = tr
     call,
     login,
     failSteam: (message: string | null) => (steamFailure = message),
+    /** Holds every Steam check from now on until the returned function is called. */
+    holdSteam: () => {
+      let release!: () => void;
+      steamGate = new Promise<void>((resolve) => (release = resolve));
+      return release;
+    },
   };
 }
 
@@ -213,10 +222,12 @@ function registeredRoutes(tree: string): [HTTPMethods, string][] {
   });
 }
 
-/** A manager that is set up, with the owner's session. */
+/** A manager that is set up, with the owner's session, a named server and an in-game admin password. */
 async function setUp(envPassword = '', secureCookies = false) {
   const instance = manager(envPassword, secureCookies);
   const { cookie } = await instance.call('POST', '/api/setup', { ...SETUP, code: instance.code });
+  instance.secrets.update({ adminPassword: 'admin-pass-1' });
+  instance.store.saveInstance({ ...instance.store.load().instance, name: 'Test Server' });
   // The setup's own entry is checked with the setup; each test sees only what it caused.
   instance.events.length = 0;
   /** Adds a user and signs it in */
@@ -233,7 +244,7 @@ describe('first-run setup', () => {
     expect(code).toMatch(/^[0-9a-f]{10}$/);
     expect((await call('GET', '/api/session')).body).toEqual({ user: null, setupRequired: true, builtInOwner: false, version: '1.2.3' });
     expect((await call('GET', '/api/config')).status).toBe(401);
-    expect((await call('GET', '/api/setup')).body).toMatchObject({ codeRequired: true, serverInstalled: false, steamcmdInstalled: true, server: { name: 'DayZ Server' } });
+    expect((await call('GET', '/api/setup')).body).toEqual({ codeRequired: true, serverInstalled: false, steamcmdInstalled: true });
     // Loading the wizard prints the same code again.
     expect(logs.history().filter((entry) => entry.text.includes(`Setup code: ${code}`))).toHaveLength(2);
 
@@ -265,9 +276,10 @@ describe('first-run setup', () => {
     expect(done.cookie).toMatch(/^dzm_session=/);
     // The setup only saves: installing and starting is the Start button's.
     expect(actions).toEqual([]);
-    expect(events).toEqual(['changed: Setup done: owner boss added, Steam account set, admin password set, server settings saved (by boss)']);
+    expect(events).toEqual(['changed: Setup done: owner boss added, Steam account set (by boss)']);
     expect(users.list()).toMatchObject([{ name: 'boss', role: 'owner' }]);
-    expect(store.load().instance).toMatchObject({ name: 'Wizard Server', maxPlayers: 40 });
+    // The server keeps its defaults; its settings are set under Config.
+    expect(store.load().instance).toEqual(DEFAULT_INSTANCE);
     expect((await call('GET', '/api/session', undefined, done.cookie)).body).toEqual({
       user: { name: 'boss', role: 'owner', builtIn: false },
       setupRequired: false,
@@ -315,6 +327,18 @@ describe('first-run setup', () => {
     expect(secrets.summary()).toMatchObject({ steamUsername: 'steam_user' });
     expect(users.list()).toEqual([{ name: 'owner', role: 'owner', builtIn: true, createdAt: null, lastLogin: expect.any(String) }]);
     expect((await call('GET', '/api/session', undefined, cookie)).body).toMatchObject({ user: { name: 'owner', role: 'owner', builtIn: true } });
+  });
+
+  it('tells whoever waits for a Steam check where it is, and nothing once it is over', async () => {
+    const { call, holdSteam, code } = manager();
+    expect((await call('GET', '/api/verify/steam')).body).toEqual({ progress: null });
+
+    const release = holdSteam();
+    const check = call('POST', '/api/verify/steam', { username: 'steam_user', password: 'steam-pass-1', code });
+    await vi.waitFor(async () => expect((await call('GET', '/api/verify/steam')).body).toEqual({ progress: { step: 'Signing in to Steam' } }));
+    release();
+    expect((await check).status).toBe(200);
+    expect((await call('GET', '/api/verify/steam')).body).toEqual({ progress: null });
   });
 
   it('shows what Steam says about an account or key', async () => {
@@ -574,6 +598,7 @@ describe('roles', () => {
       ['DELETE', '/api/users/mona'],
       ['GET', '/api/setup'],
       ['POST', '/api/verify/steam'],
+      ['GET', '/api/verify/steam'],
     ] as const) {
       expect(await as(admin, method, url, {})).toBe(403);
     }
@@ -843,7 +868,7 @@ describe('players', () => {
     expect((await call('POST', '/api/players/0/message', { guid: PLAYER_GUID, message: 'Hi\nthere' }, cookie)).status).toBe(200);
     expect(rcon.at(-1)).toBe('say 0 Hi there');
     expect((await call('POST', '/api/players/message', { message: 'Welcome to {serverName}' }, cookie)).status).toBe(200);
-    expect(rcon.at(-1)).toBe('say -1 Welcome to Wizard Server');
+    expect(rcon.at(-1)).toBe('say -1 Welcome to Test Server');
   });
 
   it('bans by GUID or Steam64 ID, online players in their slot, and unbans only the entry still listed', async () => {

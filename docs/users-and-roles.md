@@ -25,7 +25,7 @@ of the [API](reference.md#api).
   variable, at least 10 characters (the manager does not start with a shorter one). It is not
   stored, cannot be changed or removed in the UI, and exists besides the stored users; no stored
   user can take the name. It signs in before the setup wizard.
-- **Without `UI_PASSWORD`**, the setup wizard's first step creates the first owner. It asks for the
+- **Without `UI_PASSWORD`**, the setup wizard creates the first owner. It first asks for the
   **setup code**, which the manager prints to its log when it starts and again whenever the wizard
   is opened: `docker compose logs manager` shows it. So only someone who can read the manager's log
   can do the setup. Wrong codes count toward the limit of 20 setup attempts in five minutes; once

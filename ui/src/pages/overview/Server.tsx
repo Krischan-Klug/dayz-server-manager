@@ -1,6 +1,6 @@
 import { formatDuration } from '../../../../src/shared/format';
 import { useNow } from '../../async';
-import { Card, ServerStatus } from '../../components';
+import { Card, OperationProgress, ServerStatus } from '../../components';
 import { ServerIcon } from '../../icons';
 import { useCan } from '../../session';
 import { useReachable, useStatus } from '../../status';
@@ -9,6 +9,8 @@ import { useReachable, useStatus } from '../../status';
 export function ServerCard() {
   const status = useStatus();
   const reachable = useReachable();
+  /** What runs right now, shown in full below the facts */
+  const operation = reachable && status?.runnerConnected ? status.operation : null;
 
   return (
     <Card title="Server" icon={ServerIcon}>
@@ -16,7 +18,7 @@ export function ServerCard() {
         <div>
           <dt>State</dt>
           <dd>
-            <ServerStatus status={status} reachable={reachable} />
+            <ServerStatus status={status} reachable={reachable} brief={operation !== null} />
           </dd>
         </div>
         <div>
@@ -34,6 +36,7 @@ export function ServerCard() {
           <dd className="mono">{status?.mission ?? '–'}</dd>
         </div>
       </dl>
+      {operation !== null && <OperationProgress operation={operation} progress={status?.progress ?? null} />}
       {status && !status.installed && status.state === 'stopped' && !status.busy && <InstallHint />}
     </Card>
   );

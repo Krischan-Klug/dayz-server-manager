@@ -84,7 +84,7 @@ A release:
 - **Content**: what the server is (mission, mods, `serverDZ.cfg` entries); a **config package** carries it to another instance.
 - **Runner**: `runner/runner.mjs`, which owns the game process, and its client `src/server/runner.ts`.
 - **`server` container**: the compose service the runner runs in; **`manager` container**: the UI and API.
-- **Event**: something that happened; the **history** keeps them, the **Activity** card shows it. The step a running operation is at is its `operation`.
+- **Event**: something that happened; the **history** keeps them, the **Activity** card shows it. What runs right now is the `operation`, one sentence; the step it is at is its `progress`.
 
 ## Environment of the manager process
 

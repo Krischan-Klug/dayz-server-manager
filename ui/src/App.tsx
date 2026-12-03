@@ -89,8 +89,8 @@ export function App() {
     return (
       <Setup
         askOwner={!session.builtInOwner}
-        onDone={() => {
-          window.location.hash = '#/overview';
+        onDone={(page) => {
+          window.location.hash = page;
           void reload();
         }}
       />

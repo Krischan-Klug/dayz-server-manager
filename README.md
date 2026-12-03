@@ -68,9 +68,8 @@ docker compose logs manager | grep "Setup code"
 ```
 
 Open <http://localhost:8080>. The setup wizard asks for the setup code from the manager log (not
-needed with `UI_PASSWORD`), an owner account, the Steam account, an optional Steam Web API key and
-the server name and passwords. **Install and start** then downloads and starts the server; connect
-in game to `127.0.0.1:2302`.
+needed with `UI_PASSWORD`), an owner account, the Steam account and an optional Steam Web API key.
+**Install and start** then downloads and starts the server; connect in game to `127.0.0.1:2302`.
 
 > **Set `UI_PASSWORD` on any machine reachable from the internet** (at least 10 characters).
 > Without it, the setup is protected only by the setup code in the manager log.

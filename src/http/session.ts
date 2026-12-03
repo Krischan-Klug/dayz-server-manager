@@ -1,14 +1,13 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { actingAs } from '../actor.js';
-import { instanceSchema } from '../config/schema.js';
-import type { ConfigStore } from '../config/store.js';
 import { HttpError } from '../errors.js';
 import type { RecordEvent } from '../events.js';
 import type { SecretStore } from '../secrets.js';
 import type { ServerController } from '../server/controller.js';
 import { messageOf } from '../shared/format.js';
-import type { Accounts, AccountsUpdate, LoginRequest, PasswordChange, Session, SetupInfo, SetupRequest } from '../shared/types.js';
+import type { Accounts, AccountsUpdate, LoginRequest, PasswordChange, Progress, Session, SetupInfo, SetupRequest } from '../shared/types.js';
+import { steamProgress } from '../steam/progress.js';
 import { steamAccountProblem, type SteamCmd } from '../steam/steamcmd.js';
 import type { Workshop } from '../steam/workshop.js';
 import type { UserStore } from '../users.js';
@@ -23,7 +22,6 @@ interface SessionOptions {
   secrets: SecretStore;
   steam: Pick<SteamCmd, 'checkLogin' | 'installed'>;
   workshop: Pick<Workshop, 'checkKey'>;
-  store: ConfigStore;
   server: Pick<ServerController, 'installed' | 'markRestartNeeded'>;
   /** For changes of the own password and the accounts; never with a value */
   record: RecordEvent;
@@ -54,8 +52,6 @@ const setupRequest = z.object({
   steamUsername: z.string().trim(),
   steamPassword: z.string(),
   steamApiKey: z.string().trim(),
-  adminPassword: z.string(),
-  server: z.object({ name: z.string().trim().min(1), maxPlayers: instanceSchema.shape.maxPlayers, password: z.string() }),
 }) satisfies z.ZodType<SetupRequest>;
 
 /** The accounts as the history names them, never with a value. */
@@ -80,8 +76,22 @@ async function verified(check: () => Promise<void>): Promise<void> {
 
 /** Login and logout, the signed-in user's password, the first-run setup and the accounts. */
 export function sessionRoutes(app: FastifyInstance, options: SessionOptions): void {
-  const { auth, users, secrets, steam, workshop, store, server } = options;
+  const { auth, users, secrets, steam, workshop, server } = options;
   const isSecure = (request: FastifyRequest) => options.secureCookies || request.headers['x-forwarded-proto'] === 'https';
+
+  /**
+   * The step of the Steam login check that runs, null without one. Kept in memory only, and only
+   * the step derived from SteamCMD's output: its lines belong to an account that is not saved yet.
+   */
+  let steamCheck: Progress | null = null;
+  const checkSteam = async (account: z.infer<typeof steamAccount>) => {
+    const describe = steamProgress();
+    try {
+      await steam.checkLogin(account, (event) => (steamCheck = describe(event) ?? steamCheck));
+    } finally {
+      steamCheck = null;
+    }
+  };
 
   app.get('/api/session', allow('public'), async (request): Promise<Session> => ({
     user: request.user && sessionUser(request.user),
@@ -120,23 +130,20 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
 
   /** Also prints the setup code to the log again while it is needed, for whoever opens the wizard. */
   app.get('/api/setup', allow('setup'), async (): Promise<SetupInfo> => {
-    const { name, maxPlayers, password: joinPassword } = store.load().instance;
     auth.announceSetupCode();
-    return {
-      codeRequired: auth.setupOpen,
-      serverInstalled: server.installed,
-      steamcmdInstalled: steam.installed,
-      server: { name, maxPlayers, password: joinPassword },
-    };
+    return { codeRequired: auth.setupOpen, serverInstalled: server.installed, steamcmdInstalled: steam.installed };
   });
 
   /** Signs in to Steam and nothing else. Installs SteamCMD first when it is missing. */
   app.post('/api/verify/steam', allow('setup', open), async (request) => {
     const { code, ...account } = steamAccount.and(z.object({ code: setupCode })).parse(request.body);
     auth.checkSetupCode(code);
-    await verified(() => steam.checkLogin(account));
+    await verified(() => checkSteam(account));
     return { ok: true };
   });
+
+  /** Where the Steam check that runs is, for whoever waits for it: the step alone, nothing of the account. */
+  app.get('/api/verify/steam', allow('setup'), async (): Promise<{ progress: Progress | null }> => ({ progress: steamCheck }));
 
   /** One Workshop search with the key. */
   app.post('/api/verify/api-key', allow('setup', open), async (request) => {
@@ -152,7 +159,9 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
    */
   app.post('/api/setup', allow('setup', open), async (request, reply) => {
     if (secrets.isSetUp) throw new HttpError(409, 'The manager is already set up');
-    const { code, owner, server: settings, ...values } = setupRequest.parse(request.body);
+    const { code, owner, ...accounts } = setupRequest.parse(request.body);
+    // The in-game admin password is set under Config → Accounts.
+    const values = { ...accounts, adminPassword: '' };
     auth.checkSetupCode(code);
     if (!users.hasBuiltIn && !owner) throw new HttpError(400, 'Choose a name and a password for the owner');
     if (Boolean(values.steamUsername) !== Boolean(values.steamPassword)) {
@@ -162,20 +171,17 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
     if (problem) throw new HttpError(400, problem);
     if (!values.steamUsername && !server.installed) throw new HttpError(400, 'A Steam account is needed to install the server');
 
-    const instance = instanceSchema.parse({ ...store.load().instance, ...settings });
     const first = users.hasBuiltIn ? null : await users.prepare({ ...owner!, role: 'owner' });
     // Nothing is awaited from here on: of two setups at the same time, only the first gets through.
     if (secrets.isSetUp) throw new HttpError(409, 'The manager is already set up');
     if (first) users.add(first);
     secrets.setUp(values);
-    store.saveInstance(instance);
     const user = first ? users.find(first.name)! : signedIn(request);
     const done = [
       ...(first ? [`owner ${user.name} added`] : []),
       ...(Object.keys(ACCOUNT_NAMES) as (keyof typeof ACCOUNT_NAMES)[]).flatMap((key) => (values[key] ? [`${ACCOUNT_NAMES[key]} set`] : [])),
-      'server settings saved',
     ];
-    actingAs(user.name, () => options.record('changed', `Setup done: ${done.join(', ')}`));
+    actingAs(user.name, () => options.record('changed', done.length > 0 ? `Setup done: ${done.join(', ')}` : 'Setup done'));
     return reply.header('set-cookie', auth.issue(user, isSecure(request))).send({ user: sessionUser(user) });
   });
 
@@ -186,7 +192,7 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
   /** Checks what it is given the same way the wizard does, then saves it. */
   app.put('/api/accounts', allow('accounts'), async (request) => {
     const { steam: account, steamApiKey, adminPassword } = accountsUpdate.parse(request.body);
-    if (account) await verified(() => steam.checkLogin(account));
+    if (account) await verified(() => checkSteam(account));
     if (steamApiKey) await verified(() => workshop.checkKey(steamApiKey));
 
     // The in-game admin password is written into serverDZ.cfg at the start.

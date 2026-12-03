@@ -163,7 +163,6 @@ export function buildApp(options: AppOptions): FastifyInstance {
     secrets,
     steam: options.steam,
     workshop,
-    store,
     server: controller,
     record,
     version: options.version,

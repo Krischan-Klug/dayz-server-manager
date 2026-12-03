@@ -12,7 +12,8 @@ import { pruneLogs } from '../logfiles.js';
 import type { LogBus } from '../logs.js';
 import type { PlayerTracker } from '../players/tracker.js';
 import { messageOf, plural } from '../shared/format.js';
-import type { ConfigCheck, Finding, ServerState, Status } from '../shared/types.js';
+import type { ConfigCheck, Finding, Progress, ServerState, Status } from '../shared/types.js';
+import { steamProgress } from '../steam/progress.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 import { launchArgs, writeBattlEyeCfg, writeServerCfg } from './cfg.js';
 import type { GameExit, Runner, RunnerStatus, StopSignal } from './runner.js';
@@ -171,7 +172,11 @@ const minutes = (ms: number) => plural(Math.round(ms / 60_000), 'minute');
 export class ServerController implements Downtime {
   private currentState: ServerState = 'stopped';
   private isBusy = false;
-  private currentOperation: string | null = null;
+  /**
+   * What runs, in one sentence, with where it is right now. One value, so the two cannot drift
+   * apart: a new sentence starts without the progress of the last one.
+   */
+  private operation: { text: string; progress: Progress | null } | null = null;
 
   private readonly rcon = new RconClient();
   private run?: Run;
@@ -234,7 +239,8 @@ export class ServerController implements Downtime {
   status(): Omit<Status, 'name' | 'maxPlayers' | 'mission' | 'restart' | 'updates'> {
     return {
       ...this.runStatus(),
-      operation: this.currentOperation,
+      operation: this.operation?.text ?? null,
+      progress: this.operation?.progress ?? null,
       busy: this.isBusy,
       installed: this.installed,
       steamConfigured: this.options.steam.configured,
@@ -306,7 +312,7 @@ export class ServerController implements Downtime {
     return this.exclusive(async () => {
       await this.doStop();
       if (options.backup) {
-        this.currentOperation = 'Creating backup';
+        this.setOperation('Creating backup');
         // A failed backup must not keep the server down.
         await this.options.backups.create('restart', this.cleanEnd).then(
           (backup) => backup ?? this.log('Backup skipped: nothing to back up yet'),
@@ -322,7 +328,7 @@ export class ServerController implements Downtime {
       // A server waiting to be started again after a crash or a failed start counts as running.
       const wasRunning = Boolean(this.run) || this.wanted;
       await this.doStop();
-      this.currentOperation = operation;
+      this.setOperation(operation);
       let changing = false;
       try {
         await task(() => (changing = true));
@@ -344,6 +350,16 @@ export class ServerController implements Downtime {
     this.options.log.push('manager', text);
   }
 
+  /** Names what runs from now on, null for nothing. */
+  private setOperation(text: string | null): void {
+    this.operation = text === null ? null : { text, progress: null };
+  }
+
+  /** Where the operation is now; null leaves it as it is, and without an operation there is nothing to place. */
+  private setProgress(progress: Progress | null): void {
+    if (this.operation && progress) this.operation.progress = progress;
+  }
+
   private async exclusive(operation: () => Promise<void>): Promise<void> {
     if (this.isBusy) throw new HttpError(409, 'Another operation is in progress');
     this.isBusy = true;
@@ -356,7 +372,7 @@ export class ServerController implements Downtime {
       throw error;
     } finally {
       if (!this.run) this.currentState = 'stopped';
-      if (this.currentState !== 'starting') this.currentOperation = null;
+      if (this.currentState !== 'starting') this.setOperation(null);
       this.isBusy = false;
       if (this.shutdownPending) {
         this.shutdownPending = false;
@@ -499,7 +515,7 @@ export class ServerController implements Downtime {
     await this.install(override ?? instance.updates, allMods);
 
     this.currentState = 'starting';
-    this.currentOperation = 'Applying config';
+    this.setOperation('Applying config');
     const folders = installMods(allMods, (id) => steam.modDir(id), serverDir);
     const problems = this.options.checkContent();
     const errors = problems.filter((finding) => finding.severity === 'error').length;
@@ -542,7 +558,7 @@ export class ServerController implements Downtime {
     const remaining = readyTimeoutMs - (Date.now() - Date.parse(startedAt));
     if (remaining > 0) {
       this.currentState = 'starting';
-      this.currentOperation = 'Waiting for the server to accept players';
+      this.setOperation('Waiting for the server to accept players');
       // The supervision is the manager's own work, also of a run a user started: what it records names nobody.
       run.readyTimer = unattended(() =>
         setTimeout(() => {
@@ -552,7 +568,7 @@ export class ServerController implements Downtime {
       );
     } else {
       this.currentState = 'running';
-      this.currentOperation = null;
+      this.setOperation(null);
     }
     unattended(() => {
       run.rconPoll = setInterval(() => void this.pollRcon(), rconPollMs);
@@ -575,9 +591,10 @@ export class ServerController implements Downtime {
     if (game || updated.length > 0) {
       const what = [game && 'game', updated.length > 0 && plural(updated.length, 'mod')].filter(Boolean).join(' and ');
       this.currentState = 'updating';
-      this.currentOperation = `${installed ? 'Updating' : 'Installing'} ${what}`;
+      this.setOperation(`${installed ? 'Updating' : 'Installing'} ${what}`);
+      const describe = steamProgress(updated.map((mod) => ({ id: mod.id, title: mod.title ?? mod.name })));
       try {
-        await steam.update({ game, modIds: updated.map((mod) => mod.id) }, (step) => (this.currentOperation = step));
+        await steam.update({ game, modIds: updated.map((mod) => mod.id) }, (event) => this.setProgress(describe(event)));
       } catch (error) {
         this.options.record('update-failed', `Update failed: ${messageOf(error)}`);
         // Without an installation there is nothing to start; otherwise run what is there.
@@ -607,9 +624,9 @@ export class ServerController implements Downtime {
     const run = this.run;
     if (!run) return;
 
-    const { currentState: state, currentOperation: operation } = this;
+    const { currentState: state, operation } = this;
     this.currentState = 'stopping';
-    this.currentOperation = 'Stopping';
+    this.setOperation('Stopping');
     this.log('Stopping server');
     // Resolves whether the signal was sent. A 409 means the server has just ended; its exit event is on the way.
     const signal = (name: StopSignal) =>
@@ -637,7 +654,7 @@ export class ServerController implements Downtime {
     } catch (error) {
       if (this.run === run) {
         this.currentState = state;
-        this.currentOperation = operation;
+        this.operation = operation;
         // Once asked to shut down, the game's exit is the stop, not a crash to recover from.
         this.wanted = wanted && !asked;
       }
@@ -650,7 +667,7 @@ export class ServerController implements Downtime {
     clearTimeout(this.run?.readyTimer);
     if (this.currentState !== 'starting') return;
     this.currentState = 'running';
-    this.currentOperation = null;
+    this.setOperation(null);
   }
 
   private onExit(exit: GameExit): void {
@@ -663,7 +680,7 @@ export class ServerController implements Downtime {
     this.restartNeeded = false;
     this.log(`Server exited (${exit.signal ?? `code ${exit.code}`})`);
     this.currentState = 'stopped';
-    if (!this.isBusy) this.currentOperation = null;
+    if (!this.isBusy) this.setOperation(null);
     if (!this.wanted) return;
 
     const report = run && this.options.crashes.record(run.startedAt, exit);

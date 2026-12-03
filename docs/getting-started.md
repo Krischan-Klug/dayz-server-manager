@@ -74,21 +74,37 @@ docker compose --env-file .env.second up -d --build
 
 ## Setup wizard
 
-On a fresh instance the UI opens the setup wizard. Finishing it saves everything and signs you
-in. Nothing is downloaded yet: the manager never installs the server on its own. **Install and
-start** in the page header downloads the server and the mods (several gigabytes) and starts it;
-the Overview shows the progress. To take over a tested setup, import its
-[config package](backups-and-config-packages.md#config-packages) first, so the one download
-already brings its mission and mods.
+On a fresh instance the UI opens the setup wizard. It connects the manager to Steam and nothing
+more:
 
-- **Setup code and owner**: skipped when `UI_PASSWORD` is set; you then sign in as `owner` first.
-  Otherwise enter the setup code from the manager log and choose the first owner's name and
-  password.
-- **Steam account**: checked by signing in to Steam once. When the server is already installed,
-  you can continue without one; game updates and mods then do not work until one is added.
-- **Steam Web API key**: optional, checked with one Workshop search.
-- **Server**: name, max players, join password and an optional admin password: typing `#login`
-  and that password in the game chat gives admin rights.
+- **Welcome**: what is needed. Without `UI_PASSWORD` it asks for the setup code from the manager
+  log.
+- **Owner**: the first owner's name and password. Skipped when `UI_PASSWORD` is set; you then
+  sign in as `owner` first.
+- **Steam account**: checked by signing in to Steam once. The first check downloads SteamCMD and
+  lets it update itself, which takes a minute or two; the page shows each step with a bar. When
+  the server is already installed, you can continue without an account; game updates and mods
+  then do not work until one is added.
+- **Workshop search**: an optional Steam Web API key, checked with one Workshop search.
+
+The last step saves everything and signs you in. Nothing is downloaded yet: the manager never
+installs the server on its own. The closing page offers the two ways to go on, and neither starts
+a download:
+
+- **Take over an existing setup** opens Config → Export / Import. Import the
+  [config package](backups-and-config-packages.md#config-packages) of a tested instance first, so
+  the one download already brings its mission and mods.
+- **Start fresh** opens the Overview. **Install and start** in the page header downloads the
+  server and the mods (several gigabytes) and starts it.
+
+While that runs, the page header and the Overview show the current step: the game's download with
+percentage and size, then each mod by its place and name ("Mod 4 of 14: …"). Steam reports no
+percentage for a single mod.
+
+Server name, player limit and join password are set under Config → Game settings, best before the
+first start; a new server has no join password, so anyone can join it. The in-game admin password
+(typing `#login` and that password in the game chat gives admin rights) is set under Config →
+Accounts.
 
 Owners change the Steam account, the API key and the admin password later under Config →
 Accounts, checked the same way. Saved passwords and the key are never shown again. The admin

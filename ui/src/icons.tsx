@@ -229,3 +229,5 @@ export const ExternalIcon = icon(
 export const SaveIcon = icon(
   <path d="M5 4h11l4 4v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM8 4v5h7V4M8 20v-6h8v6" />,
 );
+
+export const CheckIcon = icon(<path d="M5 12.5l4.5 4.5L19 7.5" />);

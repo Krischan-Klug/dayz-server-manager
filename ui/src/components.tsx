@@ -16,7 +16,8 @@ import {
   type ReactNode,
 } from 'react';
 import { ROLE_LABELS, type Role } from '../../src/shared/roles';
-import type { ModUpdate, Status } from '../../src/shared/types';
+import { fractionOf, measureOf } from '../../src/shared/progress';
+import type { ModUpdate, Progress, Status } from '../../src/shared/types';
 import { formatWhen } from './format';
 import { HelpIcon, RefreshIcon, SaveIcon, type Icon } from './icons';
 import { useUnsaved } from './navigation';
@@ -551,8 +552,12 @@ interface StatusView {
   tone: Tone;
   label: string;
   detail: string | null;
+  /** An operation runs: `detail` is its current step, or its sentence while it names no step */
   busy: boolean;
 }
+
+/** What a running operation is doing right now, in one line. */
+const stepOf = (status: Status) => status.progress?.step ?? status.operation;
 
 const BUSY_LABELS = { starting: 'Starting', stopping: 'Stopping', updating: 'Updating' } as const;
 
@@ -567,28 +572,75 @@ export function viewOf(status: Status | undefined, reachable: boolean): StatusVi
     case 'starting':
     case 'stopping':
     case 'updating':
-      return { tone: 'warn', label: BUSY_LABELS[status.state], detail: status.operation, busy: true };
+      return { tone: 'warn', label: BUSY_LABELS[status.state], detail: stepOf(status), busy: true };
     case 'stopped':
       if (status.lastError) return { tone: 'error', label: 'Failed', detail: status.lastError, busy: false };
-      if (status.busy) return { tone: 'warn', label: 'Busy', detail: status.operation, busy: true };
+      if (status.busy) return { tone: 'warn', label: 'Busy', detail: stepOf(status), busy: true };
       return { tone: 'muted', label: status.installed ? 'Stopped' : 'Not installed', detail: null, busy: false };
   }
 }
 
+interface ServerStatusProps {
+  status: Status | undefined;
+  reachable: boolean;
+  /** Adds a bar for a running operation; where it sits is the stylesheet's (the page header draws it along its edge) */
+  bar?: boolean;
+  /** Leaves the step of a running operation to an `OperationProgress` next to it */
+  brief?: boolean;
+}
+
 /** The server state as a coloured dot, a label and an optional second line. */
-export function ServerStatus({ status, reachable }: { status: Status | undefined; reachable: boolean }) {
+export function ServerStatus({ status, reachable, bar = false, brief = false }: ServerStatusProps) {
   const { tone, label, detail, busy } = viewOf(status, reachable);
   return (
     <div className={classes('server-status', `tone-${tone}`, busy && 'busy')}>
       <span className="dot" />
       <span className="server-status-text">
         <strong>{label}</strong>
-        {detail && (
+        {detail && !(brief && busy) && (
           <span className="server-status-detail ellipsis" title={detail}>
             {detail}
           </span>
         )}
       </span>
+      {bar && busy && <ProgressBar progress={status?.progress ?? null} label={status?.operation ?? label} />}
+    </div>
+  );
+}
+
+/**
+ * A thin bar for something that runs. It fills only as far as `progress` says; without a number it
+ * moves without claiming one. Not a live region: its text changes with every poll.
+ */
+export function ProgressBar({ progress, label }: { progress: Progress | null; label: string }) {
+  const fraction = progress && fractionOf(progress);
+  const known = typeof fraction === 'number';
+  return (
+    <div
+      className={classes('progress-bar', !known && 'indeterminate')}
+      role="progressbar"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={known ? Math.round(fraction * 100) : undefined}
+      aria-valuetext={progress?.step}
+    >
+      <span style={known ? { width: `${fraction * 100}%` } : undefined} />
+    </div>
+  );
+}
+
+/** A running operation in full: its sentence, the current step, the bar and what SteamCMD measures. */
+export function OperationProgress({ operation, progress }: { operation: string; progress: Progress | null }) {
+  const measure = progress && measureOf(progress);
+  return (
+    <div className="operation">
+      <div className="operation-head">
+        <strong>{operation}</strong>
+        {measure && <span className="hint">{measure}</span>}
+      </div>
+      <ProgressBar progress={progress} label={operation} />
+      {progress && <span className="hint">{progress.step}</span>}
     </div>
   );
 }
