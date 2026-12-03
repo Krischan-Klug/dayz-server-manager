@@ -11,7 +11,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           # The major version of the images (node:24 in both Dockerfiles)
@@ -25,7 +25,7 @@ jobs:
   images:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: The image version in compose.yaml is the one in package.json
         run: |
           expected=$(node -p "require('./package.json').version")
