@@ -20,7 +20,9 @@ instance first with `docker compose up -d --build`. Run the tests from a shell w
 Bash on Windows); the archive tests need it. CI (`.github/workflows/ci.yml`) runs `npm ci`, the
 type check, the tests and the build on Ubuntu for every push and pull request, including the tests
 that are skipped on Windows, and builds both images. Dependabot (`.github/dependabot.yml`) proposes
-updates of the npm packages, the Node base images and the GitHub Actions every week.
+updates of the npm packages, the Node base images and the GitHub Actions every week. It stays within
+the Node major version: a new major changes both Dockerfiles, `node-version` in the CI workflow,
+`engines` and `@types/node` together, and only even versions get long-term support.
 
 Tests sit next to the code they test; `src/http/app.test.ts` drives the whole API. Shared helpers
 are in `src/testing.ts` (not part of the build): temp folders that are removed after the test file,
