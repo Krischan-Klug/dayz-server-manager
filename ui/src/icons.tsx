@@ -25,7 +25,7 @@ const icon = (shape: ReactNode, [x, y, width, height] = [0, 0, 24, 24]): Icon =>
     );
   };
 
-/** The logo: a can with a bean on it, cropped to its outline. */
+/** The logo: a can with a bean on it, cropped to its outline. The tab icon (`public/favicon.svg`) is the same shape. */
 export const BeansIcon = icon(
   <>
     <ellipse cx="12" cy="5.5" rx="6.5" ry="2.5" />

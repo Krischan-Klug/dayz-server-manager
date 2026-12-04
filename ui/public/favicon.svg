@@ -1,0 +1,9 @@
+<!-- The logo as the browser's tab icon: the can of BeansIcon (src/icons.tsx) on a dark tile, so it shows on light and dark tab bars. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+  <rect width="24" height="24" rx="5" fill="#0f0f0f" />
+  <g fill="none" stroke="#e6e6e6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="12" cy="5.5" rx="6.5" ry="2.5" />
+    <path d="M5.5 5.5v13c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5v-13" />
+    <ellipse cx="12" cy="14" rx="2.6" ry="1.6" transform="rotate(-30 12 14)" />
+  </g>
+</svg>
