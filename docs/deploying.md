@@ -1,7 +1,7 @@
 # Deploying
 
-Running an instance on a machine that is reachable from the internet. The `.env` settings are
-described in [Getting started](getting-started.md#settings-in-env).
+Running an instance on a machine that other machines reach: from the internet, or in your own
+network. The `.env` settings are described in [Getting started](getting-started.md#settings-in-env).
 
 ## Before the first start
 
@@ -16,8 +16,8 @@ described in [Getting started](getting-started.md#settings-in-env).
 
 Use `compose.yaml` as it is. The `manager` service only exposes port 8080 to the compose network;
 publish it through a reverse proxy with HTTPS. `compose.override.yaml` publishes the UI on
-`127.0.0.1:${UI_PORT}` for local use; Docker Compose loads it automatically, and deployments that
-name `compose.yaml` explicitly skip it.
+`${UI_BIND}:${UI_PORT}` for local use, `127.0.0.1:8080` by default; Docker Compose loads it
+automatically, and deployments that name `compose.yaml` explicitly skip it.
 
 The game has priority over the manager: the `server` service has eight times the CPU weight of the
 `manager` (`cpu_shares` 4096 against 512), and the manager is the first process the kernel ends
@@ -29,6 +29,19 @@ shows where to set one (`mem_limit`).
 A stop of the `server` container can take up to 11 minutes (`stop_grace_period`), since the game
 gets up to 10 minutes to save, see [Running the server](server.md#stopping). A platform that stops
 containers with a shorter timeout of its own cuts that short.
+
+## In your own network
+
+For a server at home that you manage from another computer, `UI_BIND` publishes the UI on another
+address of the machine: its address in your network, or `0.0.0.0` for all of its addresses.
+
+- The connection is plain HTTP: the password and the session cookie cross the network unencrypted.
+  Use it in a network you trust (LAN, VPN) and never as the way in from the internet; there, keep
+  `127.0.0.1` and put a reverse proxy with HTTPS in front.
+- A port that Docker publishes is open past host firewalls such as `ufw`. On a machine with a
+  public address, `0.0.0.0` puts the UI on the internet even when the firewall has no rule for it.
+- Leave `TRUST_PROXY` and `COOKIE_SECURE` unset: there is no proxy to trust, and a browser does not
+  keep a `Secure` cookie it got over HTTP, so signing in would have no effect.
 
 ## Coolify
 
