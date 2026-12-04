@@ -136,6 +136,11 @@ fieldset.checks.hook-event-list {
   overflow-wrap: anywhere;
 }
 
+/* A shipped list the mod's own one replaces: there to see, nothing to act on. */
+.file-table .replaced td {
+  color: var(--muted);
+}
+
 .file-table th:nth-child(2) {
   width: 130px;
 }

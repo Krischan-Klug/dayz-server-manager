@@ -176,13 +176,38 @@ describe('Economy', () => {
     const mtime = new Date('2026-12-01T10:00:00Z');
     fs.utimesSync(file, mtime, mtime);
     const shared = economy();
-    expect(shared.overview().mods[0]!.shipped).toEqual([{ path: 'types.xml', type: 'types' }]);
+    expect(shared.overview().mods[0]!.shipped).toEqual([{ path: 'types.xml', type: 'types', replaced: false }]);
     // Same time and size: taken from what was read before, even though the content is not a types file now.
     fs.writeFileSync(file, types('Rifle').replaceAll('type', 'xxxx'));
     fs.utimesSync(file, mtime, mtime);
-    expect(shared.overview().mods[0]!.shipped).toEqual([{ path: 'types.xml', type: 'types' }]);
+    expect(shared.overview().mods[0]!.shipped).toEqual([{ path: 'types.xml', type: 'types', replaced: false }]);
     fs.utimesSync(file, mtime, new Date(mtime.getTime() + 5000));
     expect(shared.overview().mods[0]!.shipped).toEqual([]);
+  });
+
+  it('marks shipped lists as replaced once the mod loads a list of its own of that type', () => {
+    content.mods = [{ id: '1', name: 'gear' }];
+    put('workshop/1/files/types_green.xml', types('GreenVest'));
+    put('workshop/1/files/types_black.xml', types('BlackVest'));
+    put('workshop/1/files/spawnable.xml', '<spawnabletypes><type name="GreenVest"></type></spawnabletypes>');
+    put('workshop/1/files/cfgeventspawns.xml', '<eventposdef></eventposdef>');
+    const shipped = () => economy().overview().mods[0]!.shipped;
+    const replaced = () => Object.fromEntries(shipped().flatMap((file) => ('type' in file ? [[file.path, file.replaced]] : [])));
+
+    expect(replaced()).toEqual({ 'files/spawnable.xml': false, 'files/types_black.xml': false, 'files/types_green.xml': false });
+
+    // A shipped file added as it is replaces nothing: the others may be the rest of a set.
+    economy().addShipped('1', 'files/types_green.xml');
+    expect(replaced()).toEqual({ 'files/spawnable.xml': false, 'files/types_black.xml': false });
+
+    // A list of the server's own replaces the shipped ones of its type, and only of its type.
+    economy().addFile('1', 'gear_types.xml', types('GreenVest', 'BlackVest'));
+    expect(replaced()).toEqual({ 'files/spawnable.xml': false, 'files/types_black.xml': true });
+    expect(shipped()).toContainEqual({ path: 'files/cfgeventspawns.xml', mergeInto: 'cfgeventspawns.xml' });
+
+    // Registered but gone, it replaces nothing.
+    fs.rmSync(at(`install/mpmissions/${mission}/mods/gear/gear_types.xml`));
+    expect(replaced()).toEqual({ 'files/spawnable.xml': false, 'files/types_black.xml': false });
   });
 
   it('refuses broken files and files that need merging by hand', () => {

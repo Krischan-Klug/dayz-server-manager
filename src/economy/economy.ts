@@ -112,8 +112,15 @@ export class Economy {
     const seen = new Set<string>();
     const owned = mods.map((mod) => {
       const own = folderOf(modFolder(mod));
+      const download = this.shipped(mod.id, seen);
+      const nameOf = (file: { path: string }) => nameKey(path.posix.basename(file.path));
+      const shippedNames = new Set(download.map(nameOf));
       const added = new Set(own.files.map((file) => nameKey(file.name)));
-      const shipped = this.shipped(mod.id, seen).filter((file) => !added.has(nameKey(path.posix.basename(file.path))));
+      // A list of the server's own: loaded, present, and not a file of the download under its name.
+      const ownTypes = new Set(own.files.filter((file) => file.exists && !shippedNames.has(nameKey(file.name))).map((file) => file.type));
+      const shipped = download
+        .filter((file) => !added.has(nameOf(file)))
+        .map((file): ShippedFile => ('type' in file ? { ...file, replaced: ownTypes.has(file.type) } : file));
       return { id: mod.id, title: modTitle(mod), ...own, shipped };
     });
     for (const file of this.kinds.keys()) if (!seen.has(file)) this.kinds.delete(file);
@@ -131,7 +138,7 @@ export class Economy {
   }
 
   /** Economy files in a mod's Workshop download, nothing while it is not downloaded. Notes each file looked at in `seen`. */
-  private shipped(id: string, seen: Set<string>): ShippedFile[] {
+  private shipped(id: string, seen: Set<string>): ({ path: string } & NonNullable<FileKind>)[] {
     const dir = this.modDir(id);
     return walk(dir)
       .filter((relative) => relative.toLowerCase().endsWith('.xml'))

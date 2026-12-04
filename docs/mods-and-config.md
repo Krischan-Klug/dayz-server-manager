@@ -103,6 +103,11 @@ neither are named in one line at the end.
   exist is marked **File missing**. The header counts these, in the warning colour, and has **Add
   files** to upload XML files from your computer into the mod's folder. The type is read from each
   file's root element.
+- **A list of your own replaces the shipped ones.** Once a mod's folder loads a file of a kind
+  that is not one of the download's files under its name, say your own `types` list built from
+  several of the author's, the shipped files of that kind are listed last, muted, as **Not used**,
+  and no longer counted. A shipped file added as it is does not do this: the other shipped files
+  stay **Not loaded**, as they may be the rest of a set.
 - **The Misc card** lists the files of `misc/`, has **Add files** for it, and shows the vanilla
   check (below). Every other folder `cfgeconomycore.xml` registers, for instance one a mission
   brings, appears in it as **Not sorted**, with **Move to Misc** and **Move to mod …**: its files

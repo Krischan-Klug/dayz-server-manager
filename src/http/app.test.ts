@@ -1303,7 +1303,7 @@ describe('economy', () => {
 
     const overview = await call('GET', '/api/economy', undefined, cookie);
     expect(overview.body).toEqual({
-      mods: [{ id: '1', title: 'Guns', folder: 'mods/guns', files: [], shipped: [{ path: 'Extras/types.xml', type: 'types' }] }],
+      mods: [{ id: '1', title: 'Guns', folder: 'mods/guns', files: [], shipped: [{ path: 'Extras/types.xml', type: 'types', replaced: false }] }],
       misc: { folder: 'misc', files: [] },
       unsorted: [{ folder: 'extra', files: [expect.objectContaining({ name: 'Cars.xml', entries: 1 })] }],
       vanilla: { references: [], missing: [] },

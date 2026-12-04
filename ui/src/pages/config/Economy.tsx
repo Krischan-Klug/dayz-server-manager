@@ -4,7 +4,7 @@ import { useLoad } from '../../async';
 import { Badge, Card, Empty, Field, LoadingCard, RetryBanner } from '../../components';
 import { ChestIcon } from '../../icons';
 import { replaceRouteQuery, useRouteQuery } from '../../navigation';
-import { AddFilesButton, FileTable, type Reload } from './economy/FileTable';
+import { AddFilesButton, FileTable, isReplaced, type Reload } from './economy/FileTable';
 import { MiscCard } from './economy/MiscCard';
 
 /** The name filter lives in the route query, so it is still set after opening a file and going back. */
@@ -14,8 +14,11 @@ function useNameFilter(): [string, (name: string) => void] {
   return [name, change];
 }
 
-/** What needs attention in a mod's card: files it ships that are not loaded, registered files that are missing. */
-const attentionOf = (mod: EconomyMod) => mod.shipped.length + mod.files.filter((file) => !file.exists).length;
+/**
+ * What needs attention in a mod's card: files it ships that are not loaded, unless a list of the
+ * server's own replaces them, and registered files that are missing.
+ */
+const attentionOf = (mod: EconomyMod) => mod.shipped.filter((file) => !isReplaced(file)).length + mod.files.filter((file) => !file.exists).length;
 
 /**
  * The economy files by owner: one card per mod that has or ships files, in load order, then Misc

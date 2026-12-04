@@ -650,7 +650,17 @@ export type ConfigCheck = { state: 'checked'; findings: Finding[] } | { state: '
 export type ShippedFile = {
   /** Path inside the mod's download */
   path: string;
-} & ({ type: string } | { mergeInto: string });
+} & (
+  | {
+      type: string;
+      /**
+       * The mod's folder loads a list of this type that is the server's own, not one the download
+       * ships: this file is then left out on purpose and needs no attention.
+       */
+      replaced: boolean;
+    }
+  | { mergeInto: string }
+);
 
 /** An extra economy file registered in cfgeconomycore.xml. */
 export interface EconomyFile {
