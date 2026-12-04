@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { writeAtomic } from '../atomic.js';
-import type { ServerConfig } from '../config/schema.js';
 import { cfgLine, quote, type CfgValue, type ManagedKey } from '../shared/settings.js';
+import type { ServerConfig } from '../shared/types.js';
 import { BATTLEYE } from './layout.js';
 
 /** serverDZ.cfg content. Values the manager owns override same-named `settings` entries. */

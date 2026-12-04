@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { tempName } from './atomic.js';
+import type { Ports } from './server/controller.js';
 import { MIN_PASSWORD_LENGTH } from './shared/roles.js';
 
 /** Secrets from the environment and those shared with the runner. Those of the accounts live in the AccountStore. */
@@ -11,12 +12,6 @@ interface EnvSecrets {
   uiPassword: string;
   /** Authenticates the manager to the runner in the server container */
   runnerToken: string;
-}
-
-export interface Ports {
-  game: number;
-  query: number;
-  rcon: number;
 }
 
 interface Env {

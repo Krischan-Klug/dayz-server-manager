@@ -13,7 +13,7 @@ that player, since slots are reused.
 ## Known players
 
 Every player seen joining or leaving, by BattlEye GUID, with the current name and up to 10 earlier
-ones, and the first and last time seen; the newest 5000 players are kept in `players.json`. A known player can be banned
+ones, and when they were last seen; the newest 5000 players are kept in `players.json`. A known player can be banned
 while offline.
 
 ## Bans

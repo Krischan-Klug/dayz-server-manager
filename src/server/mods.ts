@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ModRef } from '../config/schema.js';
 import { walk } from '../paths.js';
+import type { ModRef } from '../shared/types.js';
 
 /** The game's own signing key, which comes with the server installation and always stays. */
 const GAME_KEY = 'dayz.bikey';

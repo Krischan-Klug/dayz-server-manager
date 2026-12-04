@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { DEFAULT_INSTANCE } from '../../../../src/config/defaults';
-import { hasFlag, withFlag } from '../../../../src/shared/launch';
+import { DEFAULT_INSTANCE } from '../../../../src/shared/defaults';
 import { INSTANCE_BOUNDS } from '../../../../src/shared/limits';
 import { restartMessage } from '../../../../src/shared/restart';
 import { Button, Chip, ConfigLoading, Field, Fields, FormSection, IconButton, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
 import { BackupsIcon, DownloadIcon, LiveIcon, PlusIcon, RestartIcon, TrashIcon } from '../../icons';
+import { hasFlag, withFlag } from '../../launch';
 import { useInstanceForm, type FormSpec } from './form';
 import { Logging } from './Logging';
 import { nextTime, timesProblem } from './restarts';

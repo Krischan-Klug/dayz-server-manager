@@ -1,12 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { MAX_EDIT_BYTES, type ConfigFiles } from '../config/files.js';
-import type { ContentConfig, ModRef } from '../config/schema.js';
 import { HttpError } from '../errors.js';
 import { resolveInside, walk } from '../paths.js';
 import { missionPath } from '../server/layout.js';
 import { modTitle } from '../shared/mods.js';
-import type { EconomyFile, EconomyFolder, EconomyOverview, ShippedFile, VanillaReport } from '../shared/types.js';
+import type { ContentConfig, EconomyFile, EconomyFolder, EconomyOverview, ModRef, ShippedFile, VanillaReport } from '../shared/types.js';
 import { ECONOMY_CORE, ENTRY_TAG, fileKind, parseCeFolders, typesFiles, writeCeFolders, type CeFile, type CeFolder, type FileKind } from './core.js';
 import { mentionedNames, namedBlocks, xmlError } from './xml.js';
 

@@ -1,0 +1,60 @@
+import path from 'node:path';
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import type { EconomyOverview } from '../shared/types.js';
+import { allow } from './access.js';
+import { FILE_BODY, type Services } from './routes.js';
+
+const economyFile = z.object({ folder: z.string().min(1), name: z.string().min(1) });
+/** Where files go: a mod of the mod list by its id, or misc for null */
+const economyTarget = z.object({ modId: z.string().min(1).nullable() });
+/** A new file with its content, or a file of the mod's Workshop download by its path there */
+const economyFileInput = z.union([
+  economyTarget.extend({ name: z.string().min(1), content: z.string() }).strict(),
+  z.object({ modId: z.string().min(1), path: z.string().min(1) }).strict(),
+]);
+
+/** The economy files the mission's cfgeconomycore.xml registers, by mod and in misc. */
+export function economyRoutes(app: FastifyInstance, { economy, controller, events }: Services): void {
+  const { record } = events;
+
+  app.get('/api/economy', allow('config'), async (): Promise<EconomyOverview> => economy.overview());
+
+  /** Adds and registers a file in a mod's folder or in misc, or one from a mod's Workshop download. */
+  app.post('/api/economy/files', allow('config', FILE_BODY), async (request): Promise<EconomyOverview> => {
+    const input = economyFileInput.parse(request.body);
+    if ('path' in input) {
+      const { title } = economy.addShipped(input.modId, input.path);
+      record('changed', `Economy file added from ${title}: ${path.posix.basename(input.path)}`);
+    } else {
+      const { folder } = economy.addFile(input.modId, input.name, input.content);
+      record('changed', `Economy file added: ${folder}/${input.name}`);
+    }
+    controller.markRestartNeeded();
+    return economy.overview();
+  });
+
+  app.delete('/api/economy/files', allow('config'), async (request) => {
+    const { folder, name } = economyFile.parse(request.query);
+    economy.removeFile(folder, name);
+    controller.markRestartNeeded();
+    record('changed', `Economy file removed: ${folder}/${name}`);
+    return { ok: true };
+  });
+
+  /** Moves all files of a folder into a mod's folder or into misc. */
+  app.post('/api/economy/folders/move', allow('config'), async (request): Promise<EconomyOverview> => {
+    const { from, modId } = economyTarget.extend({ from: z.string().min(1) }).parse(request.body);
+    const moved = economy.moveFolder(from, modId);
+    controller.markRestartNeeded();
+    record('changed', `Economy folder ${from} moved to ${moved.folder}`);
+    return economy.overview();
+  });
+
+  app.post('/api/economy/vanilla', allow('config'), async (): Promise<EconomyOverview> => {
+    const added = economy.addMissingVanilla();
+    controller.markRestartNeeded();
+    record('changed', `Vanilla types added: ${added.count} in ${added.file}`);
+    return economy.overview();
+  });
+}

@@ -1,7 +1,7 @@
-import type { InstanceConfig } from '../config/schema.js';
 import { every } from '../every.js';
 import type { RunStatus } from '../server/controller.js';
 import { messageOf } from '../shared/format.js';
+import type { InstanceConfig } from '../shared/types.js';
 import type { Announcer } from './announcer.js';
 import type { PlayerRef, PlayerTracker } from './tracker.js';
 

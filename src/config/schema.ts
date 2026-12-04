@@ -2,60 +2,43 @@ import { z } from 'zod';
 import { INSTANCE_BOUNDS } from '../shared/limits.js';
 import { MAX_MESSAGE } from '../shared/messages.js';
 import { settingsProblem, type CfgValue } from '../shared/settings.js';
+import type { ContentConfig, InstanceConfig, ModRef } from '../shared/types.js';
 
 const workshopId = z.string().regex(/^\d+$/, 'Workshop id must be numeric');
 
 const mod = z.strictObject({
-  /** Steam Workshop id */
   id: workshopId,
-  /** Folder name on the server, becomes `@name` */
   name: z.string().regex(/^[a-z0-9_-]+$/, 'Lowercase letters, digits, - and _ only'),
-  /** Workshop title, stored so the UI does not need to ask Steam */
   title: z.string().optional(),
-  /** Workshop ids of the items this mod requires */
   requires: z.array(workshopId).optional(),
-});
+}) satisfies z.ZodType<ModRef>;
 
 const cfgValue = z.union([z.string(), z.number(), z.array(z.string())]) satisfies z.ZodType<CfgValue>;
 
 /** A value written into serverDZ.cfg: a line break would end its entry. */
 const cfgText = z.string().regex(/^[^\r\n]*$/, 'Line breaks are not allowed');
 
-/**
- * Settings of this one installation. They stay local and are never part of a config package:
- * a dev and a production instance differ here on purpose.
- */
+/** The instance settings as `instance.yaml` and the API accept them. */
 export const instanceSchema = z.strictObject({
-  /** Server name in the browser (hostname) */
   name: cfgText.min(1),
   maxPlayers: z.number().int().min(INSTANCE_BOUNDS.maxPlayers.min).max(INSTANCE_BOUNDS.maxPlayers.max),
-  /** Password to join, empty for a public server */
   password: cfgText,
   autoStart: z.boolean(),
   launchArgs: z.array(z.string()),
-  /** Logs and dumps of this many server starts are kept, per kind of file */
   keepLogs: z.number().int().min(INSTANCE_BOUNDS.keepLogs.min),
   restart: z.strictObject({
-    /** Local times, HH:MM */
     times: z.array(z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Expected HH:MM')),
     warnMinutes: z.array(z.number().int().positive()),
-    /** In-game warning; `{minutes}` and `{reason}` are replaced */
     message: z.string(),
   }),
   updates: z.strictObject({
-    /** How often to ask Steam for game and mod updates */
     checkMinutes: z.number().int().min(INSTANCE_BOUNDS.checkMinutes.min),
-    /** Install game updates on every start and plan a restart when one is released */
     game: z.boolean(),
-    /** The same for mod updates */
     mods: z.boolean(),
-    /** Countdown of a restart planned for an update */
     restartDelayMinutes: z.number().int().min(INSTANCE_BOUNDS.restartDelayMinutes.min),
   }),
   messages: z.strictObject({
-    /** Sent to each player who joins, empty for none; `{name}` is replaced */
     welcome: z.string().max(MAX_MESSAGE),
-    /** Sent to everyone, counted from the server start */
     recurring: z.array(
       z.strictObject({
         text: z.string().min(1).max(MAX_MESSAGE),
@@ -65,23 +48,16 @@ export const instanceSchema = z.strictObject({
     ),
   }),
   backup: z.strictObject({
-    /** Create a backup on every planned restart */
     onRestart: z.boolean(),
-    /** Automatic backups to keep; manual and uploaded ones stay until deleted */
     keep: z.number().int().min(INSTANCE_BOUNDS.backupKeep.min),
   }),
-});
+}) satisfies z.ZodType<InstanceConfig>;
 
-/**
- * What the server is: mission, mods and gameplay settings. Config packages carry it, with the
- * mission folder and profiles/, from one instance to another.
- */
+/** The content as `content.yaml` and the API accept it, with the rules across its keys. */
 export const contentSchema = z.strictObject({
-  /** Mission folder inside mpmissions/, e.g. dayzOffline.chernarusplus */
   mission: z.string().regex(/^[\w-]+(\.[\w-]+)*$/, 'A folder name: letters, digits, _ and -, parts separated by single dots'),
   mods: z.array(mod),
   serverMods: z.array(mod),
-  /** serverDZ.cfg entries, passed through as they are */
   settings: z.record(z.string().regex(/^[A-Za-z_]\w*$/), cfgValue),
 }).superRefine(({ mods, serverMods, settings }, context) => {
   // What the UI refuses as well. Reading holds a file to these too, see `tolerant`.
@@ -93,16 +69,7 @@ export const contentSchema = z.strictObject({
     // Two mods in one `@name` folder would overwrite each other on the server.
     if (twice) context.addIssue({ code: 'custom', path: ['mods'], message: `Two mods have the ${key === 'id' ? 'Workshop id' : 'folder name'} ${twice[key]}` });
   }
-});
-
-export type InstanceConfig = z.infer<typeof instanceSchema>;
-export type ContentConfig = z.infer<typeof contentSchema>;
-export type ModRef = ContentConfig['mods'][number];
-
-export interface ServerConfig {
-  instance: InstanceConfig;
-  content: ContentConfig;
-}
+}) satisfies z.ZodType<ContentConfig>;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from '../config/defaults.js';
+import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from '../shared/defaults.js';
 import type { ModRef } from '../shared/types.js';
 import { contentChange, counted, instanceChange, rconText } from './changes.js';
 

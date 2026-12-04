@@ -28,7 +28,7 @@ services:
     restart: unless-stopped
     stop_grace_period: 90s
     <<: *hardening
-    # The game comes first on a shared machine: a quarter of the default CPU weight, and the first
+    # The game comes first on a shared machine: half the default CPU weight, and the first
     # process the kernel ends when memory runs out.
     cpu_shares: 512
     oom_score_adj: 500

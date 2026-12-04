@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { DEFAULT_INSTANCE } from '../../../../src/config/defaults';
-import { argValue, withArgValue } from '../../../../src/shared/launch';
+import { DEFAULT_INSTANCE } from '../../../../src/shared/defaults';
 import { INSTANCE_BOUNDS } from '../../../../src/shared/limits';
 import { parseSettings, renderSettings } from '../../../../src/shared/settings';
 import type { EditorHandle } from '../../CodeEditor';
@@ -8,6 +7,7 @@ import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
 import { Banner, Button, CodeEditor, CompareView, ConfigLoading, Field, Fields, FormSection, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
 import { GamepadIcon } from '../../icons';
+import { argValue, withArgValue } from '../../launch';
 import { CompareDialog } from '../../confirm';
 import { ConfigChangedError, useConfig } from '../../session';
 import { useInstanceForm, type FormSpec } from './form';

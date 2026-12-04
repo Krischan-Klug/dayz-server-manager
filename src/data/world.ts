@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { missionDir, worldFolders } from './server/layout.js';
-import type { WipeScope } from './shared/types.js';
+import { missionDir, worldFolders } from '../server/layout.js';
+import type { WipeScope } from '../shared/types.js';
 
 // The world state of a mission: its world folders (see `isWorldFolder`), which hold everything the
 // game persists, mods' data included.

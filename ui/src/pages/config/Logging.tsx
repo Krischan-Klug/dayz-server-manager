@@ -1,9 +1,9 @@
-import { hasFlag, withFlag } from '../../../../src/shared/launch';
 import { settingValue, withSetting } from '../../../../src/shared/settings';
 import type { ContentConfig } from '../../../../src/shared/types';
 import { useAction } from '../../async';
 import { ConfigLoading, Field, Fields, FormSection, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
 import { LogFileIcon } from '../../icons';
+import { hasFlag, withFlag } from '../../launch';
 import { useContentForm, useInstanceForm, type FormSpec, type Problems } from './form';
 
 const ADMIN_LOG = '-adminlog';

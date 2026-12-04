@@ -1,9 +1,8 @@
 import fs from 'node:fs';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { DEFAULT_INSTANCE } from '../config/defaults.js';
-import type { InstanceConfig } from '../config/schema.js';
 import { parsePlayers, type RconPlayer } from '../server/rcon.js';
-import type { ServerState } from '../shared/types.js';
+import { DEFAULT_INSTANCE } from '../shared/defaults.js';
+import type { InstanceConfig, ServerState } from '../shared/types.js';
 import { testFolder } from '../testing.js';
 import { AccessLists } from './access.js';
 import { Announcer } from './announcer.js';

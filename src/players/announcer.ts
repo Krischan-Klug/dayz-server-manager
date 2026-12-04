@@ -1,6 +1,6 @@
-import type { InstanceConfig } from '../config/schema.js';
 import { clock } from '../shared/format.js';
 import { fill, oneLine, type Placeholder } from '../shared/messages.js';
+import type { InstanceConfig } from '../shared/types.js';
 
 interface AnnouncerOptions {
   /** Runs an RCon command; rejects while RCon is not connected */

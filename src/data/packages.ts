@@ -3,16 +3,15 @@ import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { ArchiveDir, extract, originFields, receive, tar } from './archives.js';
-import type { ConfigFiles } from './config/files.js';
-import { readContent, writeContent, type ConfigStore } from './config/store.js';
-import { HttpError } from './errors.js';
-import type { RecordEvent } from './events.js';
-import type { Downtime } from './server/downtime.js';
-import { isNativeCode, MISSIONS, PROFILES } from './server/layout.js';
-import { messageOf } from './shared/format.js';
-import { mapOf } from './shared/missions.js';
-import { listChange } from './shared/mods.js';
+import type { ConfigFiles } from '../config/files.js';
+import { readContent, writeContent, type ConfigStore } from '../config/store.js';
+import { HttpError } from '../errors.js';
+import type { RecordEvent } from '../events.js';
+import type { Downtime } from '../server/downtime.js';
+import { isNativeCode, MISSIONS, PROFILES } from '../server/layout.js';
+import { messageOf } from '../shared/format.js';
+import { mapOf } from '../shared/missions.js';
+import { listChange } from '../shared/mods.js';
 import type {
   ConfigPackage,
   FileComparison,
@@ -21,7 +20,9 @@ import type {
   PackageManifest,
   PackagePreview,
   SettingChange,
-} from './shared/types.js';
+} from '../shared/types.js';
+import { ArchiveDir, originFields, receive } from './archives.js';
+import { extract, tar } from './tar.js';
 import { moveWorld } from './world.js';
 
 /** Only the automatic `before-import` packages are pruned; packages a person made stay until deleted. */

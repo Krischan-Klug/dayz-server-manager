@@ -1,18 +1,17 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { RecordEvent } from '../events.js';
 import { ROLES } from '../shared/roles.js';
 import type { NewUser, User, UserUpdate } from '../shared/types.js';
-import type { UserStore } from '../users.js';
 import { allow, signedIn } from './access.js';
-import { nameParams } from './params.js';
+import { nameParams, type Services } from './routes.js';
 
 const role = z.enum(ROLES);
 const newUser = z.object({ name: z.string(), role, password: z.string() }) satisfies z.ZodType<NewUser>;
 const userUpdate = z.object({ role: role.optional(), password: z.string().optional() }) satisfies z.ZodType<UserUpdate>;
 
 /** The users of the manager: `/api/users/...`, for owners. A new or changed user is answered with that user. */
-export function userRoutes(app: FastifyInstance, users: UserStore, record: RecordEvent): void {
+export function userRoutes(app: FastifyInstance, { users, events }: Services): void {
+  const { record } = events;
   /** An existing user as the list shows it, by name in any case. */
   const listed = (name: string): User => {
     const { name: key } = users.find(name)!;

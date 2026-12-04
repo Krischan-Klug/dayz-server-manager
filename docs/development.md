@@ -39,20 +39,54 @@ Output a test does not check is silenced. The UI's tests share `ui/src/testing.t
 
 ## Layout
 
+Every file and folder at the top of `src/` and `ui/src/`; tests sit next to the code they test and
+are not listed.
+
 | Path | Contents |
 | --- | --- |
-| `src/main.ts` | Entry point of the manager: TypeScript on Node with Fastify. |
-| `src/http/` | Routes, access control, sessions, security headers, `changed` sentences. |
-| `src/shared/` | Shared by backend and UI: the API types (`types.ts`), events (`events.ts`), hooks (`hooks.ts`), roles (`roles.ts`), text formatting (`format.ts`), the bounds of numbers the API and the UI's inputs share (`limits.ts`), the mod title, load order rule and mod list comparison (`mods.ts`), the patterns of player ids (`players.ts`), message and `serverDZ.cfg` helpers. |
-| `src/config/` | Config schema (`schema.ts`), defaults, the store for `instance.yaml` and `content.yaml`, the config files. |
-| `src/maintenance/` | The restart coordinator: schedule, update checks and the plan. |
+| `src/main.ts` | Entry point of the manager: builds every part and starts the HTTP server and the loops. |
+| `src/http/` | The API on Fastify. `app.ts` only assembles: security headers (`security.ts`), access control (`access.ts`, sessions and logins in `auth.ts`), error answers, the route modules and the UI. Each route module holds the routes of one subject (`session.ts`, `users.ts`, `server.ts`, `monitoring.ts`, `hooks.ts`, `players.ts`, `config.ts`, `files.ts`, `economy.ts`, `data.ts`) and has the one signature of `routes.ts`, which also holds what more than one of them uses; `changes.ts` writes the `changed` sentences. |
+| `src/shared/` | Shared by backend and UI, and the only part of the manager the UI imports: the API types and the plain config types (`types.ts`), the config defaults (`defaults.ts`), events (`events.ts`), hooks (`hooks.ts`), roles (`roles.ts`), text formatting (`format.ts`), the bounds of numbers the API and the UI's inputs share (`limits.ts`), the mod title, load order rule and mod list comparison (`mods.ts`), the patterns of player ids (`players.ts`), message, restart, mission, progress and `serverDZ.cfg` helpers. |
+| `src/config/` | The zod schemas of the config (`schema.ts`), the store for `instance.yaml` and `content.yaml`, and the config files of the mission folder and `profiles/` (`files.ts`). |
+| `src/data/` | The data area: the archive folder (`archives.ts`) with GNU tar and a reader that checks every entry before tar unpacks (`tar.ts`), world backups (`backups.ts`), config packages (`packages.ts`) and the world state of a mission (`world.ts`). |
 | `src/server/` | Server controller, runner client, RCon, mod installation, `serverDZ.cfg`. `downtime.ts` is the contract for work that needs the game stopped, which the controller carries out and backups, config packages and restarts use. `layout.ts` is the one place that knows how the game lays out its server folder: mission and profile folders, which mission folders are world state (every `storage_*`), the player lists, and which files are logs, dumps or native code. |
-| `src/players/`, `src/hooks/`, `src/economy/`, `src/checks/`, `src/steam/` | Players and bans, outgoing hooks, economy files, config check, SteamCMD and Workshop API. |
+| `src/maintenance/` | The restart coordinator: schedule, update checks and the plan. |
+| `src/players/` | Players: who is online, known players, bans, whitelist and priority queue, the announcer, scheduled messages and the admin log reader. |
+| `src/hooks/` | Outgoing hooks: their store, the dispatcher, a queue per hook and what they send. |
+| `src/economy/` | The economy files `cfgeconomycore.xml` registers. |
+| `src/checks/` | The config check and the syntax check of XML and JSON files. |
+| `src/steam/` | SteamCMD, its progress lines and manifests, and the Workshop API. |
 | `src/events.ts` | The one event source for history, log and hooks. |
-| `src/accounts.ts`, `src/users.ts`, `src/passwords.ts`, `src/secrets.ts` | The accounts in `secrets.json`, the users in `users.json`, the hashing of their passwords, and reading, writing and comparing secrets. |
-| `src/process.ts`, `src/every.ts`, `src/paths.ts`, `src/atomic.ts` | Helpers with one job each: running a command with everything it starts (SteamCMD and `tar`), a task every N ms that never overlaps itself and can be stopped, walking a folder and resolving a path inside it, atomic writes and the name of their temporary files. |
+| `src/logs.ts` | The live log: the manager's, SteamCMD's and the game's lines in memory, with subscribers. |
 | `src/logfiles.ts` | The game's logs and dumps: the list, reading the end of a file, and which were written during the current run (crash reports and the admin log reader ask here). |
-| `ui/` | React with Vite; pages in `ui/src/pages/`. `async.tsx` loads data and runs actions with toasts, `status.tsx` holds the polled server status, `session.tsx` the signed-in user and the shared config. |
+| `src/crashes.ts` | Crash reports, one Markdown file per unexpected exit of the game. |
+| `src/metrics.ts` | The server's load over time and the disk space of the data volume. |
+| `src/env.ts` | The environment of the manager process: ports, folders, switches and the secrets it shares with the runner. |
+| `src/accounts.ts`, `src/users.ts`, `src/passwords.ts`, `src/secrets.ts` | The accounts in `secrets.json`, the users in `users.json`, the hashing of their passwords, and reading, writing and comparing secrets. |
+| `src/actor.ts` | The user on whose behalf work runs, through every await and timer it starts. |
+| `src/errors.ts` | `HttpError`, an error whose message the API may show. |
+| `src/fetch.ts` | The part of `fetch` the outgoing requests use (Steam's Web API, hooks), for tests to answer in its place. |
+| `src/jsonlines.ts` | A JSON lines file of a bounded set of entries, such as the history. |
+| `src/process.ts`, `src/every.ts`, `src/paths.ts`, `src/atomic.ts` | Helpers with one job each: running a command with everything it starts (SteamCMD and `tar`), a task every N ms that never overlaps itself and can be stopped, walking a folder and resolving a path inside it, atomic writes and the name of their temporary files. |
+| `src/testing.ts` | Helpers of the backend's tests, not part of the build. |
+| `src/imports.test.ts` | Holds the import rule of `src/shared/` and the UI, see below. |
+| `ui/src/main.tsx`, `ui/src/App.tsx` | Entry point of the UI and its frame: sidebar, header and the page of the route. |
+| `ui/src/pages/` | One file per page, its cards and dialogs in a folder of the same name. |
+| `ui/src/api.ts` | The client of the API: one function per request. |
+| `ui/src/async.tsx` | Loading data and running actions, with toasts. |
+| `ui/src/status.tsx` | The polled server status. |
+| `ui/src/session.tsx` | The signed-in user and the shared config. |
+| `ui/src/router.ts`, `ui/src/navigation.tsx`, `ui/src/sections.tsx` | The hash routing with its guard for unsaved changes, its connection to the browser, and pages of sections. |
+| `ui/src/Setup.tsx` | The first-run setup wizard. |
+| `ui/src/ServerControls.tsx` | The server state and its actions in the header of every page. |
+| `ui/src/UserMenu.tsx` | The signed-in user's menu: own password and sessions. |
+| `ui/src/components.tsx`, `ui/src/confirm.tsx`, `ui/src/icons.tsx` | The UI's building blocks, its dialogs and its icons. |
+| `ui/src/Chart.tsx` | The line charts of the Performance card. |
+| `ui/src/CodeEditor.tsx`, `ui/src/CompareView.tsx`, `ui/src/codemirror.ts` | The code editor, the side-by-side comparison of two versions of a file, and their syntax highlighting (CodeMirror). |
+| `ui/src/format.ts` | Sizes, times and durations in the browser's locale and time zone. |
+| `ui/src/launch.ts` | Reading and switching single launch arguments in the instance's list. |
+| `ui/src/styles.css` | The one stylesheet. |
+| `ui/src/testing.ts` | Helpers of the UI's tests. |
 | `runner/` | `runner.mjs`, one dependency-free JavaScript file with JSDoc types, and its own Dockerfile. Covered by `npm test` and `npm run typecheck`. |
 | `Dockerfile`, `compose.yaml` | The manager image and the instance. |
 | `CHANGELOG.md` | What changed in each release, with upgrade notes. |
@@ -63,12 +97,16 @@ Output a test does not check is silenced. The UI's tests share `ui/src/testing.t
   every text into the game through the announcer (`src/players/announcer.ts`).
 - An operation by hand is checked by its route first and refused while nothing has changed; only
   then it begins through `maintenance.manual` and is answered with `202` by the one helper for
-  that in `src/http/app.ts`. What only the
-  running operation finds out (nothing to back up yet, a server container that does not answer)
-  is its outcome, not a refusal.
+  that, `detached` in `src/http/routes.ts`. What only the running operation finds out (nothing
+  to back up yet, a server container that does not answer) is its outcome, not a refusal.
 - `content.yaml` and `instance.yaml` are read and written by the config store only.
 - Every `/api` route declares its access level with `allow(...)` from `src/http/access.ts`; the
-  manager refuses to start otherwise.
+  manager refuses to start otherwise. Routes live in the route module of their subject, each a
+  `Routes` (`src/http/routes.ts`) that receives the same `Services`; `app.ts` only assembles.
+- The UI imports only `src/shared/` of the manager, and `src/shared/` imports nothing outside
+  itself (its tests `vitest`): what the UI needs of the server's knowledge goes there, and the
+  server's own code, such as the zod schemas, stays out. `src/imports.test.ts` checks both
+  directions by reading the import statements.
 - The mission folder and `profiles/` on the server are the only truth; the manager keeps no copy.
 - No IP addresses are stored or logged.
 - The images contain no server content.

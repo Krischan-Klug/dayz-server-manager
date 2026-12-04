@@ -3,10 +3,9 @@ import { BlockList, isIP } from 'node:net';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { HttpError } from '../errors.js';
-import type { RecordEvent } from '../events.js';
-import type { Hooks } from '../hooks/hooks.js';
 import { HOOK_EVENTS, HOOK_KINDS, MAX_HOOK_NAME, MAX_HOOK_SECRET, type Delivery, type Hook, type HookInput, type HookUpdate } from '../shared/hooks.js';
 import { allow } from './access.js';
+import type { Services } from './routes.js';
 
 const hookInput = z.object({
   name: z.string().trim().min(1).max(MAX_HOOK_NAME),
@@ -53,10 +52,11 @@ async function checkHost(url: string): Promise<void> {
 }
 
 /** The outgoing hooks: `/api/hooks/...`. URLs and secrets go in, never out, also not into the history. */
-export function hookRoutes(app: FastifyInstance, hooks: Hooks, record: RecordEvent, allowPrivate: boolean): void {
+export function hookRoutes(app: FastifyInstance, { hooks, events, allowPrivateHooks }: Services): void {
+  const { record } = events;
   const nameOf = (id: string) => hooks.list().find((hook) => hook.id === id)?.name;
   const checked = async (url: string | undefined) => {
-    if (url !== undefined && !allowPrivate) await checkHost(url);
+    if (url !== undefined && !allowPrivateHooks) await checkHost(url);
   };
 
   app.get('/api/hooks', allow('config'), async (): Promise<Hook[]> => hooks.list());

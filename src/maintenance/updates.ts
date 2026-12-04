@@ -1,7 +1,6 @@
-import type { ModRef } from '../config/schema.js';
 import { messageOf } from '../shared/format.js';
 import { modTitle } from '../shared/mods.js';
-import type { GameUpdate, ModUpdate, UpdateState } from '../shared/types.js';
+import type { GameUpdate, ModRef, ModUpdate, UpdateState } from '../shared/types.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 
 /** The first check runs this long after the manager starts. */

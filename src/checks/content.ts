@@ -1,10 +1,9 @@
 import type { ConfigFiles } from '../config/files.js';
-import type { ContentConfig } from '../config/schema.js';
 import { ECONOMY_CORE, fileKind, parseCeFolders, typesFiles, type CeFolder } from '../economy/core.js';
 import { blocks, mentionedNames, withoutComments } from '../economy/xml.js';
 import { missionPath } from '../server/layout.js';
 import { modTitle, orderProblems } from '../shared/mods.js';
-import type { Finding } from '../shared/types.js';
+import type { ContentConfig, Finding } from '../shared/types.js';
 import { syntaxError } from './syntax.js';
 
 /** The config files of the current mission and of profiles/ that can be edited, each read once, by path. */

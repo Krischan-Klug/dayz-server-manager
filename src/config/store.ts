@@ -5,10 +5,10 @@ import YAML from 'yaml';
 import { ZodError, type z } from 'zod';
 import { writeAtomic } from '../atomic.js';
 import { HttpError } from '../errors.js';
+import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from '../shared/defaults.js';
 import { messageOf } from '../shared/format.js';
-import type { ConfigState } from '../shared/types.js';
-import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from './defaults.js';
-import { contentSchema, instanceSchema, tolerant, type ContentConfig, type InstanceConfig } from './schema.js';
+import type { ConfigState, ContentConfig, InstanceConfig } from '../shared/types.js';
+import { contentSchema, instanceSchema, tolerant } from './schema.js';
 
 const storedInstance = tolerant(instanceSchema, DEFAULT_INSTANCE);
 const storedContent = tolerant(contentSchema, DEFAULT_CONTENT);

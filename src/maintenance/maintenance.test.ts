@@ -1,9 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_INSTANCE } from '../config/defaults.js';
-import type { InstanceConfig, ModRef } from '../config/schema.js';
 import type { RestartOptions } from '../server/controller.js';
+import { DEFAULT_INSTANCE } from '../shared/defaults.js';
 import { reasonText } from '../shared/restart.js';
-import type { RestartReason, ServerState } from '../shared/types.js';
+import type { InstanceConfig, ModRef, RestartReason, ServerState } from '../shared/types.js';
 import type { UpdateOptions, UpdateRequest } from '../steam/steamcmd.js';
 import { settle } from '../testing.js';
 import { Maintenance, type MaintainedServer } from './maintenance.js';

@@ -1,4 +1,5 @@
 import { HttpError } from '../errors.js';
+import type { Fetch } from '../fetch.js';
 import { WORKSHOP_PAGE_SIZE } from '../shared/limits.js';
 import type { WorkshopItem, WorkshopRef, WorkshopSearch } from '../shared/types.js';
 import { GAME_APP } from './steamcmd.js';
@@ -11,8 +12,6 @@ const GET_DETAILS_URL = `${API}/IPublishedFileService/GetDetails/v1/`;
 // EPublishedFileQueryType
 const RANKED_BY_TEXT_SEARCH = 11;
 const RANKED_BY_SUBSCRIPTIONS = 12;
-
-export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /** What Steam reports about one Workshop item. */
 interface WorkshopDetails {

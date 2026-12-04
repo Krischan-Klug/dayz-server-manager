@@ -1,13 +1,12 @@
-import type { InstanceConfig } from '../config/schema.js';
 import { HttpError } from '../errors.js';
-import { every } from '../every.js';
 import type { RecordEvent } from '../events.js';
+import { every } from '../every.js';
 import type { Announcer } from '../players/announcer.js';
 import type { RestartOptions, RunStatus } from '../server/controller.js';
 import type { StoppedWork } from '../server/downtime.js';
 import { clock, messageOf } from '../shared/format.js';
 import { reasonText } from '../shared/restart.js';
-import type { ModUpdate, RestartPlan, RestartReason, ServerAction, Status, UpdateState } from '../shared/types.js';
+import type { InstanceConfig, ModUpdate, RestartPlan, RestartReason, ServerAction, Status, UpdateState } from '../shared/types.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 import { UpdateGuard } from './guard.js';
 import { mergeReasons, RestartPlanner, type PlanSettings, type ServerView } from './plan.js';

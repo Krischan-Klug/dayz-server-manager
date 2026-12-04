@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { argValue, hasFlag, withArgValue, withFlag } from './launch.js';
+import { argValue, hasFlag, withArgValue, withFlag } from './launch';
 
 const ARGS = ['-adminlog', '-mystery=1', '-doLogs', '-freezecheck'];
 

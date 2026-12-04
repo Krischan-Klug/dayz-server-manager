@@ -1,7 +1,7 @@
-// Free of the schema library, so the UI can show the defaults too.
-import type { ContentConfig, InstanceConfig } from './schema.js';
+// What a fresh instance starts with; the UI shows these as placeholders.
+import type { ContentConfig, InstanceConfig } from './types.js';
 
-/** What a fresh instance starts with. */
+/** The instance settings of a fresh instance. */
 export const DEFAULT_INSTANCE: InstanceConfig = {
   name: 'DayZ Server',
   maxPlayers: 60,
@@ -15,6 +15,7 @@ export const DEFAULT_INSTANCE: InstanceConfig = {
   backup: { onRestart: true, keep: 14 },
 };
 
+/** The content of a fresh instance. */
 export const DEFAULT_CONTENT: ContentConfig = {
   mission: 'dayzOffline.chernarusplus',
   mods: [],

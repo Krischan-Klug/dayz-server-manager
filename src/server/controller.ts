@@ -1,10 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { unattended } from '../actor.js';
-import type { ModRef } from '../config/schema.js';
 import type { ConfigStore } from '../config/store.js';
 import type { CrashReports } from '../crashes.js';
-import type { Ports } from '../env.js';
 import { HttpError } from '../errors.js';
 import type { RecordEvent } from '../events.js';
 import { pruneLogs } from '../logfiles.js';
@@ -12,15 +10,15 @@ import type { LogBus } from '../logs.js';
 import type { PlayerTracker } from '../players/tracker.js';
 import { messageOf, plural } from '../shared/format.js';
 import { modTitle } from '../shared/mods.js';
-import type { ConfigCheck, EventData, Finding, Progress, ServerState, Status } from '../shared/types.js';
+import type { ConfigCheck, EventData, Finding, ModRef, Progress, ServerState, Status } from '../shared/types.js';
 import { steamProgress } from '../steam/progress.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 import { launchArgs, writeBattlEyeCfg, writeServerCfg } from './cfg.js';
 import type { Downtime, StoppedTask, StoppedWork } from './downtime.js';
 import { GAME_BINARY } from './layout.js';
-import type { GameExit, Runner, RunnerStatus, StopSignal } from './runner.js';
 import { installMods, mirrorOf } from './mods.js';
 import { parsePlayers, RconClient } from './rcon.js';
+import type { GameExit, Runner, RunnerStatus, StopSignal } from './runner.js';
 
 const TIMING = {
   /** Also keeps the RCon session alive: BattlEye drops a client that sends nothing for 45 s. */
@@ -77,6 +75,13 @@ const NO_WORK: StoppedWork = { operation: 'Restarting', task: async () => {} };
 export interface RunStatus extends Pick<Status, 'state' | 'startedAt' | 'rconConnected' | 'players'> {
   /** How many players are online; null while nobody can know: the game is down or RCon is not connected */
   playersOnline: number | null;
+}
+
+/** The ports of the game: its game port, the Steam query port and the RCon port. */
+export interface Ports {
+  game: number;
+  query: number;
+  rcon: number;
 }
 
 export type ServerSteam = Pick<SteamCmd, 'configured' | 'modDir' | 'update' | 'installedBuild'>;

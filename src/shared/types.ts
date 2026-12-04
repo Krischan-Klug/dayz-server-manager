@@ -1,10 +1,84 @@
 // API contract shared between the manager backend and the UI.
-import type { ContentConfig, InstanceConfig, ModRef, ServerConfig } from '../config/schema.js';
 import type { EventType } from './events.js';
 import type { Role } from './roles.js';
 import type { CfgValue } from './settings.js';
 
-export type { ContentConfig, InstanceConfig, ModRef, ServerConfig };
+// The config: the plain types. The schemas in src/config/schema.ts validate them.
+
+/**
+ * Settings of this one installation, kept in `instance.yaml`. They stay local and are never part
+ * of a config package: a dev and a production instance differ here on purpose.
+ */
+export interface InstanceConfig {
+  /** Server name in the browser (hostname) */
+  name: string;
+  maxPlayers: number;
+  /** Password to join, empty for a public server */
+  password: string;
+  autoStart: boolean;
+  launchArgs: string[];
+  /** Logs and dumps of this many server starts are kept, per kind of file */
+  keepLogs: number;
+  restart: {
+    /** Local times, HH:MM */
+    times: string[];
+    warnMinutes: number[];
+    /** In-game warning; `{minutes}` and `{reason}` are replaced */
+    message: string;
+  };
+  updates: {
+    /** How often to ask Steam for game and mod updates */
+    checkMinutes: number;
+    /** Install game updates on every start and plan a restart when one is released */
+    game: boolean;
+    /** The same for mod updates */
+    mods: boolean;
+    /** Countdown of a restart planned for an update */
+    restartDelayMinutes: number;
+  };
+  messages: {
+    /** Sent to each player who joins, empty for none; `{name}` is replaced */
+    welcome: string;
+    /** Sent to everyone, counted from the server start */
+    recurring: { text: string; everyMinutes: number; enabled: boolean }[];
+  };
+  backup: {
+    /** Create a backup on every planned restart */
+    onRestart: boolean;
+    /** Automatic backups to keep; manual and uploaded ones stay until deleted */
+    keep: number;
+  };
+}
+
+/** A Workshop mod of the content. */
+export interface ModRef {
+  /** Steam Workshop id */
+  id: string;
+  /** Folder name on the server, becomes `@name` */
+  name: string;
+  /** Workshop title, stored so the UI does not need to ask Steam */
+  title?: string;
+  /** Workshop ids of the items this mod requires */
+  requires?: string[];
+}
+
+/**
+ * What the server is, kept in `content.yaml`: mission, mods and gameplay settings. Config packages
+ * carry it, with the mission folder and profiles/, from one instance to another.
+ */
+export interface ContentConfig {
+  /** Mission folder inside mpmissions/, e.g. dayzOffline.chernarusplus */
+  mission: string;
+  mods: ModRef[];
+  serverMods: ModRef[];
+  /** serverDZ.cfg entries, passed through as they are */
+  settings: Record<string, CfgValue>;
+}
+
+export interface ServerConfig {
+  instance: InstanceConfig;
+  content: ContentConfig;
+}
 
 /** The config with the revision of each of its two files. */
 export interface ConfigState extends ServerConfig {

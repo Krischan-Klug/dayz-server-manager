@@ -3,10 +3,10 @@ import fs from 'node:fs';
 import { Readable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 import { beforeEach, describe, expect, it } from 'vitest';
+import type { BackupManifest, Origin } from '../shared/types.js';
+import { entriesOf, StoppedGame, testFolder } from '../testing.js';
 import { ArchiveDir, receive } from './archives.js';
 import { Backups } from './backups.js';
-import type { BackupManifest, Origin } from './shared/types.js';
-import { entriesOf, StoppedGame, testFolder } from './testing.js';
 
 const { at, put, text, exists } = testFolder();
 let origin: Origin;

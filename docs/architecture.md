@@ -110,7 +110,7 @@ content from it and hands the imported content to it.
 
 ### `instance.yaml`
 
-Defaults are in `src/config/defaults.ts`.
+Defaults are in `src/shared/defaults.ts`.
 
 | Key | Default | UI |
 | --- | --- | --- |

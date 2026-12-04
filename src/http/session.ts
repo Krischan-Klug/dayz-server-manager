@@ -1,33 +1,14 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { AccountStore } from '../accounts.js';
 import { actingAs } from '../actor.js';
 import { HttpError } from '../errors.js';
-import type { RecordEvent } from '../events.js';
-import type { ServerController } from '../server/controller.js';
 import { messageOf } from '../shared/format.js';
 import type { Accounts, AccountsUpdate, LoginRequest, PasswordChange, Progress, Session, SetupInfo, SetupRequest, SteamCheck } from '../shared/types.js';
 import { steamProgress } from '../steam/progress.js';
-import { steamAccountProblem, type SteamCmd } from '../steam/steamcmd.js';
-import type { Workshop } from '../steam/workshop.js';
-import type { Principal, UserStore } from '../users.js';
+import { steamAccountProblem } from '../steam/steamcmd.js';
+import type { Principal } from '../users.js';
 import { allow, sessionUser, signedIn } from './access.js';
-import type { Auth } from './auth.js';
-
-interface SessionOptions {
-  auth: Auth;
-  users: UserStore;
-  /** Always mark the session cookie Secure, not only when the proxy reports HTTPS */
-  secureCookies: boolean;
-  accounts: AccountStore;
-  steam: Pick<SteamCmd, 'checkLogin' | 'installed'>;
-  workshop: Pick<Workshop, 'checkKey'>;
-  server: Pick<ServerController, 'installed' | 'markRestartNeeded'>;
-  /** For changes of the own password and the accounts; never with a value */
-  record: RecordEvent;
-  /** The manager's version, from package.json */
-  version: string;
-}
+import type { Services } from './routes.js';
 
 /** Body limit of the routes that anyone may reach */
 const OPEN_BODY_LIMIT = 16 * 1024;
@@ -75,9 +56,11 @@ async function verified(check: () => Promise<void>): Promise<void> {
 }
 
 /** Login and logout, the signed-in user's password, the first-run setup and the accounts. */
-export function sessionRoutes(app: FastifyInstance, options: SessionOptions): void {
-  const { auth, users, accounts, steam, workshop, server } = options;
-  const isSecure = (request: FastifyRequest) => options.secureCookies || request.headers['x-forwarded-proto'] === 'https';
+export function sessionRoutes(app: FastifyInstance, { auth, users, secureCookies, accounts, steam, workshop, controller, events, version }: Services): void {
+  // Records changes of the own password and of the accounts, never with a value.
+  const { record } = events;
+  /** Whether the session cookie is marked Secure: always with COOKIE_SECURE, otherwise when the proxy reports HTTPS */
+  const isSecure = (request: FastifyRequest) => secureCookies || request.headers['x-forwarded-proto'] === 'https';
 
   /**
    * The step of the Steam login check that runs, null without one. Kept in memory only, and only
@@ -98,7 +81,7 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
     user: user && sessionUser(user),
     setupRequired: !accounts.isSetUp,
     builtInOwner: users.hasBuiltIn,
-    version: options.version,
+    version,
   });
 
   app.get('/api/session', allow('public'), async (request): Promise<Session> => sessionOf(request.user));
@@ -127,7 +110,7 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
     if (user.builtIn) throw new HttpError(409, 'Your password is UI_PASSWORD in the environment; change it there');
     if (!(await auth.authenticate(user.name, current, request.ip))) throw new HttpError(403, 'The current password is wrong');
     await users.update(user.name, { password: next }, user.name);
-    options.record('changed', 'Own password changed');
+    record('changed', 'Own password changed');
     return reply.header('set-cookie', auth.issue(users.find(user.name)!, isSecure(request))).send({ ok: true });
   });
 
@@ -136,7 +119,7 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
   /** Also prints the setup code to the log again while it is needed, for whoever opens the wizard. */
   app.get('/api/setup', allow('setup'), async (): Promise<SetupInfo> => {
     auth.announceSetupCode();
-    return { codeRequired: auth.setupOpen, serverInstalled: server.installed, steamcmdInstalled: steam.installed };
+    return { codeRequired: auth.setupOpen, serverInstalled: controller.installed, steamcmdInstalled: steam.installed };
   });
 
   /** Signs in to Steam and nothing else. Installs SteamCMD first when it is missing. */
@@ -174,7 +157,7 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
     }
     const problem = values.steamUsername && steamAccountProblem({ username: values.steamUsername, password: values.steamPassword });
     if (problem) throw new HttpError(400, problem);
-    if (!values.steamUsername && !server.installed) throw new HttpError(400, 'A Steam account is needed to install the server');
+    if (!values.steamUsername && !controller.installed) throw new HttpError(400, 'A Steam account is needed to install the server');
 
     const first = users.hasBuiltIn ? null : await users.prepare({ ...owner!, role: 'owner' });
     // Nothing is awaited from here on: of two setups at the same time, only the first gets through.
@@ -186,7 +169,7 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
       ...(first ? [`owner ${user.name} added`] : []),
       ...(Object.keys(ACCOUNT_NAMES) as (keyof typeof ACCOUNT_NAMES)[]).flatMap((key) => (values[key] ? [`${ACCOUNT_NAMES[key]} set`] : [])),
     ];
-    actingAs(user.name, () => options.record('changed', done.length > 0 ? `Setup done: ${done.join(', ')}` : 'Setup done'));
+    actingAs(user.name, () => record('changed', done.length > 0 ? `Setup done: ${done.join(', ')}` : 'Setup done'));
     return reply.header('set-cookie', auth.issue(user, isSecure(request))).send(sessionOf(user));
   });
 
@@ -203,10 +186,10 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
     // The in-game admin password is written into serverDZ.cfg at the start.
     const adminChanged = adminPassword !== undefined && adminPassword !== accounts.values.adminPassword;
     accounts.update({ steamUsername: account?.username, steamPassword: account?.password, steamApiKey, adminPassword });
-    if (adminChanged) server.markRestartNeeded();
+    if (adminChanged) controller.markRestartNeeded();
     const what = (entry: string, value: string | undefined) => (value === undefined ? [] : [`${entry} ${value ? 'set' : 'removed'}`]);
     const parts = [...what(ACCOUNT_NAMES.steamUsername, account?.username), ...what(ACCOUNT_NAMES.steamApiKey, steamApiKey), ...what(ACCOUNT_NAMES.adminPassword, adminPassword)];
-    if (parts.length > 0) options.record('changed', `Accounts changed: ${parts.join(', ')}`);
+    if (parts.length > 0) record('changed', `Accounts changed: ${parts.join(', ')}`);
     return accounts.summary();
   });
 }

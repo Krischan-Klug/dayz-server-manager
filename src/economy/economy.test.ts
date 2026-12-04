@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { ConfigFiles } from '../config/files.js';
-import { DEFAULT_CONTENT } from '../config/defaults.js';
-import type { ContentConfig } from '../config/schema.js';
+import { DEFAULT_CONTENT } from '../shared/defaults.js';
+import type { ContentConfig } from '../shared/types.js';
 import { ECONOMY_CORE as CORE, testFolder, typesXml as types } from '../testing.js';
 import { fileKind, parseCeFolders, writeCeFolders } from './core.js';
 import { Economy } from './economy.js';

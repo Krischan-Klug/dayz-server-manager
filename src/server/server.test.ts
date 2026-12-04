@@ -3,19 +3,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { actingAs, actor } from '../actor.js';
-import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from '../config/defaults.js';
 import { ConfigStore } from '../config/store.js';
 import { LogBus } from '../logs.js';
+import { UpdateWatcher } from '../maintenance/updates.js';
 import { PlayerTracker } from '../players/tracker.js';
+import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from '../shared/defaults.js';
 import type { ConfigCheck, Finding } from '../shared/types.js';
 import type { SteamEvent } from '../steam/progress.js';
 import type { UpdateRequest } from '../steam/steamcmd.js';
 import { FakeRunner, tempDir } from '../testing.js';
-import { UpdateWatcher } from '../maintenance/updates.js';
 import { ServerController, type ServerSteam, type UpdatePolicy } from './controller.js';
-import type { GameExit } from './runner.js';
 import { installMods, mirrorOf } from './mods.js';
 import { decodePacket, encodePacket, parsePlayers, RconClient } from './rcon.js';
+import type { GameExit } from './runner.js';
 
 
 /**

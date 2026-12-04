@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from '../shared/defaults.js';
 import { testFolder } from '../testing.js';
-import { DEFAULT_CONTENT, DEFAULT_INSTANCE } from './defaults.js';
 import { ConfigFiles, MAX_EDIT_BYTES } from './files.js';
 import { ConfigStore, readContent } from './store.js';
 

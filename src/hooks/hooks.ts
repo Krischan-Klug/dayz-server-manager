@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
+import type { Fetch } from '../fetch.js';
 import { messageOf } from '../shared/format.js';
 import type { Delivery, Hook, HookEventType, HookInput, HookUpdate } from '../shared/hooks.js';
 import type { EventData } from '../shared/types.js';
-import type { Fetch } from '../steam/workshop.js';
 import { createStatus, editStatus, eventRequest, statusEmbed, TEST_TEXT, type HookEvent, type Outgoing, type ServerSnapshot } from './format.js';
 import { HookQueue, type Sent } from './queue.js';
 import type { HookStore, StoredHook } from './store.js';

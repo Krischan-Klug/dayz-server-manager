@@ -1,5 +1,5 @@
+import type { Fetch } from '../fetch.js';
 import { messageOf } from '../shared/format.js';
-import type { Fetch } from '../steam/workshop.js';
 import type { Outgoing } from './format.js';
 
 /** Requests waiting per hook; beyond this the oldest is dropped. */

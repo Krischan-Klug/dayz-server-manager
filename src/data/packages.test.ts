@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import { Readable } from 'node:stream';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { tar } from './archives.js';
-import { DEFAULT_CONTENT } from './config/defaults.js';
-import { ConfigFiles } from './config/files.js';
-import { ConfigStore } from './config/store.js';
+import { ConfigFiles } from '../config/files.js';
+import { ConfigStore } from '../config/store.js';
+import type { Downtime } from '../server/downtime.js';
+import { DEFAULT_CONTENT } from '../shared/defaults.js';
+import { entriesOf, StoppedGame, testFolder } from '../testing.js';
 import { Packages } from './packages.js';
-import type { Downtime } from './server/downtime.js';
-import { entriesOf, StoppedGame, testFolder } from './testing.js';
+import { tar } from './tar.js';
 
 const { at, put, text } = testFolder();
 

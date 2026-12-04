@@ -2,13 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { z } from 'zod';
-import { ArchiveDir, extract, originFields, receive, tar } from './archives.js';
-import { HttpError } from './errors.js';
-import type { RecordEvent } from './events.js';
-import type { Downtime, StoppedWork } from './server/downtime.js';
-import { ACCESS_FILES, BATTLEYE, isNativeCode, isRuntimeFile, isWorldFolder, missionDir, missionPath, MISSIONS, PROFILES, profilesDir, worldFolders } from './server/layout.js';
-import { messageOf } from './shared/format.js';
-import { mapOf } from './shared/missions.js';
+import { HttpError } from '../errors.js';
+import type { RecordEvent } from '../events.js';
+import type { Downtime, StoppedWork } from '../server/downtime.js';
+import { ACCESS_FILES, BATTLEYE, isNativeCode, isRuntimeFile, isWorldFolder, missionDir, missionPath, MISSIONS, PROFILES, profilesDir, worldFolders } from '../server/layout.js';
+import { messageOf } from '../shared/format.js';
+import { mapOf } from '../shared/missions.js';
 import {
   BACKUP_PARTS,
   BACKUP_REASONS,
@@ -18,7 +17,9 @@ import {
   type BackupReason,
   type Origin,
   type WipeScope,
-} from './shared/types.js';
+} from '../shared/types.js';
+import { ArchiveDir, originFields, receive } from './archives.js';
+import { extract, tar } from './tar.js';
 import { wipeWorld } from './world.js';
 
 const MANIFEST = 'backup.json';

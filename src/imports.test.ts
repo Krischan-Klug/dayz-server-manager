@@ -1,0 +1,49 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { walk } from './paths.js';
+
+// The seam between the manager and the UI: the UI imports only src/shared/ of the manager, and
+// src/shared/ imports nothing outside itself, so the UI's build never pulls in server code.
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const SHARED = path.join(ROOT, 'src/shared');
+const UI = path.join(ROOT, 'ui');
+
+/** Every module a source file imports: `import … from`, `export … from`, side-effect and dynamic imports. */
+const SPECIFIER = /\b(?:import|export)\s[^'"`;]*?\bfrom\s*'([^']+)'|\bimport\s*'([^']+)'|\bimport\(\s*'([^']+)'\s*\)/g;
+
+/** Each import of the TypeScript files below `dir`, with the file it is in. */
+function imports(dir: string): { file: string; specifier: string }[] {
+  return walk(dir)
+    .filter((name) => /\.tsx?$/.test(name))
+    .flatMap((name) => {
+      const file = path.join(dir, name);
+      return [...fs.readFileSync(file, 'utf8').matchAll(SPECIFIER)].map((match) => ({ file, specifier: (match[1] ?? match[2] ?? match[3])! }));
+    });
+}
+
+const inside = (folder: string, target: string) => target.startsWith(folder + path.sep);
+const where = ({ file, specifier }: { file: string; specifier: string }) => `${path.relative(ROOT, file).replaceAll(path.sep, '/')}: ${specifier}`;
+
+describe('imports', () => {
+  it('keep src/shared to itself', () => {
+    const found = imports(SHARED);
+    expect(found.length).toBeGreaterThan(10);
+    const outside = found.filter(({ file, specifier }) =>
+      specifier.startsWith('.') ? !inside(SHARED, path.resolve(path.dirname(file), specifier)) : !(file.endsWith('.test.ts') && specifier === 'vitest'),
+    );
+    expect(outside.map(where)).toEqual([]);
+  });
+
+  it('let the UI reach into the manager only through src/shared', () => {
+    const found = imports(UI);
+    expect(found.some(({ file, specifier }) => inside(SHARED, path.resolve(path.dirname(file), specifier)))).toBe(true);
+    const outside = found.filter(({ file, specifier }) => {
+      if (!specifier.startsWith('.')) return false;
+      const target = path.resolve(path.dirname(file), specifier);
+      return !inside(UI, target) && !inside(SHARED, target);
+    });
+    expect(outside.map(where)).toEqual([]);
+  });
+});

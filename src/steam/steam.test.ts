@@ -4,12 +4,13 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { HttpError } from '../errors.js';
+import type { Fetch } from '../fetch.js';
 import { LogBus } from '../logs.js';
 import { settle, tempDir, tempFile } from '../testing.js';
 import { lookup, parseKeyValues, readBlock } from './acf.js';
 import type { SteamEvent } from './progress.js';
 import { installSteamCmd, parseLatestBuild, scriptLine, steamAccountProblem, SteamCmd } from './steamcmd.js';
-import { folderName, parseWorkshopId, Workshop, type Fetch } from './workshop.js';
+import { folderName, parseWorkshopId, Workshop } from './workshop.js';
 
 const APP_INFO = `Redirecting stderr to '/home/steam/logs/stderr.txt'
 Logging in user 'anonymous' to Steam Public...OK
