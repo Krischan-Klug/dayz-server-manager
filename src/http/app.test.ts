@@ -31,6 +31,7 @@ import { ServerController } from '../server/controller.js';
 import { DEFAULT_INSTANCE } from '../shared/defaults.js';
 import type { Role } from '../shared/roles.js';
 import type { Backup, ConfigPackage, ConfigState, Origin, ServerAction, SetupRequest, Status } from '../shared/types.js';
+import { SteamGuardRequired } from '../steam/steamcmd.js';
 import type { Workshop } from '../steam/workshop.js';
 import { ECONOMY_CORE as CORE, entriesOf, FakeRunner, tempDir, typesXml } from '../testing.js';
 import { UserStore } from '../users.js';
@@ -223,6 +224,9 @@ function serve({ dir, serverDir, accounts, users, store, files, logs, eventLog, 
   known.seen({ slot: 3, name: 'Cheater', guid: OTHER_GUID });
   const steamChecks: string[] = [];
   let steamFailure: string | null = null;
+  /** Steam Guard is on for the account: a check without a code is refused */
+  let steamGuard = false;
+  const guardCodes: (string | undefined)[] = [];
   /** A Steam check waits for this, so a test can look at it while it runs */
   let steamGate: Promise<void> | undefined;
   const hookRequests: { url: string; body: string }[] = [];
@@ -250,10 +254,12 @@ function serve({ dir, serverDir, accounts, users, store, files, logs, eventLog, 
     store,
     steam: {
       installed: true,
-      checkLogin: async ({ username }, progress) => {
+      checkLogin: async ({ username, guardCode }, progress) => {
         steamChecks.push(username);
+        guardCodes.push(guardCode);
         progress?.({ kind: 'login' });
         await steamGate;
+        if (steamGuard && !guardCode) throw new SteamGuardRequired('Steam Guard is on for this account');
         if (steamFailure) throw new Error(steamFailure);
       },
     },
@@ -324,6 +330,9 @@ function serve({ dir, serverDir, accounts, users, store, files, logs, eventLog, 
     call,
     login,
     failSteam: (message: string | null) => (steamFailure = message),
+    /** Steam Guard is on for the account from now on */
+    guardSteam: () => (steamGuard = true),
+    guardCodes,
     /** Holds every Steam check from now on until the returned function is called. */
     holdSteam: () => {
       let release!: () => void;
@@ -584,6 +593,27 @@ describe('accounts', () => {
     expect((await call('PATCH', '/api/accounts', { steamApiKey: 'test-key-rejected' }, cookie)).status).toBe(422);
     expect((await call('PATCH', '/api/accounts', { steamApiKey: GOOD_KEY }, cookie)).body).toMatchObject({ steamApiKey: true });
     expect((await call('PATCH', '/api/accounts', { steamApiKey: '' }, cookie)).body).toMatchObject({ steamApiKey: false });
+  });
+
+  it('asks for a Steam Guard code once, checks with it, and never saves it', async () => {
+    const { call, cookie, accounts, guardSteam, guardCodes } = await setUp();
+    guardSteam();
+    const account = { username: 'other_user', password: 'other-pass' };
+
+    const asked = await call('PATCH', '/api/accounts', { steam: account }, cookie);
+    expect(asked).toMatchObject({ status: 422, body: { error: 'Steam Guard is on for this account', guardRequired: true } });
+    expect(accounts.values.steamUsername).toBe('steam_user');
+
+    // With a code the check goes through (the stand-in takes any code); the code is trimmed on the way.
+    const saved = await call('PATCH', '/api/accounts', { steam: { ...account, guardCode: ' AB12C ' } }, cookie);
+    expect(saved.status).toBe(200);
+    expect(guardCodes.at(-1)).toBe('AB12C');
+    expect(accounts.values).toMatchObject({ steamUsername: 'other_user', steamPassword: 'other-pass' });
+    expect(JSON.stringify(accounts.values)).not.toContain('AB12C');
+    expect((await call('GET', '/api/accounts', undefined, cookie)).body).not.toHaveProperty('guardCode');
+
+    // A code that cannot be one never reaches SteamCMD.
+    expect((await call('PATCH', '/api/accounts', { steam: { ...account, guardCode: 'a b' } }, cookie)).status).toBe(400);
   });
 
   it('notes the changes that only the next start applies', async () => {
