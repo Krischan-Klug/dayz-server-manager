@@ -100,7 +100,7 @@ What the server is and how this installation runs it are split on purpose:
 - **Instance** (`instance.yaml` with the instance settings, `/secrets`): what differs between a test and a production server,
   such as name, passwords and restart times. It never leaves the instance.
 - **Content** (`content/`): what the server is: mission, mods and `serverDZ.cfg` entries. Config
-  packages carry it, together with the mission folder and the `profiles/` config files, to another
+  packages carry it, together with the mission folder and `profiles/`, to another
   instance, see [Backups and config packages](backups-and-config-packages.md#config-packages).
 
 Both files have one reader and writer in the manager, the config store (`src/config/store.ts`):

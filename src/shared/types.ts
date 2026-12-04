@@ -591,6 +591,13 @@ export interface SettingChange {
   to: CfgValue | null;
 }
 
+/** A file that importing the staged config package would add, change or remove. */
+export interface FileChange {
+  /** Relative to the server folder */
+  path: string;
+  kind: 'added' | 'changed' | 'removed';
+}
+
 /** What importing the staged config package would change. */
 export interface PackagePreview {
   manifest: PackageManifest;
@@ -601,10 +608,17 @@ export interface PackagePreview {
   mods: ModListChange;
   serverMods: ModListChange;
   settings: SettingChange[];
-  /** Files of the package's mission folder on the server, without runtime data */
-  files: { added: string[]; changed: string[]; removed: string[] };
-  /** Files in profiles/ on the server. Never removed. */
-  profiles: { added: string[]; changed: string[] };
+  /**
+   * What changes in the package's mission folder and in profiles/, sorted by path. An import takes
+   * the ones it names. profiles/ files are never removed.
+   */
+  files: FileChange[];
+  /**
+   * The top-level names of a mission folder that are the game's own (`db`, `init.c`, …), as the
+   * installed stock missions have them; the rest of a mission came with mods or by hand. Empty
+   * before the game is installed.
+   */
+  gameFiles: string[];
 }
 
 /** The package staged for import, null when there is none. */
@@ -614,8 +628,8 @@ export interface StagedPackage {
 
 /** What to take over when the staged package is imported. */
 export interface ImportRequest {
-  /** The profiles/ files to take over */
-  profiles: string[];
+  /** The changes to make, by path: of those the preview lists. The others keep this server's version. */
+  files: string[];
   /** On a mission change on the same map: move the storage_* folders to the new mission */
   keepWorld: boolean;
 }

@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { formatBytes } from '../../../../src/shared/format';
-import type { ImportRequest, ModListChange, PackagePreview, SettingChange, StagedPackage } from '../../../../src/shared/types';
+import type { FileChange, ImportRequest, ModListChange, PackagePreview, SettingChange, StagedPackage } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useLoad } from '../../async';
-import { Badge, Button, ButtonLink, Card, Check, CompareView, Empty, FormSection, Help, Loaded, UploadButton } from '../../components';
+import { Badge, Button, ButtonLink, Card, Check, CompareView, Empty, FormSection, Help, Loaded, UploadButton, type Tone } from '../../components';
 import { CompareDialog, useConfirm } from '../../dialog';
 import { formatDateTime } from '../../format';
 import { DownloadIcon, HistoryIcon, PlusIcon, TransferIcon } from '../../icons';
 import { useConfig } from '../../session';
 import { StopNotice, usePlayersOnline, useServerOperation } from '../../status';
+import { groupChanges, summaryOf, type ChangeGroup } from './packageChanges';
 
 /** Starts the download of a file the manager serves, like a click on a download link. */
 function download(url: string): void {
@@ -177,21 +178,16 @@ interface PreviewProps {
   onImport: (selection: ImportRequest) => void;
 }
 
-/** What importing the staged package changes, with the choice of profiles/ files. */
+/** What importing the staged package changes, with the choice of files: all of them unless one is unchecked. */
 function Preview({ preview, busy, running, onDiscard, onImport }: PreviewProps) {
-  const { manifest, mission, files, profiles, settings } = preview;
-  // Added files are new configuration; changed ones may hold this instance's own data.
-  const [selected, setSelected] = useState(() => new Set(profiles.added));
+  const { manifest, mission, files, settings } = preview;
+  const [selected, setSelected] = useState(() => new Set(files.map((change) => change.path)));
   const [keepWorld, setKeepWorld] = useState(true);
   const [comparing, setComparing] = useState<string>();
+  const groups = groupChanges(preview);
 
   const modsChange = (change: ModListChange) => change.added.length + change.removed.length > 0 || change.reordered;
-  const unchanged =
-    !mission &&
-    !modsChange(preview.mods) &&
-    !modsChange(preview.serverMods) &&
-    settings.length === 0 &&
-    [files.added, files.changed, files.removed, profiles.added, profiles.changed].every((list) => list.length === 0);
+  const unchanged = !mission && !modsChange(preview.mods) && !modsChange(preview.serverMods) && settings.length === 0 && files.length === 0;
 
   return (
     <>
@@ -243,16 +239,23 @@ function Preview({ preview, busy, running, onDiscard, onImport }: PreviewProps) 
               <SettingsTable changes={settings} />
             </FormSection>
           )}
-          <FileChanges files={files} onCompare={setComparing} />
-          {profiles.added.length + profiles.changed.length > 0 && (
-            <FormSection
-              title="profiles/"
-              count={profiles.added.length + profiles.changed.length}
-              help="Mods keep configuration and their own data here. Only the checked files are taken over; files of this server stay."
-            >
-              <ProfileChoice profiles={profiles} selected={selected} onChange={setSelected} onCompare={setComparing} />
-            </FormSection>
-          )}
+          {files.length > 0 && <p className="hint">Checked files are taken over. Uncheck a file to keep it as it is on this server.</p>}
+          <FileChanges
+            title="Mission files"
+            help="The files of the mission folder: the game's own, and what mods and you added. Checked ones are added, changed or removed."
+            groups={groups.mission}
+            selected={selected}
+            onChange={setSelected}
+            onCompare={setComparing}
+          />
+          <FileChanges
+            title="profiles/"
+            help="What mods keep there, settings and their own data alike. Checked files are added or changed; nothing in profiles/ is ever removed."
+            groups={groups.profiles}
+            selected={selected}
+            onChange={setSelected}
+            onCompare={setComparing}
+          />
         </div>
       )}
 
@@ -260,7 +263,7 @@ function Preview({ preview, busy, running, onDiscard, onImport }: PreviewProps) 
         <Button variant="ghost" disabled={busy} onClick={onDiscard}>
           Discard
         </Button>
-        <Button variant={running ? 'danger' : 'primary'} disabled={busy} onClick={() => onImport({ profiles: [...selected], keepWorld })}>
+        <Button variant={running ? 'danger' : 'primary'} disabled={busy} onClick={() => onImport({ files: [...selected], keepWorld })}>
           {running ? 'Import and restart' : 'Import'}
         </Button>
       </div>
@@ -318,88 +321,66 @@ function SettingsTable({ changes }: { changes: SettingChange[] }) {
   );
 }
 
-function FileChanges({ files, onCompare }: { files: PackagePreview['files']; onCompare: (path: string) => void }) {
-  const kinds = [
-    { kind: 'added', label: 'added', list: files.added },
-    { kind: 'changed', label: 'changed', list: files.changed },
-    { kind: 'removed', label: 'removed', list: files.removed },
-  ] as const;
-  const total = files.added.length + files.changed.length + files.removed.length;
-  if (total === 0) return null;
-  return (
-    <FormSection title="Mission files" count={total}>
-      <ul className="diff">
-        {kinds.flatMap(({ kind, label, list }) =>
-          list.map((file) => (
-            <li key={file} className={kind}>
-              <span className="file-path">{file}</span> <span className="hint">{label}</span>
-              {kind === 'changed' && <CompareButton path={file} onCompare={onCompare} />}
-            </li>
-          )),
-        )}
-      </ul>
-    </FormSection>
-  );
-}
+const TONES: Record<FileChange['kind'], Tone> = { added: 'ok', changed: 'warn', removed: 'error' };
+/** A group with more files than this starts closed, so a long package still reads as a few lines. */
+const OPEN_UP_TO = 5;
 
-interface ProfileChoiceProps {
-  profiles: PackagePreview['profiles'];
+interface FileChangesProps {
+  title: string;
+  help: string;
+  groups: ChangeGroup[];
   selected: Set<string>;
   onChange: (selected: Set<string>) => void;
   onCompare: (path: string) => void;
 }
 
-/** The profiles/ files of the package by top-level folder, each folder with a checkbox for all of its files. */
-function ProfileChoice({ profiles, selected, onChange, onCompare }: ProfileChoiceProps) {
-  const changed = new Set(profiles.changed);
-  const folders = new Map<string, string[]>();
-  for (const file of [...profiles.added, ...profiles.changed].sort()) {
-    const parts = file.split('/');
-    const folder = parts.length > 2 ? `${parts[1]}/` : '';
-    folders.set(folder, [...(folders.get(folder) ?? []), file]);
-  }
-  const set = (files: string[], on: boolean) => {
+/**
+ * The changed files of the mission folder or of profiles/, by where they come from. Each group has
+ * a checkbox for all of its files and opens to them.
+ */
+function FileChanges({ title, help, groups, selected, onChange, onCompare }: FileChangesProps) {
+  if (groups.length === 0) return null;
+  const set = (paths: string[], on: boolean) => {
     const next = new Set(selected);
-    for (const file of files) {
-      if (on) next.add(file);
-      else next.delete(file);
+    for (const path of paths) {
+      if (on) next.add(path);
+      else next.delete(path);
     }
     onChange(next);
   };
 
   return (
-    <div className="stack tight">
-      {[...folders].map(([folder, files]) => {
-        const count = files.filter((file) => selected.has(file)).length;
-        return (
-          <div key={folder} className="profile-folder">
-            <Check
-              label={
-                <>
-                  <span className="mono">profiles/{folder}</span> <span className="count">{files.length}</span>
-                </>
-              }
-              checked={count === files.length}
-              indeterminate={count > 0 && count < files.length}
-              onChange={(on) => set(files, on)}
-            />
-            <ul className="bare-list">
-              {files.map((file) => (
-                <li key={file}>
-                  <Check
-                    label={<span className="file-path">{file.slice(`profiles/${folder}`.length)}</span>}
-                    checked={selected.has(file)}
-                    onChange={(on) => set([file], on)}
-                  />
-                  {changed.has(file) ? <Badge tone="warn">changed</Badge> : <Badge tone="ok">added</Badge>}
-                  {changed.has(file) && <CompareButton path={file} onCompare={onCompare} />}
-                </li>
-              ))}
-            </ul>
-          </div>
-        );
-      })}
-    </div>
+    <FormSection title={title} count={groups.reduce((sum, group) => sum + group.files.length, 0)} help={help}>
+      <div className="change-groups">
+        {groups.map((group) => {
+          const paths = group.files.map(({ change }) => change.path);
+          const count = paths.filter((path) => selected.has(path)).length;
+          return (
+            <details key={group.name} open={paths.length <= OPEN_UP_TO}>
+              <summary>
+                <Check
+                  label={<span className="sr-only">All of {group.name}</span>}
+                  checked={count === paths.length}
+                  indeterminate={count > 0 && count < paths.length}
+                  onChange={(on) => set(paths, on)}
+                />
+                <span className="mono">{group.name}</span>
+                <span className="count">{summaryOf(group)}</span>
+              </summary>
+              <ul className="bare-list">
+                {group.files.map(({ change: { path, kind }, label }) => (
+                  <li key={path}>
+                    <Check label={<span className="file-path">{label}</span>} checked={selected.has(path)} onChange={(on) => set([path], on)} />
+                    <Badge tone={TONES[kind]}>{kind}</Badge>
+                    {kind === 'changed' && <CompareButton path={path} onCompare={onCompare} />}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          );
+        })}
+      </div>
+    </FormSection>
   );
 }
 

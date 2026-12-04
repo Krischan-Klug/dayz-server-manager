@@ -75,8 +75,11 @@ hand per mod where needed.
 ## Config packages
 
 A config package carries the mission name, the mod lists, the `serverDZ.cfg` entries, and a
-copy of the mission folder and the `profiles/` config files as they are on the server, without
-runtime data (`storage_*`, logs, dumps). Its `content.yaml` is the content the manager runs with,
+copy of the mission folder and of `profiles/` as they are on the server. Everything a mod keeps in
+`profiles/` is part of it, settings and the mod's own data alike (bank accounts, admin rights):
+which is which is the admin's to know. Left out is only what the game itself writes: the world
+(`storage_*`), logs and dumps, its cache (`profiles/DataCache/`) and its own profile
+(`profiles/users/`). Its `content.yaml` is the content the manager runs with,
 written as a save writes it, not a copy of the file with its comments. It does not carry
 instance settings, accounts, users or hooks. The typical flow: export on a test instance, import on production. A new instance can
 import before its server is installed: the first install then downloads the package's mods and
@@ -91,12 +94,20 @@ kept; the others stay until deleted.
 A package is imported in two steps. Staging it, by Upload or by Preview in the package list, shows
 everything importing it would change, including a different game build. Import then takes it over:
 
-- **Mission files and content are taken over as a whole**: afterwards the package's mission folder
-  holds exactly the package's files; files it does not contain are deleted, but only after all of
-  the package's files are in place.
-- **`profiles/` mixes configuration with instance data** (player files, admin lists, mod
-  databases). Only the checked files are taken over, by default the added ones; nothing in
-  `profiles/` is ever removed.
+- **The content is taken over as a whole**: the mission name, the mod lists and the `serverDZ.cfg`
+  entries.
+- **Every changed file is listed and checked**: in the mission folder the files the package adds,
+  changes and, because it does not have them, removes; in `profiles/` the files it adds and
+  changes. Nothing in `profiles/` is ever removed. With every file checked, the mission folder
+  afterwards holds exactly the package's files; removed files go only after all others are in
+  place.
+- **An unchecked file stays as it is on this server.** That is the way to keep, for example, the
+  bank accounts of a live server when the package comes from a test instance that has its own.
+  The manager does not know which side changed a file: what is checked is replaced.
+- The list is grouped by where a file comes from: **DayZ** for the game's own mission files (the
+  names its stock missions have, such as `db/` and `init.c`), then one group per folder that mods
+  or you added (`expansion/`, `mods/<mod>/`), and in `profiles/` one group per folder, which is a
+  mod's. A checkbox on a group stands for all of its files.
 - Runtime data stays untouched. When the mission changes to another folder on the same map,
   **Keep the current world** moves the `storage_*` folders along if the new folder has none yet.
 - Uploads are checked like backups (512 MB uploaded, 2 GB unpacked). Unknown keys in

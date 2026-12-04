@@ -178,7 +178,8 @@ export class Packages extends ArchiveDir<PackageManifest> {
       mods: listChange(current.mods, next.mods),
       serverMods: listChange(current.serverMods, next.serverMods),
       settings: settingChanges(current.settings, next.settings),
-      ...files.diff(path.join(stagingDir, FILES), next.mission),
+      files: files.diff(path.join(stagingDir, FILES), next.mission),
+      gameFiles: files.gameFiles(next.mission),
     };
   }
 
@@ -189,25 +190,25 @@ export class Packages extends ArchiveDir<PackageManifest> {
   }
 
   /**
-   * Checks an import before anything happens: a package is staged, at rest, and offers every
-   * chosen profiles/ file. Answers with what importing it changes.
+   * Checks an import before anything happens: a package is staged, at rest, and every chosen file
+   * is one of its changes. Answers with what importing all of it changes.
    */
-  check({ profiles }: ImportRequest): PackagePreview {
+  check({ files }: ImportRequest): PackagePreview {
     this.ensureIdle();
     const preview = this.preview();
     if (!preview) throw new HttpError(409, 'No package is staged');
-    const offered = new Set([...preview.profiles.added, ...preview.profiles.changed]);
-    const unknown = profiles.find((file) => !offered.has(file));
-    if (unknown) throw new HttpError(400, `${unknown}: not a profiles/ file of this package`);
+    const offered = new Set(preview.files.map((change) => change.path));
+    const unknown = files.find((file) => !offered.has(file));
+    if (unknown) throw new HttpError(400, `${unknown}: not a change of this package`);
     return preview;
   }
 
   /**
    * Takes over the staged package as one operation: the game is stopped when it runs, the current
    * configuration is saved to the package list, the package taken over and the game started again.
-   * Mission files and content are taken as a whole, of profiles/ only the chosen files. The content
-   * replaces the live one whatever anyone has open. Until it is done, the staged package cannot be
-   * replaced or discarded, so what is imported is what this preview showed.
+   * The content is taken as a whole, of the files in the mission folder and in profiles/ the chosen
+   * changes. The content replaces the live one whatever anyone has open. Until it is done, the
+   * staged package cannot be replaced or discarded, so what is imported is what this preview showed.
    */
   async import(selection: ImportRequest, server: Downtime): Promise<void> {
     const preview = this.check(selection);
@@ -219,7 +220,7 @@ export class Packages extends ArchiveDir<PackageManifest> {
           await this.save('before-import', true);
           const content = readPackedContent(stagingDir);
           changing();
-          files.restore(path.join(stagingDir, FILES), content.mission, selection.profiles);
+          files.restore(path.join(stagingDir, FILES), content.mission, selection.files);
           store.saveContent(content);
         } catch (error) {
           this.options.record('operation-failed', `Config package import failed: ${messageOf(error)}`);

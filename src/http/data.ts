@@ -15,7 +15,7 @@ import {
 import { allow } from './access.js';
 import { detached, download, nameParams, pathQuery, type Services } from './routes.js';
 
-const importRequest = z.object({ profiles: z.array(z.string()), keepWorld: z.boolean() }) satisfies z.ZodType<ImportRequest>;
+const importRequest = z.object({ files: z.array(z.string()), keepWorld: z.boolean() }) satisfies z.ZodType<ImportRequest>;
 const restoreRequest = z.object({ parts: z.array(z.enum(BACKUP_PARTS)).min(1) }) satisfies z.ZodType<RestoreRequest>;
 
 /** The body of an archive upload, as a stream. */

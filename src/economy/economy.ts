@@ -3,16 +3,14 @@ import path from 'node:path';
 import { MAX_EDIT_BYTES, type ConfigFiles } from '../config/files.js';
 import { HttpError } from '../errors.js';
 import { resolveInside, walk } from '../paths.js';
-import { missionPath } from '../server/layout.js';
-import { modTitle } from '../shared/mods.js';
+import { missionPath, STOCK_MISSIONS } from '../server/layout.js';
+import { MODS_FOLDER, modTitle } from '../shared/mods.js';
 import type { ContentConfig, EconomyFile, EconomyFolder, EconomyOverview, ModRef, ShippedFile, VanillaReport } from '../shared/types.js';
 import { ECONOMY_CORE, ENTRY_TAG, fileKind, parseCeFolders, typesFiles, writeCeFolders, type CeFile, type CeFolder, type FileKind } from './core.js';
 import { mentionedNames, namedBlocks, xmlError } from './xml.js';
 
 const FILE_NAME = /^[\w.-]+\.xml$/;
 
-/** Stock missions SteamCMD installs with the server, in the order they serve as vanilla reference. */
-const STOCK_MISSIONS = ['dayzOffline.chernarusplus', 'dayzOffline.enoch', 'dayzOffline.sakhal', 'dayzOffline.nasdara'];
 /** The one folder for economy files that belong to no mod, such as the vanilla types the mission lacked. */
 const MISC_FOLDER = 'misc';
 /** Folders of a Workshop download that hold game data, not economy files. */
@@ -25,7 +23,7 @@ const NOT_ECONOMY = new Set(['addons', 'keys']);
 const nameKey = (name: string) => name.toLowerCase();
 
 /** The economy folder of a mod, inside the mission. */
-const modFolder = (mod: ModRef) => `mods/${mod.name}`;
+const modFolder = (mod: ModRef) => `${MODS_FOLDER}/${mod.name}`;
 
 /** The mission and the mods as one request sees them. */
 interface Current {

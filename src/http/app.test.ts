@@ -1430,10 +1430,10 @@ describe('server actions', () => {
     store.saveContent({ ...content, mission: 'dayzOffline.enoch' });
     await refused(restore, { parts: ['world'] }, 409, 'The world is from the map chernarusplus');
     store.saveContent(content);
-    await refused(importStaged, { profiles: [], keepWorld: false }, 409, 'No package is staged');
+    await refused(importStaged, { files: [], keepWorld: false }, 409, 'No package is staged');
     expect((await call('POST', `/api/packages/${exported}/stage`, undefined, cookie)).status).toBe(200);
     await refused(importStaged, undefined, 400);
-    await refused(importStaged, { profiles: ['profiles/Mod/other.json'], keepWorld: false }, 400, 'not a profiles/ file of this package');
+    await refused(importStaged, { files: ['profiles/Mod/other.json'], keepWorld: false }, 400, 'not a change of this package');
 
     // Nothing of all that touched the plan, the game or the history.
     expect((await status()).restart).toEqual(plan);
@@ -1441,7 +1441,7 @@ describe('server actions', () => {
     expect(events).toEqual([]);
 
     // The import that begins drops it.
-    expect((await run(importStaged, { profiles: [], keepWorld: false })).restart).toBeNull();
+    expect((await run(importStaged, { files: [], keepWorld: false })).restart).toBeNull();
     expect(events).toEqual(['imported: Config package "export" from Test Server imported (by boss)']);
   });
 });
@@ -1548,7 +1548,7 @@ describe('world backups', () => {
       ['/api/backups'],
       [`/api/backups/${backup!.name}/restore`, { parts: ['world'] }],
       ['/api/world/wipe', { scope: 'all' }],
-      ['/api/packages/staged/import', { profiles: [], keepWorld: false }],
+      ['/api/packages/staged/import', { files: [], keepWorld: false }],
     ] as const) {
       expect(await call('POST', url, payload, cookie), url).toMatchObject(BUSY);
     }
@@ -1726,7 +1726,7 @@ describe('world backups', () => {
     await start();
     const moderator = await signedIn('mona', 'moderator');
     // A body the route would accept, so only the role stands in the way.
-    const body = { scope: 'all', parts: ['world'], profiles: [], keepWorld: false };
+    const body = { scope: 'all', parts: ['world'], files: [], keepWorld: false };
     for (const [method, url] of [
       ['GET', '/api/backups'],
       ['POST', '/api/backups'],
@@ -1805,7 +1805,16 @@ describe('config packages', () => {
     const fromHistory = await call('POST', `/api/packages/${name}/stage`, undefined, cookie);
     expect(fromHistory).toMatchObject({
       status: 200,
-      body: { preview: { manifest: { label: 'export' }, mission: null, files: { added: [], changed: [`${mission}/init.c`], removed: [`${mission}/new.xml`] } } },
+      body: {
+        preview: {
+          manifest: { label: 'export' },
+          mission: null,
+          files: [
+            { path: `${mission}/init.c`, kind: 'changed' },
+            { path: `${mission}/new.xml`, kind: 'removed' },
+          ],
+        },
+      },
     });
     expect(await staged()).toEqual(fromHistory.body);
     expect((await compare()).body).toEqual({ current: 'init v2', package: 'init v1' });
@@ -1840,19 +1849,25 @@ describe('config packages', () => {
     const importStaged = (body?: object) => call('POST', '/api/packages/staged/import', body, cookie);
     events.length = 0;
 
-    expect(await importStaged({ profiles: [], keepWorld: false })).toMatchObject({ status: 409, body: { error: 'No package is staged' } });
+    expect(await importStaged({ files: [], keepWorld: false })).toMatchObject({ status: 409, body: { error: 'No package is staged' } });
     await call('POST', `/api/packages/${name}/stage`, undefined, cookie);
     expect((await importStaged()).status).toBe(400);
-    expect((await importStaged({ profiles: [] })).status).toBe(400);
-    expect(await importStaged({ profiles: ['profiles/Mod/other.json'], keepWorld: false })).toMatchObject({
+    expect((await importStaged({ files: [] })).status).toBe(400);
+    expect(await importStaged({ files: ['profiles/Mod/other.json'], keepWorld: false })).toMatchObject({
       status: 400,
-      body: { error: 'profiles/Mod/other.json: not a profiles/ file of this package' },
+      body: { error: 'profiles/Mod/other.json: not a change of this package' },
     });
     expect(runner.signals).toEqual([]);
     // A refused import keeps the package staged and open to the next request.
-    expect((await call('GET', '/api/packages/staged', undefined, cookie)).body).toMatchObject({ preview: { profiles: { changed: ['profiles/Mod/config.json'] } } });
+    const changes = [
+      { path: `${mission}/init.c`, kind: 'changed' },
+      { path: `${mission}/new.xml`, kind: 'removed' },
+      { path: 'profiles/Mod/config.json', kind: 'changed' },
+    ];
+    expect((await call('GET', '/api/packages/staged', undefined, cookie)).body).toMatchObject({ preview: { files: changes } });
 
-    expect(await run('/api/packages/staged/import', { profiles: ['profiles/Mod/config.json'], keepWorld: false })).toMatchObject({ state: 'starting', lastError: null });
+    const everything = { files: changes.map((change) => change.path), keepWorld: false };
+    expect(await run('/api/packages/staged/import', everything)).toMatchObject({ state: 'starting', lastError: null });
     expect(runner.signals).toEqual(['SIGTERM']);
     expect(runner.starts).toHaveLength(2);
     expect(text(`${mission}/init.c`)).toBe('init v1');
@@ -1863,7 +1878,7 @@ describe('config packages', () => {
     expect((await packageList()).map((item) => `${item.manifest!.label} ${item.manifest!.automatic}`).sort()).toEqual(['before-import true', 'export false']);
     expect(events).toEqual(['imported: Config package "export" from Test Server imported (by boss)']);
     expect((await call('GET', '/api/packages/staged', undefined, cookie)).body).toEqual({ preview: null });
-    expect(await importStaged({ profiles: [], keepWorld: false })).toMatchObject({ status: 409 });
+    expect(await importStaged({ files: [], keepWorld: false })).toMatchObject({ status: 409 });
   });
 
   it('imports over a content.yaml that is broken on disk, and over whatever a config page has open', async () => {
@@ -1883,7 +1898,7 @@ describe('config packages', () => {
     expect(staged).toMatchObject({ status: 200, body: { preview: { mission: null, settings: [{ key: 'disableVoN', from: 1, to: exported.content.settings.disableVoN }] } } });
     expect((await call('GET', '/api/packages/staged', undefined, cookie)).body).toEqual(staged.body);
 
-    expect(await run('/api/packages/staged/import', { profiles: [], keepWorld: false })).toMatchObject({ state: 'stopped', lastError: null });
+    expect(await run('/api/packages/staged/import', { files: [], keepWorld: false })).toMatchObject({ state: 'stopped', lastError: null });
     expect(events).toEqual(['imported: Config package "export" from Test Server imported (by boss)']);
     // The file is whole again and holds the package's content; the page that was open saves over nothing.
     const repaired = await config();
@@ -1907,7 +1922,7 @@ describe('config packages', () => {
     await call('POST', `/api/packages/${name}/stage`, undefined, cookie);
     events.length = 0;
 
-    const failed = await run('/api/packages/staged/import', { profiles: [], keepWorld: false });
+    const failed = await run('/api/packages/staged/import', { files: [`${mission}/init.c`], keepWorld: false });
     expect(failed).toMatchObject({ state: 'stopped', startedAt: null, lastError: expect.any(String) });
     expect(events).toEqual([`operation-failed: Config package import failed: ${failed.lastError} (by boss)`]);
     expect(runner.starts).toHaveLength(1);
