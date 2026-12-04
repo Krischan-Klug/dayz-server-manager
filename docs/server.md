@@ -205,9 +205,10 @@ The values of the accounts, `UI_PASSWORD`, the RCon password and the runner toke
 
 ### Log files
 
-**Log files** lists the game's logs, newest first, those of the running server marked: `.RPT`,
-`.ADM`, `script_*.log` and `crash_*.log` in `profiles/`, and `error_*.log` in the server folder.
-The viewer opens a file at its end and loads up to 20,000 lines; the rest is in the download.
+**Log files** shows one log at a time. The first dropdown picks the kind (`.RPT`, `.ADM`,
+`script_*.log` and `crash_*.log` in `profiles/`, `error_*.log` in the server folder) and opens its
+newest file; the second goes back to earlier files of that kind, those of the running server marked
+"(current)". The newest server log opens first. The viewer opens a file at its end and loads up to 20,000 lines; the rest is in the download.
 Search returns the first 500 matching lines, ignoring case.
 
 The game and mods write new logs and dumps on every start (`.RPT`, `.ADM`, `.log`, `.mdmp` in
