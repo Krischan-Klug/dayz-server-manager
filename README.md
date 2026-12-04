@@ -56,7 +56,7 @@ What it deliberately is not:
 ## Quick start
 
 You need Docker with Compose on an x86-64 machine with enough memory for a DayZ server (8 GB or
-more for a modded one), and a Steam account that owns DayZ with Steam Guard turned off.
+more for a modded one), and a Steam account that owns DayZ (with Steam Guard on, the setup asks for a code once).
 
 ```sh
 git clone https://github.com/Krischan-Klug/dayz-server-manager.git
