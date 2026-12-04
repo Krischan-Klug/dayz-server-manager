@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import type { Accounts as AccountsSummary, AccountsUpdate } from '../../../../src/shared/types';
-import { api } from '../../api';
+import { api, needsGuardCode } from '../../api';
 import { useAction, useLoad } from '../../async';
 import { Badge, Banner, Button, Card, Field, Help, Loaded } from '../../components';
 import { FormDialog, useConfirm } from '../../dialog';
@@ -12,7 +12,7 @@ export function SteamAccountHelp() {
     <ul className="hints">
       <li>The account name, not the e-mail address.</li>
       <li>The account must own DayZ, or mods cannot be downloaded.</li>
-      <li>Steam Guard must be off. A separate account for the server works well.</li>
+      <li>With Steam Guard on, the check asks for a code once: from the e-mail Steam sends, or from your authenticator app. A separate account for the server works well.</li>
     </ul>
   );
 }
@@ -187,29 +187,49 @@ interface DialogProps {
 }
 
 /** Saves a change to the accounts and closes the dialog; a failure stays visible in it. */
-function useSave({ onSaved, onClose }: DialogProps) {
+function useSave({ onSaved, onClose, onFailure }: DialogProps & { onFailure?: (error: unknown) => void }) {
   const { run, pending, error } = useAction({ inline: true });
   const save = async (update: AccountsUpdate, success: string) => {
-    if (await run(async () => onSaved(await api.updateAccounts(update)), success)) onClose();
+    const saved = await run(async () => {
+      try {
+        onSaved(await api.updateAccounts(update));
+      } catch (failure) {
+        onFailure?.(failure);
+        throw failure;
+      }
+    }, success);
+    if (saved) onClose();
   };
   return { save, pending, error };
 }
 
-/** Name and password of the Steam account; Steam checks them before they are saved, and its answer to a failed check is shown. */
+/**
+ * Name and password of the Steam account; Steam checks them before they are saved, and its answer to a failed check is shown.
+ * An account with Steam Guard on makes the check fail once; its code field then appears, and the next try sends the code.
+ */
 function SteamAccountDialog({ accounts, onSaved, onClose }: DialogProps & { accounts: AccountsSummary }) {
   const [username, setUsername] = useState(accounts.steamUsername);
   const [password, setPassword] = useState('');
-  const { save, pending, error } = useSave({ onSaved, onClose });
+  const [guardCode, setGuardCode] = useState('');
+  const [askGuard, setAskGuard] = useState(false);
+  const { save, pending, error } = useSave({
+    onSaved,
+    onClose,
+    onFailure: (failure) => {
+      if (needsGuardCode(failure)) setAskGuard(true);
+    },
+  });
   const name = username.trim();
+  const guard = guardCode.trim();
 
   return (
     <FormDialog
       title="Steam account"
       message={<SteamAccountHelp />}
       action={pending ? 'Checking with Steam …' : 'Save'}
-      valid={name !== '' && password !== ''}
+      valid={name !== '' && password !== '' && (!askGuard || guard !== '')}
       pending={pending}
-      onSubmit={() => void save({ steam: { username: name, password } }, 'Steam account saved')}
+      onSubmit={() => void save({ steam: { username: name, password, ...(askGuard && { guardCode: guard }) } }, 'Steam account saved')}
       onClose={onClose}
     >
       <Field label="Account name">
@@ -218,6 +238,11 @@ function SteamAccountDialog({ accounts, onSaved, onClose }: DialogProps & { acco
       <Field label="Password">
         <input type="password" autoComplete="off" value={password} onChange={(event) => setPassword(event.target.value)} />
       </Field>
+      {askGuard && (
+        <Field label="Steam Guard code" help="From the e-mail Steam just sent, or from your authenticator app.">
+          <input data-autofocus className="mono" autoComplete="one-time-code" value={guardCode} onChange={(event) => setGuardCode(event.target.value)} />
+        </Field>
+      )}
       {error && <Banner kind="error">{error}</Banner>}
     </FormDialog>
   );
