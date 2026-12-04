@@ -16,7 +16,7 @@ described in [Getting started](getting-started.md#settings-in-env).
 
 Use `compose.yaml` as it is. The `manager` service only exposes port 8080 to the compose network;
 publish it through a reverse proxy with HTTPS. `compose.override.yaml` publishes the UI on
-`${UI_BIND}:${UI_PORT}` (default `127.0.0.1:8080`, this machine only) for local use; Docker Compose loads it automatically, and deployments that
+`127.0.0.1:${UI_PORT}` for local use; Docker Compose loads it automatically, and deployments that
 name `compose.yaml` explicitly skip it.
 
 The game has priority over the manager: the `server` service has eight times the CPU weight of the

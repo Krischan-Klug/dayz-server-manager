@@ -1,4 +1,4 @@
-# Local use: the manager UI on the host. Docker Compose loads this file automatically
+# Local use: the manager UI on localhost. Docker Compose loads this file automatically
 # next to compose.yaml. Deployments that name compose.yaml explicitly (Coolify) skip it.
 services:
   manager:
