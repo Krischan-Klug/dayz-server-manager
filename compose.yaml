@@ -42,9 +42,11 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-}
       ALLOW_PRIVATE_HOOKS: ${ALLOW_PRIVATE_HOOKS:-}
       TZ: ${TZ:-UTC}
+      # The port the manager listens on. Same number inside and outside the container, like the game ports.
+      PORT: ${UI_PORT:-8080}
     expose:
       # Manager UI. Publish it through a reverse proxy with HTTPS.
-      - "8080"
+      - "${UI_PORT:-8080}"
     volumes:
       - data:/data
       # The manager's own secrets: accounts and the session key. Only this service mounts it, so
