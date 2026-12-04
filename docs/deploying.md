@@ -14,7 +14,7 @@ described in [Getting started](getting-started.md#settings-in-env).
 
 ## Any Docker host
 
-Use `compose.yaml` as it is. The `manager` service only exposes port 8080 to the compose network;
+Use `compose.yaml` as it is. The `manager` service only exposes its UI port (`UI_PORT`, default 8080) to the compose network;
 publish it through a reverse proxy with HTTPS. `compose.override.yaml` publishes the UI on
 `127.0.0.1:${UI_PORT}` for local use; Docker Compose loads it automatically, and deployments that
 name `compose.yaml` explicitly skip it.
@@ -35,7 +35,7 @@ containers with a shorter timeout of its own cuts that short.
 1. Create a resource with the build pack **Docker Compose** and the file `compose.yaml`.
 2. Set the environment: `UI_PASSWORD`, `TRUST_PROXY=1`, and whatever else differs from the
    defaults.
-3. Give the `manager` service a domain on port `8080`.
+3. Give the `manager` service a domain on port `8080` (or your `UI_PORT`).
 4. Open the game ports in the firewall as above.
 
 ## Reverse proxy
