@@ -339,16 +339,15 @@ code,
   }
 }
 
-/* The state in a word, at the right end of the narrow header. */
+/* The state in a word, beside the button in the narrow header. */
 .server-brief {
-  margin-left: auto;
   color: var(--muted);
   font-size: var(--fs-label);
 }
 
-/* The sidebar as a panel over the left side of the page. */
+/* The sidebar as a panel over the right side of the page, where its button is. */
 .drawer {
-  inset: 0 auto 0 0;
+  inset: 0 0 0 auto;
   width: min(300px, 86vw);
   max-width: none;
   height: 100dvh;
@@ -366,7 +365,7 @@ code,
 
 @keyframes drawer-in {
   from {
-    translate: -100%;
+    translate: 100%;
   }
 }
 
@@ -378,6 +377,8 @@ code,
   position: relative;
   width: 100%;
   overflow-y: auto;
+  border-right: 0;
+  border-left: 1px solid var(--line);
   box-shadow: var(--shadow-dialog);
 }
 
@@ -387,7 +388,7 @@ code,
   right: var(--space-3);
 }
 
-/* The server's state above its actions, each over the whole width. */
+/* The server's state above its actions, each over the whole width, at the foot of the menu. */
 .drawer .server-controls {
   flex-direction: column;
   align-items: stretch;
@@ -1569,12 +1570,17 @@ summary {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* One line: the menu button, the page's title and a word about the server. */
+  /* One line: the page's title, a word about the server and the menu's button. */
   .app-header {
     flex-wrap: nowrap;
     justify-content: flex-start;
     gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
+  }
+
+  /* The title takes the room, so the state and the menu's button sit at the right end. */
+  .app-header h1 {
+    margin-right: auto;
   }
 
   .page {

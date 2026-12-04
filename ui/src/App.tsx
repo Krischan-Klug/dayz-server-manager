@@ -237,7 +237,6 @@ function ShellLayout({ version, onSignOut, onSignedOut }: { version: string; onS
         </div>
         <span className="brand-server">{serverName ?? ' '}</span>
       </div>
-      {narrow && <ServerControls />}
       <nav aria-label="Main">
         {pages.map((candidate) => (
           <a
@@ -252,6 +251,7 @@ function ShellLayout({ version, onSignOut, onSignedOut }: { version: string; onS
           </a>
         ))}
       </nav>
+      {narrow && <ServerControls />}
       <div className="sidebar-foot">
         <UserMenu onSignOut={onSignOut} onSignedOut={onSignedOut} />
         <span className="app-version">Version {version}</span>
@@ -270,9 +270,9 @@ function ShellLayout({ version, onSignOut, onSignedOut }: { version: string; onS
       )}
       <main>
         <header className="app-header">
-          {narrow && <MenuButton open={menuOpen} onOpen={() => setMenuOpen(true)} />}
           <h1>{page.label}</h1>
           {narrow ? <ServerBrief /> : <ServerControls />}
+          {narrow && <MenuButton open={menuOpen} onOpen={() => setMenuOpen(true)} />}
         </header>
         <StatusAnnouncer />
         <div className={`page ${page.full ? 'full' : ''}`}>

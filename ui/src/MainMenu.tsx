@@ -43,7 +43,7 @@ interface DrawerProps {
 }
 
 /**
- * The sidebar of a narrow window: a panel over the page's left side. A native modal dialog, so the
+ * The sidebar of a narrow window: a panel over the page's right side, where its button is. A native modal dialog, so the
  * page behind is inert, Escape or a tap beside it closes it, and focus returns to the button. Its
  * content stays mounted while closed, so a dialog opened from it outlives nothing.
  */
