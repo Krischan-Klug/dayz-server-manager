@@ -58,7 +58,8 @@ All settings are optional; without a `.env` file each takes its default. To chan
 | `INSTANCE` | `dayz` | Name of the instance; Docker uses it for the containers and volumes. |
 | `SERVER_PORTS` | `2302-2305` | Published UDP range of the game. Players connect to the first port. RCon listens on the port after the range, inside the compose network only. |
 | `QUERY_PORT` | `27016` | Steam query port, the game's default, which launchers and LAN discovery expect. Outside `SERVER_PORTS` and not the port right after it. |
-| `UI_PORT` | `8080` | Port of the UI: the manager listens on it inside its container, and `compose.override.yaml` publishes it on `127.0.0.1` only. |
+| `UI_PORT` | `8080` | Port of the UI: the manager listens on it inside its container, and `compose.override.yaml` publishes the same port on the host. |
+| `UI_BIND` | `127.0.0.1` | Host address the UI is published on. The default is reachable from the host only; set the host's LAN or Tailscale address, or `0.0.0.0`, to reach it from another machine. The UI is plain HTTP, so keep it off the internet. |
 | `TZ` | `UTC` | Time zone of both containers, for example `Europe/Berlin`. A container cannot see the machine's zone, so set it here: it decides the fixed restart times, the times in logs and, when the mission uses the system time (`serverTime = "SystemTime"`), the time of day in the game. |
 | `RCON_PASSWORD` | random | Empty: a random one is created once and kept in the data volume. At most 32 ASCII characters without spaces: BattlEye silently ignores longer ones, so the manager refuses to start with one. |
 | `TRUST_PROXY` | unset | See [Deploying](deploying.md#reverse-proxy). |
