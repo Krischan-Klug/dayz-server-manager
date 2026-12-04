@@ -254,7 +254,8 @@ export interface Accounts {
 
 /** A change to the accounts; left-out fields stay as they are, an empty key or admin password removes it. */
 export interface AccountsUpdate {
-  steam?: { username: string; password: string };
+  /** `guardCode`: the Steam Guard code of the e-mail Steam sent or the authenticator app, for an account that has Steam Guard on; it is used for the check and never saved */
+  steam?: { username: string; password: string; guardCode?: string };
   steamApiKey?: string;
   adminPassword?: string;
 }

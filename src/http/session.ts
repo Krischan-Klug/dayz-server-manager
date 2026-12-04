@@ -5,7 +5,7 @@ import { HttpError } from '../errors.js';
 import { messageOf } from '../shared/format.js';
 import type { Accounts, AccountsUpdate, LoginRequest, PasswordChange, Progress, Session, SetupInfo, SetupRequest, SteamCheck } from '../shared/types.js';
 import { steamProgress } from '../steam/progress.js';
-import { steamAccountProblem } from '../steam/steamcmd.js';
+import { steamAccountProblem, SteamGuardRequired } from '../steam/steamcmd.js';
 import type { Principal } from '../users.js';
 import { allow, sessionUser, signedIn } from './access.js';
 import type { Services } from './routes.js';
@@ -18,7 +18,7 @@ const open = { bodyLimit: OPEN_BODY_LIMIT };
 const setupCode = z.string().max(100).optional();
 
 const steamAccount = z
-  .object({ username: z.string().trim().min(1), password: z.string().min(1) })
+  .object({ username: z.string().trim().min(1), password: z.string().min(1), guardCode: z.string().trim().optional() })
   .superRefine((account, context) => {
     const problem = steamAccountProblem(account);
     if (problem) context.addIssue({ code: 'custom', message: problem });
@@ -46,12 +46,16 @@ const accountsUpdate = z.object({
   adminPassword: z.string().optional(),
 }) satisfies z.ZodType<AccountsUpdate>;
 
-/** Runs a check of an account; its failure becomes a 422 with the reason Steam gave. */
+/**
+ * Runs a check of an account; its failure becomes a 422 with the reason Steam gave. A Steam Guard
+ * code that is missing or was not accepted says so in `guardRequired`, for the UI to ask for one.
+ */
 async function verified(check: () => Promise<void>): Promise<void> {
   try {
     await check();
   } catch (error) {
-    throw error instanceof HttpError ? error : new HttpError(422, messageOf(error));
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(422, messageOf(error), error instanceof SteamGuardRequired ? { guardRequired: true } : {});
   }
 }
 
