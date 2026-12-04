@@ -2,9 +2,10 @@ import { useState, type ReactNode } from 'react';
 import type { Accounts as AccountsSummary, AccountsUpdate } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
-import { Badge, Button, Field, Fields, Help, LoadingCard, SettingsForm } from '../../components';
-import { useConfirm } from '../../confirm';
+import { Badge, Button, Field, Fields, Help, LoadingCard } from '../../components';
+import { useConfirm } from '../../dialog';
 import { ExternalIcon, KeyIcon } from '../../icons';
+import { SettingsForm } from './SettingsForm';
 
 /** What the Steam account needs; shown wherever it is entered. */
 export function SteamAccountHelp() {

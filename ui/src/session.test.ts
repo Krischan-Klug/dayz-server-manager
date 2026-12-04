@@ -5,18 +5,35 @@ import { ConfigChangedError, saveConfig } from './session';
 
 const config = (instance: string) => ({ revisions: { instance, content: 'c1' } }) as ConfigState;
 
-function saving(held: ConfigState | undefined) {
-  return { latest: () => held, apply: vi.fn(), reload: vi.fn(async () => {}) };
+/** A held config that every answer replaces at once, as the provider does. */
+function saving(initial: ConfigState | undefined) {
+  let held = initial;
+  return {
+    latest: () => held,
+    apply: vi.fn((next: ConfigState) => {
+      held = next;
+    }),
+    reload: vi.fn(async () => {}),
+  };
 }
 
 describe('saveConfig', () => {
-  it('sends the revisions held now and keeps the answer', async () => {
+  it('builds the save on the config held now and keeps the answer', async () => {
     const options = saving(config('i1'));
     const send = vi.fn(async () => config('i2'));
     await saveConfig(options, send);
-    expect(send).toHaveBeenCalledWith({ instance: 'i1', content: 'c1' });
+    expect(send).toHaveBeenCalledWith(config('i1'));
     expect(options.apply).toHaveBeenCalledWith(config('i2'));
     expect(options.reload).not.toHaveBeenCalled();
+  });
+
+  it('builds a second save in a row on the answer to the first', async () => {
+    const options = saving(config('i1'));
+    const send = vi.fn(async (held: ConfigState) => config(`${held.revisions.instance}+`));
+    await saveConfig(options, send);
+    await saveConfig(options, send);
+    expect(send).toHaveBeenLastCalledWith(config('i1+'));
+    expect(options.latest()).toEqual(config('i1++'));
   });
 
   it('reloads and fails with ConfigChangedError when the save is refused as outdated', async () => {

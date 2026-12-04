@@ -1,10 +1,10 @@
-import { useId, useState, type FormEvent } from 'react';
+import { useId, useState } from 'react';
 import { EVENT_GROUPS, EVENT_INFO, type EventGroup } from '../../../../src/shared/events';
 import { eventsOf, HOOK_EVENTS, HOOK_KINDS, MAX_HOOK_NAME, MAX_HOOK_SECRET, type Hook, type HookEventType, type HookKind } from '../../../../src/shared/hooks';
 import { api } from '../../api';
 import { useAction } from '../../async';
 import { Button, Check, Chip, Field, Help, IconButton, Toggle } from '../../components';
-import { Dialog } from '../../confirm';
+import { FormDialog } from '../../dialog';
 import { TrashIcon } from '../../icons';
 
 export const KIND_LABELS: Record<HookKind, string> = { discord: 'Discord', webhook: 'Webhook' };
@@ -50,9 +50,7 @@ export function HookDialog({ hook, onClose, onSaved }: HookDialogProps) {
   const valid = draft.name.trim() !== '' && (hook !== undefined || url !== '') && !problem;
   const webhook = draft.kind === 'webhook';
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!valid) return;
+  const submit = async () => {
     const secret = draft.secret ? { secret: draft.secret } : draft.removeSecret ? { secret: '' } : {};
     const fields = { name: draft.name.trim(), kind: draft.kind, events: draft.events, status: !webhook && draft.status, ...(webhook && secret) };
     const saved = hook
@@ -64,67 +62,58 @@ export function HookDialog({ hook, onClose, onSaved }: HookDialogProps) {
   };
 
   return (
-    <Dialog title={hook ? `Edit ${hook.name}` : 'Add hook'} onClose={onClose}>
-      <form className="stack" onSubmit={submit}>
-        <Field label="Name">
-          <input data-autofocus autoComplete="off" maxLength={MAX_HOOK_NAME} value={draft.name} onChange={(event) => patch({ name: event.target.value })} />
-        </Field>
+    <FormDialog title={hook ? `Edit ${hook.name}` : 'Add hook'} action="Save" valid={valid} pending={pending} onSubmit={() => void submit()} onClose={onClose}>
+      <Field label="Name">
+        <input data-autofocus autoComplete="off" maxLength={MAX_HOOK_NAME} value={draft.name} onChange={(event) => patch({ name: event.target.value })} />
+      </Field>
 
-        <div className="row">
-          <div className="chips" role="group" aria-label="Kind">
-            {HOOK_KINDS.map((kind) => (
-              <Chip key={kind} on={draft.kind === kind} onClick={() => patch({ kind })}>
-                {KIND_LABELS[kind]}
-              </Chip>
-            ))}
-          </div>
-          <Help topic="Webhook format">
-            A webhook receives each event as JSON:
-            <pre>{'{ "event": "crashed",\n  "text": "…",\n  "at": "<ISO time>",\n  "instance": "<server name>",\n  "data": { … } }'}</pre>
-            With a secret, the header <code>X-Signature-256: sha256=&lt;hex&gt;</code> carries the HMAC-SHA256 of the body.
-          </Help>
+      <div className="row">
+        <div className="chips" role="group" aria-label="Kind">
+          {HOOK_KINDS.map((kind) => (
+            <Chip key={kind} on={draft.kind === kind} onClick={() => patch({ kind })}>
+              {KIND_LABELS[kind]}
+            </Chip>
+          ))}
         </div>
+        <Help topic="Webhook format">
+          A webhook receives each event as JSON:
+          <pre>{'{ "event": "crashed",\n  "text": "…",\n  "at": "<ISO time>",\n  "instance": "<server name>",\n  "data": { … } }'}</pre>
+          With a secret, the header <code>X-Signature-256: sha256=&lt;hex&gt;</code> carries the HMAC-SHA256 of the body.
+        </Help>
+      </div>
 
-        <Field label="URL" error={problem}>
-          <input
-            type="password"
-            autoComplete="off"
-            placeholder={hook ? 'Unchanged' : 'https://…'}
-            value={draft.url}
-            onChange={(event) => patch({ url: event.target.value })}
-          />
-        </Field>
+      <Field label="URL" error={problem}>
+        <input
+          type="password"
+          autoComplete="off"
+          placeholder={hook ? 'Unchanged' : 'https://…'}
+          value={draft.url}
+          onChange={(event) => patch({ url: event.target.value })}
+        />
+      </Field>
 
-        {webhook ? (
-          <div className="row add-value">
-            <Field label="Secret">
-              <input
-                type="password"
-                autoComplete="off"
-                maxLength={MAX_HOOK_SECRET}
-                placeholder={hook?.secretSet && !draft.removeSecret ? 'Unchanged' : 'None'}
-                value={draft.secret}
-                onChange={(event) => patch({ secret: event.target.value, removeSecret: false })}
-              />
-            </Field>
-            {hook?.secretSet && !draft.removeSecret && (
-              <IconButton icon={TrashIcon} label="Remove secret" onClick={() => patch({ secret: '', removeSecret: true })} />
-            )}
-          </div>
-        ) : (
-          <Toggle label="Live status message" checked={draft.status} onChange={(status) => patch({ status })} />
-        )}
-
-        <EventPicker events={draft.events} onChange={(events) => patch({ events })} />
-
-        <div className="row right">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={!valid || pending}>
-            Save
-          </Button>
+      {webhook ? (
+        <div className="row add-value">
+          <Field label="Secret">
+            <input
+              type="password"
+              autoComplete="off"
+              maxLength={MAX_HOOK_SECRET}
+              placeholder={hook?.secretSet && !draft.removeSecret ? 'Unchanged' : 'None'}
+              value={draft.secret}
+              onChange={(event) => patch({ secret: event.target.value, removeSecret: false })}
+            />
+          </Field>
+          {hook?.secretSet && !draft.removeSecret && (
+            <IconButton icon={TrashIcon} label="Remove secret" onClick={() => patch({ secret: '', removeSecret: true })} />
+          )}
         </div>
-      </form>
-    </Dialog>
+      ) : (
+        <Toggle label="Live status message" checked={draft.status} onChange={(status) => patch({ status })} />
+      )}
+
+      <EventPicker events={draft.events} onChange={(events) => patch({ events })} />
+    </FormDialog>
   );
 }
 

@@ -5,11 +5,11 @@ import { describeReason } from '../../../../src/shared/restart';
 import type { RestartReason } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useNow } from '../../async';
-import { Button, Card, Empty, isUp, NumberInput, numberError } from '../../components';
+import { Button, Card, Empty, NumberInput, numberError } from '../../components';
 import { formatCountdown, formatWhen } from '../../format';
 import { RestartIcon } from '../../icons';
 import { useCan } from '../../session';
-import { useRefreshStatus, useStatusOf } from '../../status';
+import { isUp, useRefreshStatus, useStatusOf } from '../../status';
 
 /** What the restart is for, in the words of the in-game warning, as a line of its own. */
 const describe = (reason: RestartReason) => capitalized(describeReason(reason));

@@ -1,0 +1,164 @@
+/* The sections of the Config page. */
+
+/* The events of a hook: "All events", then one row per group that opens to its single events. */
+.hook-event-row {
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--line);
+}
+
+.hook-event-row:last-child {
+  border-bottom: 0;
+}
+
+/* Single events, indented under their group's checkbox. */
+fieldset.checks.hook-event-list {
+  padding: var(--space-1) 0 var(--space-2) var(--space-5);
+}
+
+/* A hook's name with the host it sends to below. */
+.hook-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* A restart time: as wide as the time needs. */
+.time-list input {
+  width: 120px;
+}
+
+/* Recurring messages: the text takes the room the other controls leave. */
+.message-list {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: var(--space-2);
+}
+
+.message-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.message-list li > input {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+/* What players will read. */
+.preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--panel-raised);
+  border-radius: var(--radius-small);
+}
+
+/* Keeps a destructive action apart from the others in a row. */
+.separator {
+  align-self: stretch;
+  width: 1px;
+  margin: var(--space-1);
+  background: var(--line);
+}
+
+.diff {
+  margin: 0;
+  padding-left: var(--space-5);
+  --tone: var(--muted);
+}
+
+.diff li::marker {
+  color: var(--tone);
+}
+
+.diff .added {
+  --tone: var(--ok);
+}
+
+.diff .changed {
+  --tone: var(--warn);
+}
+
+.diff .removed {
+  --tone: var(--danger);
+}
+
+/* Row actions inside lists stay as low as the text. */
+.diff .button,
+.profile-folder .button {
+  height: var(--row-button-h);
+  padding: 0 var(--space-2);
+}
+
+/* The files of a folder, their checkboxes under the folder's label. */
+.profile-folder ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0);
+  padding-left: var(--space-5);
+}
+
+.profile-folder li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.account-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  align-items: start;
+  gap: var(--space-4);
+  max-width: 1000px;
+}
+
+.tree-children {
+  /* The line runs below the middle of the folder's disclosure triangle. */
+  margin-left: 9px;
+  padding-left: var(--space-2);
+  border-left: 1px solid var(--line);
+}
+
+/* Economy files: the same columns in every card, so kind, entries and actions line up down the
+   page. The name takes the rest and wraps; below the minimum width the table scrolls sideways. */
+.file-table {
+  min-width: 560px;
+  table-layout: fixed;
+}
+
+.file-table td:first-child {
+  overflow-wrap: anywhere;
+}
+
+.file-table th:nth-child(2) {
+  width: 130px;
+}
+
+.file-table th:nth-child(3) {
+  width: 80px;
+}
+
+.file-table th:nth-child(4) {
+  width: 160px;
+}
+
+/* A group set apart inside a card, such as an economy folder that is not sorted yet. */
+.strip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--panel-raised);
+  border-radius: var(--radius-small);
+}
+
+.strip select,
+.strip .button:not(.ghost) {
+  background: var(--panel);
+}

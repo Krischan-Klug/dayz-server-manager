@@ -1,9 +1,9 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { formatBytes, messageOf, plural } from '../../../../src/shared/format';
-import { LOG_KINDS, type LogChunk, type LogFile, type LogKind, type LogSearch } from '../../../../src/shared/types';
+import { memo, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { formatBytes, plural } from '../../../../src/shared/format';
+import { LOG_KINDS, type LogFile, type LogKind, type LogSearch } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
-import { Badge, Button, ButtonLink, Card, Empty, IconButton, Loading, RetryBanner } from '../../components';
+import { Badge, Button, ButtonLink, Card, Empty, IconButton, Loaded } from '../../components';
 import { formatWhen } from '../../format';
 import { DownloadIcon, LogFileIcon, RefreshIcon, SearchIcon } from '../../icons';
 
@@ -20,7 +20,8 @@ const MAX_LINES = 20_000;
 
 /** The game's log files by kind on the left, the chosen one on the right. The newest server log opens first. */
 export function LogFiles() {
-  const { data: files, error, reload } = useLoad(api.logFiles);
+  const list = useLoad(api.logFiles);
+  const { data: files, reload } = list;
   const [selected, setSelected] = useState<string>();
   const shown = selected ?? files?.find((file) => file.kind === 'rpt')?.name;
   const current = files?.find((file) => file.name === shown);
@@ -28,15 +29,10 @@ export function LogFiles() {
   return (
     <div className="files fill">
       <Card title="Log files" icon={LogFileIcon} actions={<IconButton icon={RefreshIcon} label="Refresh the list" onClick={() => void reload()} />}>
-        {error && <RetryBanner error={error} onRetry={() => void reload()} />}
-        <div className="file-list">
-          {!files ? (
-            !error && <Loading />
-          ) : files.length === 0 ? (
-            <Empty>No log files</Empty>
-          ) : (
+        <Loaded state={list} empty="No log files" className="file-list">
+          {(all) =>
             LOG_KINDS.map((kind) => {
-              const ofKind = files.filter((file) => file.kind === kind);
+              const ofKind = all.filter((file) => file.kind === kind);
               return (
                 ofKind.length > 0 && (
                   <section key={kind} className="log-group stack hairline">
@@ -63,8 +59,8 @@ export function LogFiles() {
                 )
               );
             })
-          )}
-        </div>
+          }
+        </Loaded>
       </Card>
 
       {current ? (
@@ -85,27 +81,18 @@ const Line = memo(function Line({ text }: { text: string }) {
 
 /** The end of a log file, earlier parts on request, a search and the download. */
 function Viewer({ file }: { file: LogFile }) {
-  const [loaded, setLoaded] = useState<LogChunk>();
-  const [loadError, setLoadError] = useState<string>();
-  const [query, setQuery] = useState('');
-  const [search, setSearch] = useState<LogSearch & { query: string }>();
-  const { run, pending } = useAction();
   const view = useRef<HTMLDivElement>(null);
   /** Where the view goes after new lines: to the end, or as far from the end as it was before earlier lines came in */
   const keep = useRef<'end' | number>('end');
-
-  const loadEnd = useCallback(async () => {
-    try {
-      const chunk = await api.logChunk(file.name);
-      keep.current = 'end';
-      setLoaded(chunk);
-      setLoadError(undefined);
-    } catch (error) {
-      setLoadError(messageOf(error));
-    }
-  }, [file.name]);
-
-  useEffect(() => void loadEnd(), [loadEnd]);
+  const chunk = useLoad(async () => {
+    const end = await api.logChunk(file.name);
+    keep.current = 'end';
+    return end;
+  });
+  const { data: loaded, setData: setLoaded } = chunk;
+  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState<LogSearch & { query: string }>();
+  const { run, pending } = useAction();
 
   // Before paint, so the lines never show at a wrong position.
   useLayoutEffect(() => {
@@ -116,10 +103,10 @@ function Viewer({ file }: { file: LogFile }) {
 
   const loadEarlier = (before: number) =>
     run(async () => {
-      const chunk = await api.logChunk(file.name, before);
+      const earlier = await api.logChunk(file.name, before);
       const element = view.current;
       keep.current = element ? element.scrollHeight - element.scrollTop : 'end';
-      setLoaded((previous) => previous && { ...previous, lines: [...chunk.lines, ...previous.lines], start: chunk.start });
+      setLoaded((previous) => previous && { ...previous, lines: [...earlier.lines, ...previous.lines], start: earlier.start });
     });
 
   const find = (event: FormEvent) => {
@@ -128,15 +115,13 @@ function Viewer({ file }: { file: LogFile }) {
     void run(async () => setSearch({ ...(await api.searchLog(file.name, text)), query: text }));
   };
 
-  const full = loaded !== undefined && loaded.lines.length >= MAX_LINES;
-
   return (
     <Card
       title={<span className="mono">{file.name}</span>}
       actions={
         <>
           <span className="hint">{formatBytes(loaded?.size ?? file.size)}</span>
-          <Button variant="ghost" icon={RefreshIcon} onClick={() => void loadEnd()}>
+          <Button variant="ghost" icon={RefreshIcon} onClick={() => void chunk.reload()}>
             Refresh
           </Button>
           <ButtonLink variant="ghost" icon={DownloadIcon} href={api.logUrl(file.name)} download>
@@ -163,26 +148,24 @@ function Viewer({ file }: { file: LogFile }) {
       </form>
       {search && <Hits search={search} />}
 
-      {loadError ? (
-        <RetryBanner error={loadError} onRetry={() => void loadEnd()} />
-      ) : !loaded ? (
-        <Loading />
-      ) : (
-        <div className="log code-box" ref={view}>
-          {loaded.start > 0 &&
-            (full ? (
-              <p className="hint log-more">Earlier lines are in the download.</p>
-            ) : (
-              <Button variant="ghost" className="log-more" disabled={pending} onClick={() => void loadEarlier(loaded.start)}>
-                Load earlier
-              </Button>
+      <Loaded state={chunk}>
+        {({ start, lines }) => (
+          <div className="log code-box" ref={view}>
+            {start > 0 &&
+              (lines.length >= MAX_LINES ? (
+                <p className="hint log-more">Earlier lines are in the download.</p>
+              ) : (
+                <Button variant="ghost" className="log-more" disabled={pending} onClick={() => void loadEarlier(start)}>
+                  Load earlier
+                </Button>
+              ))}
+            {lines.map((text, index) => (
+              // Counted from the end, so lines keep their key when earlier ones come in.
+              <Line key={lines.length - index} text={text} />
             ))}
-          {loaded.lines.map((text, index) => (
-            // Counted from the end, so lines keep their key when earlier ones come in.
-            <Line key={loaded.lines.length - index} text={text} />
-          ))}
-        </div>
-      )}
+          </div>
+        )}
+      </Loaded>
     </Card>
   );
 }

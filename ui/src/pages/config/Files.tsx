@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { formatBytes, messageOf } from '../../../../src/shared/format';
+import { useRef, useState } from 'react';
+import { formatBytes } from '../../../../src/shared/format';
 import type { ConfigFile } from '../../../../src/shared/types';
 import type { EditorHandle } from '../../CodeEditor';
 import { api, ApiError, isStale } from '../../api';
 import { useAction, useLoad, useNotify } from '../../async';
-import { Banner, Button, Card, CodeEditor, CompareView, Empty, IconButton, isUp, Loading, RetryBanner } from '../../components';
-import { CompareDialog, useConfirm, usePrompt } from '../../confirm';
+import { Banner, Button, Card, CodeEditor, Empty, IconButton, Loaded } from '../../components';
+import { useConfirm, usePrompt } from '../../dialog';
 import { FileTreeIcon, PlusIcon, SaveIcon } from '../../icons';
 import { replaceRouteQuery, useRouteQuery, useUnsaved } from '../../navigation';
-import { useStatusOf } from '../../status';
+import { isUp, useStatusOf } from '../../status';
+import { EditorConflict } from './EditorConflict';
 
 /** Folders up to this depth start expanded. */
 const OPEN_DEPTH = 2;
@@ -48,14 +49,14 @@ const closeFile = () => replaceRouteQuery(new URLSearchParams());
 
 export function Files() {
   const [filter, setFilter] = useState('');
-  const { data: files, error, reload } = useLoad(api.files);
+  const list = useLoad(api.files);
+  const { data: files, reload } = list;
   const { run } = useAction();
   const prompt = usePrompt();
   const selected = useRouteQuery().get('path') ?? undefined;
 
   const current = files?.find((file) => file.path === selected);
   const matches = (path: string) => path.toLowerCase().includes(filter.toLowerCase());
-  const shown = files?.filter((file) => matches(file.path));
 
   const create = async () => {
     const path = await prompt({
@@ -80,16 +81,16 @@ export function Files() {
     <div className="files fill">
       <Card title="Files" icon={FileTreeIcon} actions={<IconButton icon={PlusIcon} label="New file" onClick={() => void create()} />}>
         <input type="search" aria-label="Filter files" placeholder="Filter" value={filter} onChange={(event) => setFilter(event.target.value)} />
-        {error && <RetryBanner error={error} onRetry={() => void reload()} />}
-        <div className="file-list">
-          {!shown ? (
-            !error && <Loading />
-          ) : shown.length === 0 ? (
-            <Empty>No files</Empty>
-          ) : (
-            <Tree folder={buildTree(shown)} path="" depth={0} expandAll={filter !== ''} selected={selected} onSelect={(path) => path !== selected && openFile(path)} />
-          )}
-        </div>
+        <Loaded state={list} className="file-list">
+          {(all) => {
+            const shown = all.filter((file) => matches(file.path));
+            return shown.length === 0 ? (
+              <Empty>No files</Empty>
+            ) : (
+              <Tree folder={buildTree(shown)} path="" depth={0} expandAll={filter !== ''} selected={selected} onSelect={(path) => path !== selected && openFile(path)} />
+            );
+          }}
+        </Loaded>
       </Card>
 
       {current ? (
@@ -151,35 +152,24 @@ interface EditorProps {
 type Refusal = { kind: 'malformed'; message: string } | { kind: 'stale'; disk: string };
 
 function Editor({ file, onChanged, onRemoved }: EditorProps) {
-  const [loaded, setLoaded] = useState<string>();
-  const [loadError, setLoadError] = useState<string>();
+  /** The revision the saved text has on disk; a save replaces only that one */
+  const revision = useRef<string>(null);
+  // Only an editable file is read; the others show why not instead.
+  const text = useLoad(async () => {
+    if (!file.editable) return undefined;
+    const read = await api.readFile(file.path);
+    revision.current = read.revision;
+    return read.content;
+  });
   const [dirty, setDirty] = useState(false);
   /** The version on disk changed since it was loaded; it is the saved text now, the typed one is kept */
   const [changedOnDisk, setChangedOnDisk] = useState<string>();
-  const [comparing, setComparing] = useState<string>();
-  /** The revision the saved text has on disk; a save replaces only that one */
-  const revision = useRef<string>(null);
   const editor = useRef<EditorHandle>(null);
   const { run, pending } = useAction();
   const confirm = useConfirm();
   const notify = useNotify();
   const running = useStatusOf(({ status }) => (status ? isUp(status) : false));
   useUnsaved(dirty);
-
-  const load = useCallback(async () => {
-    setLoadError(undefined);
-    try {
-      const text = await api.readFile(file.path);
-      revision.current = text.revision;
-      setLoaded(text.content);
-    } catch (error) {
-      setLoadError(messageOf(error));
-    }
-  }, [file.path]);
-
-  useEffect(() => {
-    if (file.editable) void load();
-  }, [file.editable, load]);
 
   /**
    * XML or JSON that is not well-formed is refused at first; the problem is shown and can be
@@ -259,31 +249,21 @@ function Editor({ file, onChanged, onRemoved }: EditorProps) {
         <Banner kind="warn">The server is running: mods rewrite their files in profiles/ while it runs. Change this file while the server is stopped.</Banner>
       )}
       {changedOnDisk !== undefined && dirty && (
-        <Banner kind="warn">
-          <div className="row wrap">
-            <span className="grow">Changed on the server since it was opened. Your text is kept; saving it replaces that version.</span>
-            <Button variant="ghost" onClick={() => setComparing(editor.current?.snapshot().text)}>
-              Compare
-            </Button>
-            <Button variant="ghost" onClick={discard}>
-              Reload
-            </Button>
-          </div>
-        </Banner>
+        <EditorConflict
+          path={file.path}
+          message="Changed on the server since it was opened. Your text is kept; saving it replaces that version."
+          saved={changedOnDisk}
+          savedLabel="On the server"
+          editor={editor}
+          onReload={discard}
+        />
       )}
-      {!file.editable ? (
-        <Empty>Too large or not text</Empty>
-      ) : loadError ? (
-        <RetryBanner error={loadError} onRetry={() => void load()} />
-      ) : loaded === undefined ? (
-        <Loading />
+      {file.editable ? (
+        <Loaded state={text}>
+          {(initial) => <CodeEditor label={file.path} path={file.path} initial={initial} handle={editor} onDirty={setDirty} onSave={() => dirty && !pending && void save()} />}
+        </Loaded>
       ) : (
-        <CodeEditor label={file.path} path={file.path} initial={loaded} handle={editor} onDirty={setDirty} onSave={() => dirty && !pending && void save()} />
-      )}
-      {comparing !== undefined && changedOnDisk !== undefined && (
-        <CompareDialog path={file.path} labels={['On the server', 'Yours']} onClose={() => setComparing(undefined)}>
-          <CompareView path={file.path} current={changedOnDisk} next={comparing} />
-        </CompareDialog>
+        <Empty>Too large or not text</Empty>
       )}
     </Card>
   );

@@ -3,7 +3,7 @@ import { STEAM64 } from '../../../../src/shared/players';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
 import { Button, Card, Field, IconButton, Loaded } from '../../components';
-import { useConfirm } from '../../confirm';
+import { useConfirm } from '../../dialog';
 import { PlusIcon, QueueIcon, TrashIcon } from '../../icons';
 
 /** priority.txt: players who skip the login queue. */
@@ -33,7 +33,7 @@ export function Priority() {
     <Card title="Priority queue" icon={QueueIcon}>
       <Loaded state={loaded} empty="Nobody in the priority queue">
         {(list) => (
-          <ul className="id-list stack tight bare-list">
+          <ul className="value-list stack tight bare-list">
             {list.map((other) => (
               <li key={other}>
                 <span className="mono">{other}</span>

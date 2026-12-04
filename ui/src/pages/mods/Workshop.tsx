@@ -3,7 +3,7 @@ import { formatBytes } from '../../../../src/shared/format';
 import { WORKSHOP_MAX_PAGE, WORKSHOP_PAGE_SIZE } from '../../../../src/shared/limits';
 import { api } from '../../api';
 import { useLoad } from '../../async';
-import { Badge, Button, ButtonLink, Card, Empty, Loading, RetryBanner } from '../../components';
+import { Badge, Button, ButtonLink, Card, Empty, Loaded } from '../../components';
 import { formatCount, formatDate } from '../../format';
 import { PlusIcon, SearchIcon } from '../../icons';
 import { useCan } from '../../session';
@@ -25,15 +25,11 @@ export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
   const [input, setInput] = useState('');
   /** Nothing until the first search */
   const [search, setSearch] = useState<{ text: string; page: number }>();
-  const key = search && `${search.page}:${search.text}`;
-  const { data, error, reload } = useLoad(
-    async () => search && { key, result: await api.searchWorkshop(search.text, search.page) },
-    undefined,
-    key,
-  );
+  const results = useLoad(async () => search && api.searchWorkshop(search.text, search.page), { key: search && `${search.page}:${search.text}` });
+  const { data, loading } = results;
   const accounts = useCan('accounts');
 
-  if (data?.result.configured === false) {
+  if (data?.configured === false) {
     return (
       <Card title="Steam Workshop" icon={SearchIcon} muted>
         <div className="setup-step">
@@ -48,9 +44,7 @@ export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
     );
   }
 
-  const result = data?.result;
-  const loading = search !== undefined && data?.key !== key && !error;
-  const pages = result ? Math.min(Math.ceil(result.total / WORKSHOP_PAGE_SIZE), WORKSHOP_MAX_PAGE) : 0;
+  const pages = data ? Math.min(Math.ceil(data.total / WORKSHOP_PAGE_SIZE), WORKSHOP_MAX_PAGE) : 0;
   const page = (to: number) => search && setSearch({ ...search, page: to });
 
   const submit = (event: FormEvent) => {
@@ -73,44 +67,46 @@ export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
           Search
         </Button>
       </form>
-      {error && <RetryBanner error={error} onRetry={() => void reload()} />}
-
       {!search ? (
         <p className="hint">Search by name, or leave the field empty for the most subscribed mods.</p>
-      ) : !result ? (
-        !error && <Loading />
-      ) : result.items.length === 0 ? (
-        <Empty>No results</Empty>
       ) : (
-        <ul className={`workshop-grid bare-list ${loading ? 'loading' : ''}`} aria-busy={loading}>
-          {result.items.map((item) => (
-            <li key={item.id} className="workshop-item">
-              {item.previewUrl ? (
-                <img src={item.previewUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
-              ) : (
-                <div className="preview-missing" />
-              )}
-              <div className="workshop-body">
-                <a className="workshop-title" href={workshopUrl(item.id)} target="_blank" rel="noreferrer">
-                  {item.title}
-                </a>
-                <div className="hint">
-                  {formatBytes(item.fileSize)} · {formatDate(item.updatedAt)}
-                </div>
-                <div className="hint">{formatCount(item.subscriptions)} subscriptions</div>
-              </div>
-              <div className="workshop-action">
-                {inList.has(item.id) ? (
-                  <Badge tone="ok">In the list</Badge>
-                ) : (
-                  <Button icon={PlusIcon} disabled={pending} onClick={() => onAdd(item.id)}>
-                    Add
-                  </Button>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
+        <Loaded state={results}>
+          {({ items }) =>
+            items.length === 0 ? (
+              <Empty>No results</Empty>
+            ) : (
+              <ul className={`workshop-grid bare-list ${loading ? 'loading' : ''}`} aria-busy={loading}>
+                {items.map((item) => (
+                  <li key={item.id} className="workshop-item">
+                    {item.previewUrl ? (
+                      <img src={item.previewUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                    ) : (
+                      <div className="preview-missing" />
+                    )}
+                    <div className="workshop-body">
+                      <a className="workshop-title" href={workshopUrl(item.id)} target="_blank" rel="noreferrer">
+                        {item.title}
+                      </a>
+                      <div className="hint">
+                        {formatBytes(item.fileSize)} · {formatDate(item.updatedAt)}
+                      </div>
+                      <div className="hint">{formatCount(item.subscriptions)} subscriptions</div>
+                    </div>
+                    <div className="workshop-action">
+                      {inList.has(item.id) ? (
+                        <Badge tone="ok">In the list</Badge>
+                      ) : (
+                        <Button icon={PlusIcon} disabled={pending} onClick={() => onAdd(item.id)}>
+                          Add
+                        </Button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )
+          }
+        </Loaded>
       )}
 
       {search && pages > 1 && (

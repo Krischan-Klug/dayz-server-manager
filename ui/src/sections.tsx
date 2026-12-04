@@ -8,7 +8,7 @@ import { useUser } from './session';
 interface Section {
   id: string;
   label: string;
-  /** The same icon heads the section's cards */
+  /** In front of the label in the navigation */
   icon: Icon;
   component: ComponentType;
   /** Shown only to roles with this permission beyond the page's own */

@@ -2,6 +2,7 @@ import { LiveIcon, LogFileIcon } from '../icons';
 import { Sections, type SectionGroup } from '../sections';
 import { Live } from './console/Live';
 import { LogFiles } from './console/LogFiles';
+import './Console.css';
 
 const GROUPS: SectionGroup[] = [
   {

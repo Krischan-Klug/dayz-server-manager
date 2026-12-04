@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nextTime, timesProblem } from './restarts';
+import { nextTime, timesProblem } from './restartTimes';
 
 describe('timesProblem', () => {
   it('accepts no times and distinct times', () => {
@@ -7,12 +7,13 @@ describe('timesProblem', () => {
     expect(timesProblem(['04:00', '16:00'])).toBeUndefined();
   });
 
-  it('wants a time in every row', () => {
-    expect(timesProblem(['04:00', ''])).toBe('Every row needs a time');
+  it('wants a time in every row, and marks the empty ones', () => {
+    expect(timesProblem(['04:00', '', '10:00', ''])).toEqual({ message: 'Every row needs a time', rows: [1, 3] });
   });
 
-  it('names a time listed twice', () => {
-    expect(timesProblem(['04:00', '10:00', '04:00'])).toBe('04:00 is listed twice');
+  it('names a time listed twice, and marks the rows that repeat one above them', () => {
+    expect(timesProblem(['04:00', '10:00', '04:00'])).toEqual({ message: '04:00 is listed twice', rows: [2] });
+    expect(timesProblem(['10:00', '04:00', '04:00', '10:00'])).toEqual({ message: '04:00 is listed twice', rows: [2, 3] });
   });
 });
 

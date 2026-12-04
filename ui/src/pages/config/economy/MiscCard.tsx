@@ -4,9 +4,9 @@ import type { EconomyFolder, EconomyMod, VanillaReport } from '../../../../../sr
 import { api } from '../../../api';
 import { useAction } from '../../../async';
 import { Badge, Button, Card, Empty, Help } from '../../../components';
-import { useConfirm } from '../../../confirm';
+import { useConfirm } from '../../../dialog';
 import { ChestIcon, PlusIcon } from '../../../icons';
-import { FileTable, UploadButton, type Reload } from './FileTable';
+import { AddFilesButton, FileTable, type Reload } from './FileTable';
 
 interface MiscCardProps {
   misc: EconomyFolder;
@@ -41,7 +41,7 @@ export function MiscCard({ misc, unsorted, vanilla, mods, matches, onChanged }: 
       actions={
         <>
           <VanillaCheck vanilla={vanilla} list={list} open={showMissing} onToggle={() => setShowMissing(!showMissing)} onAdded={onChanged} />
-          <UploadButton modId={null} onAdded={onChanged} />
+          <AddFilesButton modId={null} onAdded={onChanged} />
         </>
       }
     >

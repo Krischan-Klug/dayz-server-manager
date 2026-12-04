@@ -4,7 +4,7 @@ import { eventsOf, HOOK_EVENTS, type Delivery, type Hook, type HookEventType } f
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
 import { Badge, Button, Card, Help, Loaded, Toggle } from '../../components';
-import { useConfirm } from '../../confirm';
+import { useConfirm } from '../../dialog';
 import { formatWhen } from '../../format';
 import { HookIcon, PlusIcon } from '../../icons';
 import { HookDialog, KIND_LABELS } from './HookDialog';
@@ -29,7 +29,7 @@ function summarize(events: HookEventType[]): string {
 
 /** The outgoing hooks: one row each, edited in a dialog. */
 export function Hooks() {
-  const hooks = useLoad(api.hooks, REFRESH_MS);
+  const hooks = useLoad(api.hooks, { every: REFRESH_MS });
   const { reload } = hooks;
   const { run, pending } = useAction();
   const confirm = useConfirm();
@@ -99,6 +99,7 @@ export function Hooks() {
                       <Toggle
                         label={<span className="sr-only">Send through {hook.name}</span>}
                         checked={hook.enabled}
+                        disabled={pending}
                         onChange={(enabled) => void setEnabled(hook, enabled)}
                       />
                     </td>

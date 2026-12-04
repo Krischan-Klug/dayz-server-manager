@@ -4,7 +4,7 @@ import { useLoad } from '../../async';
 import { Badge, Card, Empty, Field, LoadingCard, RetryBanner } from '../../components';
 import { ChestIcon } from '../../icons';
 import { replaceRouteQuery, useRouteQuery } from '../../navigation';
-import { FileTable, UploadButton, type Reload } from './economy/FileTable';
+import { AddFilesButton, FileTable, type Reload } from './economy/FileTable';
 import { MiscCard } from './economy/MiscCard';
 
 /** The name filter lives in the route query, so it is still set after opening a file and going back. */
@@ -69,7 +69,7 @@ function ModCard({ mod, attention, onChanged }: { mod: EconomyMod; attention: nu
         </>
       }
       icon={ChestIcon}
-      actions={<UploadButton modId={mod.id} onAdded={onChanged} />}
+      actions={<AddFilesButton modId={mod.id} onAdded={onChanged} />}
     >
       <FileTable folder={mod.folder} files={mod.files} modId={mod.id} shipped={mod.shipped} onChanged={onChanged} />
     </Card>

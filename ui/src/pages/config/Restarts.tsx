@@ -1,15 +1,13 @@
 import { useState } from 'react';
 import { DEFAULT_INSTANCE } from '../../../../src/shared/defaults';
-import { INSTANCE_BOUNDS } from '../../../../src/shared/limits';
 import { restartMessage } from '../../../../src/shared/restart';
-import { Button, Chip, ConfigLoading, Field, Fields, FormSection, IconButton, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
-import { BackupsIcon, DownloadIcon, LiveIcon, PlusIcon, RestartIcon, TrashIcon } from '../../icons';
+import { Button, Chip, Field, FormSection, IconButton, NumberInput, numberError, Toggle } from '../../components';
+import { LiveIcon, PlusIcon, RestartIcon, TrashIcon } from '../../icons';
 import { hasFlag, withFlag } from '../../launch';
+import { ConfigLoading } from '../../session';
 import { useInstanceForm, type FormSpec } from './form';
-import { Logging } from './Logging';
-import { nextTime, timesProblem } from './restarts';
-
-// --- Restarts ------------------------------------------------------------------
+import { nextTime, timesProblem } from './restartTimes';
+import { SettingsForm } from './SettingsForm';
 
 interface RestartForm {
   times: string[];
@@ -70,13 +68,13 @@ function RestartTimes() {
     >
       <FormSection title="Times" help="Local time of the server. A time is skipped when the server started less than 30 minutes before it.">
         {times.length === 0 && <p className="hint">No scheduled restarts</p>}
-        <ul className="time-list stack tight bare-list">
+        <ul className="value-list time-list stack tight bare-list">
           {times.map((time, index) => (
             <li key={index}>
               <input
                 type="time"
                 aria-label={`Restart time ${index + 1}`}
-                aria-invalid={!time || times.indexOf(time) !== index ? true : undefined}
+                aria-invalid={problems.times?.rows.includes(index) || undefined}
                 value={time}
                 onChange={(event) => setTimes(times.map((other, at) => (at === index ? event.target.value : other)))}
               />
@@ -84,7 +82,7 @@ function RestartTimes() {
             </li>
           ))}
         </ul>
-        {problems.times && <span className="field-error">{problems.times}</span>}
+        {problems.times && <span className="field-error">{problems.times.message}</span>}
         <div>
           <Button variant="ghost" icon={PlusIcon} onClick={() => setTimes([...times, nextTime(times)])}>
             Add time
@@ -166,151 +164,6 @@ function Recovery() {
         help="The game ends itself when it freezes, and the manager starts it again. Otherwise a frozen server stays frozen and only shows as Not responding."
       >
         <Toggle label="Restart a frozen server" checked={form.draft.freezeCheck} onChange={(freezeCheck) => form.patch({ freezeCheck })} />
-      </FormSection>
-    </SettingsForm>
-  );
-}
-
-// --- Updates -------------------------------------------------------------------
-
-interface UpdateForm {
-  game: boolean;
-  mods: boolean;
-  checkMinutes: string;
-  restartDelayMinutes: string;
-}
-
-const UPDATES: FormSpec<UpdateForm> = {
-  read: ({ updates }) => ({
-    game: updates.game,
-    mods: updates.mods,
-    checkMinutes: String(updates.checkMinutes),
-    restartDelayMinutes: String(updates.restartDelayMinutes),
-  }),
-  write: (form, instance) => ({
-    ...instance,
-    updates: { game: form.game, mods: form.mods, checkMinutes: Number(form.checkMinutes), restartDelayMinutes: Number(form.restartDelayMinutes) },
-  }),
-  problems: (form) => ({
-    checkMinutes: numberError(form.checkMinutes, INSTANCE_BOUNDS.checkMinutes.min),
-    restartDelayMinutes: numberError(form.restartDelayMinutes, INSTANCE_BOUNDS.restartDelayMinutes.min),
-  }),
-};
-
-export function Updates() {
-  const form = useInstanceForm(UPDATES);
-  const { draft, problems, patch } = form;
-  if (!draft) return <ConfigLoading />;
-  const defaults = DEFAULT_INSTANCE.updates;
-
-  return (
-    <SettingsForm
-      title="Updates"
-      icon={DownloadIcon}
-      className="settings"
-      {...form.props}
-    >
-      <FormSection title="Install automatically" help="Installed at every start, and a new release plans a restart. Otherwise updates are only reported.">
-        <Toggle label="Game updates" checked={draft.game} onChange={(game) => patch({ game })} />
-        <Toggle label="Mod updates" checked={draft.mods} onChange={(mods) => patch({ mods })} />
-      </FormSection>
-
-      <FormSection title="Timing">
-        <Fields>
-          <Field label="Check every" error={problems.checkMinutes} width="xs">
-            <NumberInput
-              value={draft.checkMinutes}
-              min={INSTANCE_BOUNDS.checkMinutes.min}
-              unit="min"
-              placeholder={String(defaults.checkMinutes)}
-              onChange={(checkMinutes) => patch({ checkMinutes })}
-            />
-          </Field>
-          <Field label="Restart delay" help="Time between finding an update and the restart that installs it." error={problems.restartDelayMinutes} width="xs">
-            <NumberInput
-              value={draft.restartDelayMinutes}
-              min={INSTANCE_BOUNDS.restartDelayMinutes.min}
-              unit="min"
-              placeholder={String(defaults.restartDelayMinutes)}
-              onChange={(restartDelayMinutes) => patch({ restartDelayMinutes })}
-            />
-          </Field>
-        </Fields>
-      </FormSection>
-    </SettingsForm>
-  );
-}
-
-// --- Backups and logs ----------------------------------------------------------
-
-interface BackupForm {
-  onRestart: boolean;
-  keep: string;
-  keepLogs: string;
-}
-
-const BACKUPS: FormSpec<BackupForm> = {
-  read: ({ backup, keepLogs }) => ({ onRestart: backup.onRestart, keep: String(backup.keep), keepLogs: String(keepLogs) }),
-  write: (form, instance) => ({ ...instance, backup: { onRestart: form.onRestart, keep: Number(form.keep) }, keepLogs: Number(form.keepLogs) }),
-  problems: (form) => ({
-    keep: numberError(form.keep, INSTANCE_BOUNDS.backupKeep.min),
-    keepLogs: numberError(form.keepLogs, INSTANCE_BOUNDS.keepLogs.min),
-  }),
-};
-
-export function BackupsAndLogs() {
-  return (
-    <div className="stack">
-      <BackupsAndLogFiles />
-      <Logging />
-    </div>
-  );
-}
-
-function BackupsAndLogFiles() {
-  const form = useInstanceForm(BACKUPS);
-  const { draft, problems, patch } = form;
-  if (!draft) return <ConfigLoading />;
-
-  return (
-    <SettingsForm
-      title="Backups and logs"
-      icon={BackupsIcon}
-      className="settings"
-      {...form.props}
-    >
-      <FormSection title="World backups">
-        <Toggle label="Back up on every planned restart" checked={draft.onRestart} onChange={(onRestart) => patch({ onRestart })} />
-        <Field
-          label="Automatic backups to keep"
-          help="Counts the backups of planned restarts and those taken before a restore or a wipe. Manual and uploaded backups stay until deleted."
-          error={problems.keep}
-          width="s"
-        >
-          <NumberInput
-            value={draft.keep}
-            min={INSTANCE_BOUNDS.backupKeep.min}
-            placeholder={String(DEFAULT_INSTANCE.backup.keep)}
-            onChange={(keep) => patch({ keep })}
-          />
-        </Field>
-      </FormSection>
-
-      <FormSection title="Logs">
-        <Field
-          label="Logs to keep"
-          help="Logs and crash dumps of this many server starts, per kind of file. Older ones are deleted before each start."
-          error={problems.keepLogs}
-          width="s"
-        >
-          <NumberInput
-            value={draft.keepLogs}
-            min={INSTANCE_BOUNDS.keepLogs.min}
-            unit="starts"
-            placeholder={String(DEFAULT_INSTANCE.keepLogs)}
-            onChange={(keepLogs) => patch({ keepLogs })}
-          />
-        </Field>
       </FormSection>
     </SettingsForm>
   );

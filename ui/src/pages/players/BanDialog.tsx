@@ -1,10 +1,10 @@
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { MAX_MESSAGE } from '../../../../src/shared/messages';
 import { BE_GUID, STEAM64 } from '../../../../src/shared/players';
 import { api } from '../../api';
 import { useAction } from '../../async';
-import { Button, Chip, Field } from '../../components';
-import { Dialog } from '../../confirm';
+import { Chip, Field } from '../../components';
+import { FormDialog } from '../../dialog';
 
 const DURATIONS = [
   { label: '1 hour', minutes: 60 },
@@ -30,9 +30,7 @@ export function BanDialog({ player, onClose, onBanned }: BanDialogProps) {
   const target = player?.guid ?? id.trim();
   const valid = STEAM64.test(target) || BE_GUID.test(target.toLowerCase());
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (!valid) return;
+  const submit = async () => {
     if (await run(() => api.ban({ player: target, minutes, reason }), `${player?.name ?? target} banned`)) {
       onClose();
       onBanned?.();
@@ -40,30 +38,30 @@ export function BanDialog({ player, onClose, onBanned }: BanDialogProps) {
   };
 
   return (
-    <Dialog title={player ? `Ban ${player.name}` : 'Add ban'} onClose={onClose}>
-      <form className="stack" onSubmit={submit}>
-        {!player && (
-          <Field label="Player" help="BattlEye GUID or Steam64 ID" error={id.trim() !== '' && !valid && 'Expected 32 hex digits or a 17-digit Steam64 ID'}>
-            <input data-autofocus className="mono" autoComplete="off" value={id} onChange={(event) => setId(event.target.value)} />
-          </Field>
-        )}
-        <div className="chips" role="group" aria-label="Duration">
-          {DURATIONS.map((duration) => (
-            <Chip key={duration.minutes} on={minutes === duration.minutes} onClick={() => setMinutes(duration.minutes)}>
-              {duration.label}
-            </Chip>
-          ))}
-        </div>
-        <Field label="Reason" help="Shown to the player">
-          <input data-autofocus={player ? true : undefined} autoComplete="off" maxLength={MAX_MESSAGE} value={reason} onChange={(event) => setReason(event.target.value)} />
+    <FormDialog
+      title={player ? `Ban ${player.name}` : 'Add ban'}
+      action="Ban"
+      danger
+      valid={valid}
+      pending={pending}
+      onSubmit={() => void submit()}
+      onClose={onClose}
+    >
+      {!player && (
+        <Field label="Player" help="BattlEye GUID or Steam64 ID" error={id.trim() !== '' && !valid && 'Expected 32 hex digits or a 17-digit Steam64 ID'}>
+          <input data-autofocus className="mono" autoComplete="off" value={id} onChange={(event) => setId(event.target.value)} />
         </Field>
-        <div className="row right">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="danger" disabled={!valid || pending}>
-            Ban
-          </Button>
-        </div>
-      </form>
-    </Dialog>
+      )}
+      <div className="chips" role="group" aria-label="Duration">
+        {DURATIONS.map((duration) => (
+          <Chip key={duration.minutes} on={minutes === duration.minutes} onClick={() => setMinutes(duration.minutes)}>
+            {duration.label}
+          </Chip>
+        ))}
+      </div>
+      <Field label="Reason" help="Shown to the player">
+        <input data-autofocus={player ? true : undefined} autoComplete="off" maxLength={MAX_MESSAGE} value={reason} onChange={(event) => setReason(event.target.value)} />
+      </Field>
+    </FormDialog>
   );
 }

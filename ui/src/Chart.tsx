@@ -1,4 +1,5 @@
 import { useState, type PointerEvent } from 'react';
+import './Chart.css';
 
 interface ChartPoint {
   at: string;

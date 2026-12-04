@@ -3,14 +3,16 @@ import { modTitle, orderProblems, type OrderProblem } from '../../../src/shared/
 import type { ModRef, ModUpdate } from '../../../src/shared/types';
 import { api } from '../api';
 import { useAction, useNotify } from '../async';
-import { Badge, Button, Card, ConfigLoading, Empty, Help, IconButton, ModUpdateBadge } from '../components';
-import { useConfirm } from '../confirm';
+import { Badge, Button, Card, Empty, Help, IconButton } from '../components';
+import { useConfirm } from '../dialog';
 import { formatDate } from '../format';
 import { ArrowDownIcon, ArrowUpIcon, ExternalIcon, ModsIcon, PlusIcon, ServerIcon, type Icon } from '../icons';
-import { useConfig } from '../session';
+import { ConfigLoading, useConfig } from '../session';
 import { useStatusOf } from '../status';
+import { ModUpdateBadge } from './mods/ModUpdateBadge';
 import { withRequirements } from './mods/requirements';
 import { Workshop, workshopUrl } from './mods/Workshop';
+import './Mods.css';
 
 type ModKind = 'mods' | 'serverMods';
 const LISTS: { kind: ModKind; title: string; icon: Icon }[] = [
@@ -40,12 +42,12 @@ export function Mods() {
   const problems = orderProblems(all).map((list) => list.map(describeProblem));
   const updates = new Map((modUpdates ?? []).map((mod) => [mod.id, mod]));
 
-  const save = (kind: ModKind, mods: ModRef[], message?: string) => run(() => saveContent({ ...content, [kind]: mods }), message);
+  const save = (kind: ModKind, mods: ModRef[], message?: string) => run(() => saveContent((saved) => ({ ...saved, [kind]: mods })), message);
 
   const add = (kind: ModKind, input: string) =>
     run(async () => {
       const { added, failed } = await withRequirements(input, content, resolveMod);
-      await saveContent({ ...content, [kind]: [...content[kind], ...added.map(({ mod }) => mod)] });
+      await saveContent((saved) => ({ ...saved, [kind]: [...saved[kind], ...added.map(({ mod }) => mod)] }));
       const names = added.map(({ mod, required }) => `${modTitle(mod)}${required ? ' (required)' : ''}`).join(', ');
       const problems = failed.length > 0 ? ` Not added: ${failed.join('; ')}` : '';
       notify(`Added ${names}.${problems}`, failed.length > 0 ? 'error' : 'ok');
@@ -53,7 +55,7 @@ export function Mods() {
 
   const remove = async (kind: ModKind, mod: ModRef) => {
     const confirmed = await confirm({ title: `Remove ${modTitle(mod)} from the mod list?`, action: 'Remove' });
-    if (confirmed) await save(kind, content[kind].filter((other) => other !== mod), 'Mod removed');
+    if (confirmed) await run(() => saveContent((saved) => ({ ...saved, [kind]: saved[kind].filter((other) => other.id !== mod.id) })), 'Mod removed');
   };
 
   // The lists one under the other, so each mod fits on one line.
@@ -114,7 +116,7 @@ function ModList({ title, icon, mods, pending, updates, problems, onMove, onRemo
       {mods.length === 0 ? (
         <Empty>No mods</Empty>
       ) : (
-        <ol className="mod-list bare-list">
+        <ol className="mod-list divided bare-list">
           {mods.map((mod, index) => {
             const update = updates.get(mod.id);
             const issues = problems[index] ?? [];

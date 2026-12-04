@@ -5,8 +5,17 @@ import { useConfig } from '../../session';
 
 export const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** The problems of a form by field; a field without one is fine. */
-export type Problems<F> = Partial<Record<keyof F, string | undefined>>;
+/** A problem of a list field: what is wrong, and the rows it is about, to mark them. */
+export interface ListProblem {
+  message: string;
+  /** By index */
+  rows: number[];
+  /** Which input of those rows, where a row has several */
+  input?: string;
+}
+
+/** The problems of a form by field, a `ListProblem` for a list; a field without one is fine. */
+export type Problems<F> = { [K in keyof F]?: (F[K] extends readonly unknown[] ? ListProblem : string) | undefined };
 
 /** A form over part of the instance settings (`C` = `InstanceConfig`) or of the content. */
 export interface FormSpec<F extends object, C = InstanceConfig> {
@@ -44,7 +53,7 @@ export function useContentForm<F extends object>(spec: FormSpec<F, ContentConfig
  * sections are never written back from an old copy. `props` saves with a toast for the outcome;
  * `write` throws instead, for a card that saves several forms at once.
  */
-function useConfigForm<F extends object, C>(spec: FormSpec<F, C>, config: C | undefined, saveConfig: (next: C) => Promise<void>) {
+function useConfigForm<F extends object, C>(spec: FormSpec<F, C>, config: C | undefined, saveConfig: (update: (saved: C) => C) => Promise<void>) {
   const { run, pending } = useAction();
   const saved = config && spec.read(config);
   /** The draft and the saved values it started from */
@@ -67,15 +76,16 @@ function useConfigForm<F extends object, C>(spec: FormSpec<F, C>, config: C | un
   const patch = useCallback((changes: Partial<F>) => setState((current) => current && { ...current, draft: { ...current.draft, ...changes } }), []);
   const discard = useCallback(() => setState((current) => current && { ...current, draft: current.base }), []);
 
-  const write = async (): Promise<void> => {
-    if (!config || !draft || invalid) throw new Error('Check the marked fields');
-    const next = spec.write(draft, config);
-    await saveConfig(next);
-    const written = spec.read(next);
+  /** Saves the form; `along` adds changes of the card outside the form to the same save */
+  const write = async (along: (next: C) => C = (next) => next): Promise<void> => {
+    if (!draft || invalid) throw new Error('Check the marked fields');
+    let next: C | undefined;
+    await saveConfig((saved) => (next = along(spec.write(draft, saved))));
+    const written = spec.read(next!);
     setState({ base: written, draft: written });
   };
   /** The props of a `SettingsForm` that holds only this form; it saves with a toast for the outcome */
-  const props = { dirty, invalid, pending, onSave: () => void run(write, 'Saved'), onDiscard: discard };
+  const props = { dirty, invalid, pending, onSave: () => void run(() => write(), 'Saved'), onDiscard: discard };
 
   return { draft, problems, invalid, dirty, patch, discard, write, props };
 }

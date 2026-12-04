@@ -4,7 +4,7 @@ import type { DiskSpace, MetricRange, MetricSample } from '../../../../src/share
 import { api } from '../../api';
 import { useLoad } from '../../async';
 import { Chart } from '../../Chart';
-import { Badge, Card, Chip, Loading, RetryBanner } from '../../components';
+import { Badge, Card, Chip, Loaded } from '../../components';
 import { formatTime, formatWeekdayTime } from '../../format';
 import { ChartIcon } from '../../icons';
 import { useStatusOf } from '../../status';
@@ -32,11 +32,8 @@ function niceCeiling(value: number): number {
  */
 export function PerformanceCard() {
   const [range, setRange] = useState<MetricRange>('1h');
-  const { data, error, reload } = useLoad(() => api.metrics(range), REFRESH_MS, range);
+  const metrics = useLoad(() => api.metrics(range), { every: REFRESH_MS, key: range });
   const maxPlayers = useStatusOf(({ status }) => status?.maxPlayers);
-
-  const series = (pick: (sample: MetricSample) => number | null) => data?.samples.map((sample) => ({ at: sample.at, value: pick(sample) })) ?? [];
-  const highest = (pick: (sample: MetricSample) => number | null) => Math.max(0, ...(data?.samples.map((sample) => pick(sample) ?? 0) ?? []));
   const formatPoint = range === '7d' ? formatWeekdayTime : formatTime;
 
   return (
@@ -53,38 +50,41 @@ export function PerformanceCard() {
         </div>
       }
     >
-      {error && <RetryBanner error={error} onRetry={() => void reload()} />}
-      {!data ? (
-        !error && <Loading />
-      ) : (
-        <>
-          <div className="charts">
-            <Chart
-              label="Players"
-              points={series((sample) => sample.players)}
-              max={maxPlayers ?? Math.max(1, highest((sample) => sample.players))}
-              formatValue={String}
-              formatTime={formatPoint}
-            />
-            <Chart
-              label="CPU"
-              points={series((sample) => sample.cpu)}
-              // Percent of one core; at least one whole core, so idle noise stays small.
-              max={niceCeiling(Math.max(100, highest((sample) => sample.cpu)))}
-              formatValue={percent}
-              formatTime={formatPoint}
-            />
-            <Chart
-              label="Memory"
-              points={series((sample) => sample.memory)}
-              max={data.memoryTotal ?? Math.max(GB, highest((sample) => sample.memory))}
-              formatValue={formatBytes}
-              formatTime={formatPoint}
-            />
-          </div>
-          <DiskMeter disk={data.disk} />
-        </>
-      )}
+      <Loaded state={metrics}>
+        {({ samples, memoryTotal, disk }) => {
+          const series = (pick: (sample: MetricSample) => number | null) => samples.map((sample) => ({ at: sample.at, value: pick(sample) }));
+          const highest = (pick: (sample: MetricSample) => number | null) => Math.max(0, ...samples.map((sample) => pick(sample) ?? 0));
+          return (
+            <>
+              <div className="charts">
+                <Chart
+                  label="Players"
+                  points={series((sample) => sample.players)}
+                  max={maxPlayers ?? Math.max(1, highest((sample) => sample.players))}
+                  formatValue={String}
+                  formatTime={formatPoint}
+                />
+                <Chart
+                  label="CPU"
+                  points={series((sample) => sample.cpu)}
+                  // Percent of one core; at least one whole core, so idle noise stays small.
+                  max={niceCeiling(Math.max(100, highest((sample) => sample.cpu)))}
+                  formatValue={percent}
+                  formatTime={formatPoint}
+                />
+                <Chart
+                  label="Memory"
+                  points={series((sample) => sample.memory)}
+                  max={memoryTotal ?? Math.max(GB, highest((sample) => sample.memory))}
+                  formatValue={formatBytes}
+                  formatTime={formatPoint}
+                />
+              </div>
+              <DiskMeter disk={disk} />
+            </>
+          );
+        }}
+      </Loaded>
     </Card>
   );
 }

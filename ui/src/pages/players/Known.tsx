@@ -14,7 +14,7 @@ const SEARCH_DELAY_MS = 250;
 export function Known() {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
-  const players = useLoad(() => api.knownPlayers(query), undefined, query);
+  const players = useLoad(() => api.knownPlayers(query), { key: query });
   const online = useStatusOf(({ status }) => (status?.players ?? []).map((player) => player.guid).join());
   const [banning, setBanning] = useState<KnownPlayer>();
 

@@ -1,5 +1,5 @@
 // Loading data and running actions from the pages, with toasts for their outcome.
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { messageOf } from '../../src/shared/format';
 
 /**
@@ -18,36 +18,60 @@ export function everyWhileVisible(refresh: () => void, intervalMs: number): () =
   };
 }
 
-/**
- * Loads data once, again every `intervalMs` while the page is visible when given, and again
- * whenever `key` changes. The previous data stays in place while a reload runs.
- */
-export function useLoad<T>(load: () => Promise<T>, intervalMs?: number, key?: unknown) {
+interface LoadOptions {
+  /** Loads again this often, in milliseconds, while the page is visible */
+  every?: number;
+  /** Loads again whenever this changes, e.g. the range or the search the data is for */
+  key?: unknown;
+}
+
+/** What `useLoad` returns; `Loaded` renders it. */
+export interface Load<T> {
+  /** The last data loaded; it stays in place while a reload runs */
+  data: T | undefined;
+  /** Why the last load failed, until the next one succeeds */
+  error: string | undefined;
+  /** No answer yet for the current `key`: the data, if any, is of an earlier one */
+  loading: boolean;
+  reload: () => Promise<void>;
+  /** Replaces the data, e.g. with what a save answered */
+  setData: Dispatch<SetStateAction<T | undefined>>;
+}
+
+/** Loads data once, and again as `every` and `key` say. */
+export function useLoad<T>(load: () => Promise<T>, { every, key }: LoadOptions = {}): Load<T> {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<string>();
+  /** The key of the last request answered, boxed so that undefined is a key too */
+  const [answered, setAnswered] = useState<{ key: unknown }>();
   const loadRef = useRef(load);
   loadRef.current = load;
+  const keyRef = useRef(key);
+  keyRef.current = key;
   const latest = useRef(0);
 
   const reload = useCallback(async () => {
     // A slow answer to an older request must not overwrite a newer one.
     const request = ++latest.current;
+    const forKey = keyRef.current;
     try {
       const result = await loadRef.current();
       if (request !== latest.current) return;
       setData(result);
       setError(undefined);
     } catch (cause) {
-      if (request === latest.current) setError(messageOf(cause));
+      if (request !== latest.current) return;
+      setError(messageOf(cause));
     }
+    setAnswered((previous) => (previous && Object.is(previous.key, forKey) ? previous : { key: forKey }));
   }, []);
 
   useEffect(() => {
     void reload();
-    return intervalMs ? everyWhileVisible(() => void reload(), intervalMs) : undefined;
-  }, [reload, intervalMs, key]);
+    return every ? everyWhileVisible(() => void reload(), every) : undefined;
+  }, [reload, every, key]);
 
-  return { data, error, reload, setData };
+  return { data, error, loading: !answered || !Object.is(answered.key, key), reload, setData };
 }
 
 /** The current time, updated every `intervalMs`. */

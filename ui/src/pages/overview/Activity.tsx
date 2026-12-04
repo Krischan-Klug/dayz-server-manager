@@ -4,8 +4,8 @@ import { plural } from '../../../../src/shared/format';
 import { type ConfigCheck, type Finding, type ServerEvent } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
-import { Badge, Button, ButtonLink, Card, Chip, Empty, Help, IconButton, Loaded, Loading, RetryBanner, type Tone } from '../../components';
-import { Dialog } from '../../confirm';
+import { Badge, Button, ButtonLink, Card, Chip, Help, IconButton, Loaded, RetryBanner, type Tone } from '../../components';
+import { Dialog } from '../../dialog';
 import { byDay, formatDateTime, formatTime } from '../../format';
 import { DownloadIcon, HistoryIcon, RefreshIcon } from '../../icons';
 import { useCan } from '../../session';
@@ -30,8 +30,8 @@ const UNCHECKED: Record<Exclude<ConfigCheck['state'], 'checked'>, { label: strin
 export function ActivityCard({ checkKey }: { checkKey: string }) {
   const [group, setGroup] = useState<EventGroup>();
   const [limit, setLimit] = useState(PAGE);
-  const events = useLoad(() => api.events(limit, group), REFRESH_MS, `${group}:${limit}`);
-  const checks = useLoad(api.checks, undefined, checkKey);
+  const events = useLoad(() => api.events(limit, group), { every: REFRESH_MS, key: `${group}:${limit}` });
+  const checks = useLoad(api.checks, { key: checkKey });
   const check = checks.data;
   const findings = check?.state === 'checked' ? check.findings : undefined;
   /** Set once the user opens or closes the findings; until then they are open for an error */
@@ -63,7 +63,7 @@ export function ActivityCard({ checkKey }: { checkKey: string }) {
     >
       {checks.error && <RetryBanner error={checks.error} onRetry={() => void checks.reload()} />}
       {findings && expanded && (
-        <div id={panel} className="findings scroll-list">
+        <div id={panel} className="findings divided scroll-list">
           {findings.map((finding, index) => (
             <FindingRow key={index} finding={finding} />
           ))}
@@ -79,21 +79,18 @@ export function ActivityCard({ checkKey }: { checkKey: string }) {
           </Chip>
         ))}
       </div>
-      {events.error && <RetryBanner error={events.error} onRetry={() => void events.reload()} />}
-      {!events.data ? (
-        !events.error && <Loading />
-      ) : events.data.length === 0 ? (
-        <Empty>{group ? `No ${group} events` : 'No events yet'}</Empty>
-      ) : (
-        <div className="scroll-list">
-          <EventList events={events.data} />
-          {events.data.length === limit && limit < EVENT_HISTORY && (
-            <Button variant="ghost" className="show-more" onClick={() => setLimit(Math.min(limit + PAGE, EVENT_HISTORY))}>
-              Show more
-            </Button>
-          )}
-        </div>
-      )}
+      <Loaded state={events} empty={group ? `No ${group} events` : 'No events yet'}>
+        {(list) => (
+          <div className="scroll-list">
+            <EventList events={list} />
+            {list.length === limit && limit < EVENT_HISTORY && (
+              <Button variant="ghost" className="show-more" onClick={() => setLimit(Math.min(limit + PAGE, EVENT_HISTORY))}>
+                Show more
+              </Button>
+            )}
+          </div>
+        )}
+      </Loaded>
     </Card>
   );
 }
@@ -129,7 +126,7 @@ function EventList({ events }: { events: ServerEvent[] }) {
   const days = byDay(events).map(({ day, items: ofDay }) => (
     <Fragment key={day}>
       <h3 className="event-day">{day}</h3>
-      <ol className="events bare-list">
+      <ol className="events divided bare-list">
         {ofDay.map((event, index) => {
           const report = reports ? event.report : undefined;
           const { group, label, severity } = EVENT_INFO[event.type];
@@ -175,7 +172,7 @@ function EventList({ events }: { events: ServerEvent[] }) {
 
 /** A crash report as selectable text, where the clipboard cannot be used. */
 function ReportDialog({ name, onClose }: { name: string; onClose: () => void }) {
-  const report = useLoad(() => api.crash(name), undefined, name);
+  const report = useLoad(() => api.crash(name), { key: name });
   return (
     <Dialog title="Crash report" wide onClose={onClose}>
       <Loaded state={report}>{(text) => <pre className="output code-box">{text}</pre>}</Loaded>
@@ -194,7 +191,7 @@ function ReportDialog({ name, onClose }: { name: string; onClose: () => void }) 
 function FindingRow({ finding }: { finding: Finding }) {
   return (
     <div className="finding">
-      <span className={`severity ${finding.severity}`}>{finding.severity}</span>
+      <span className={`group-label severity ${finding.severity}`}>{finding.severity}</span>
       <div>
         {finding.message}
         {finding.file && (

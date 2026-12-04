@@ -16,12 +16,10 @@ import {
   type ReactNode,
 } from 'react';
 import { ROLE_LABELS, type Role } from '../../src/shared/roles';
-import { fractionOf, measureOf } from '../../src/shared/progress';
-import { STATE_LABELS, type ModUpdate, type Progress, type Status } from '../../src/shared/types';
-import { formatWhen } from './format';
-import { HelpIcon, RefreshIcon, SaveIcon, type Icon } from './icons';
-import { useUnsaved } from './navigation';
-import { useConfig } from './session';
+import { fractionOf } from '../../src/shared/progress';
+import type { Progress } from '../../src/shared/types';
+import type { Load } from './async';
+import { HelpIcon, RefreshIcon, UploadIcon, type Icon } from './icons';
 
 /** Status colours, defined once in the stylesheet as `.tone-*`. */
 export type Tone = 'ok' | 'warn' | 'error' | 'info' | 'muted';
@@ -46,7 +44,8 @@ export function Card({ title, icon: Icon, actions, muted = false, className, chi
   );
 }
 
-function CardHeader({ title, icon: Icon, actions }: Pick<CardProps, 'title' | 'icon' | 'actions'>) {
+/** The title row of a card, for a card that is not a `Card`, such as a form. */
+export function CardHeader({ title, icon: Icon, actions }: Pick<CardProps, 'title' | 'icon' | 'actions'>) {
   return (
     <header className="card-header">
       <h2>
@@ -61,73 +60,6 @@ function CardHeader({ title, icon: Icon, actions }: Pick<CardProps, 'title' | 'i
 /** A card in place of content that is still loading, or failed to load and can be tried again. */
 export function LoadingCard({ error, onRetry }: { error?: string; onRetry: () => void }) {
   return <Card>{error ? <RetryBanner error={error} onRetry={onRetry} /> : <Loading />}</Card>;
-}
-
-/** In place of a section that waits for the shared config. */
-export function ConfigLoading() {
-  const { error, reload } = useConfig();
-  return <LoadingCard error={error} onRetry={() => void reload()} />;
-}
-
-interface SettingsFormProps {
-  title: ReactNode;
-  icon?: Icon;
-  /** Something differs from what is saved */
-  dirty: boolean;
-  /** A field has a problem; Save waits for it */
-  invalid?: boolean;
-  pending: boolean;
-  onSave: () => void;
-  /** Goes back to what is saved */
-  onDiscard: () => void;
-  /** Why the last save failed, shown below the fields */
-  error?: string;
-  /** A row at the foot of the card, e.g. for a destructive action */
-  footer?: ReactNode;
-  className?: string;
-  children: ReactNode;
-}
-
-/**
- * A card of settings with Save and Discard in its header; Enter in a field saves too. The fields
- * are locked while saving, and leaving with unsaved changes asks first.
- */
-export function SettingsForm({ title, icon, dirty, invalid = false, pending, onSave, onDiscard, error, footer, className, children }: SettingsFormProps) {
-  useUnsaved(dirty);
-  const canSave = dirty && !invalid && !pending;
-
-  return (
-    <form
-      className={classes('card', className)}
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (canSave) onSave();
-      }}
-    >
-      <CardHeader
-        title={title}
-        icon={icon}
-        actions={
-          <>
-            {dirty && <span className="hint">{invalid ? 'Check the marked fields' : 'Unsaved changes'}</span>}
-            {dirty && (
-              <Button variant="ghost" disabled={pending} onClick={onDiscard}>
-                Discard
-              </Button>
-            )}
-            <Button type="submit" variant="primary" icon={SaveIcon} disabled={!canSave}>
-              {pending ? 'Saving …' : 'Save'}
-            </Button>
-          </>
-        }
-      />
-      <fieldset className="plain form-body" disabled={pending}>
-        {children}
-      </fieldset>
-      {error && <Banner kind="error">{error}</Banner>}
-      {footer && <div className="row card-foot">{footer}</div>}
-    </form>
-  );
 }
 
 /** A group of related fields or facts under a small heading. */
@@ -182,6 +114,37 @@ type IconButtonProps = Omit<ButtonProps, 'children' | 'className' | 'title' | 'v
 /** A button that shows only its icon; the label is its accessible name and tooltip. */
 export function IconButton({ label, ...props }: IconButtonProps) {
   return <Button variant="ghost" className="icon-only" aria-label={label} title={label} {...props} />;
+}
+
+type UploadButtonProps = Omit<ButtonProps, 'onClick' | 'icon'> & {
+  /** The file types the picker offers */
+  accept: string;
+  multiple?: boolean;
+  /** The files picked; not called when the picker is cancelled */
+  onFiles: (files: File[]) => void;
+};
+
+/** A button that opens the file picker. */
+export function UploadButton({ accept, multiple = false, onFiles, ...props }: UploadButtonProps) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <Button icon={UploadIcon} {...props} onClick={() => input.current?.click()} />
+      <input
+        ref={input}
+        type="file"
+        accept={accept}
+        multiple={multiple}
+        hidden
+        onChange={(event) => {
+          const files = [...(event.target.files ?? [])];
+          // Cleared, so picking the same file again is a change too.
+          event.target.value = '';
+          if (files.length > 0) onFiles(files);
+        }}
+      />
+    </>
+  );
 }
 
 /** A small "?" that shows a short explanation on hover, focus or click; `topic` names it for screen readers. */
@@ -315,10 +278,20 @@ export function numberError(text: string, min: number, max?: number): string | u
 }
 
 /** A switch for a setting that is on or off, with its label to the right. */
-export function Toggle({ label, checked, onChange }: { label: ReactNode; checked: boolean; onChange: (checked: boolean) => void }) {
+export function Toggle({
+  label,
+  checked,
+  disabled,
+  onChange,
+}: {
+  label: ReactNode;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+}) {
   return (
     <label className="toggle">
-      <input type="checkbox" role="switch" checked={checked} onChange={(event) => onChange(event.target.checked)} />
+      <input type="checkbox" role="switch" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
       <span className="switch" aria-hidden="true" />
       <span>{label}</span>
     </label>
@@ -402,14 +375,19 @@ export function Empty({ children }: { children: ReactNode }) {
 
 interface LoadedProps<T> {
   /** What `useLoad` returns */
-  state: { data: T | undefined; error: string | undefined; reload: () => Promise<void> };
+  state: Pick<Load<T>, 'data' | 'error' | 'reload'>;
   /** Shown instead of `children` for an empty list */
   empty?: ReactNode;
+  /** A box around the content but not around its failure, such as a list that scrolls; it is there while loading too */
+  className?: string;
   children: (data: T) => ReactNode;
 }
 
-/** Loaded data, with its failure and a retry above it, a loading line before it and the empty state of a list. */
-export function Loaded<T>({ state: { data, error, reload }, empty, children }: LoadedProps<T>) {
+/**
+ * The one way to show what `useLoad` loads: its failure with a retry above it, a loading line
+ * before the first answer, the empty state of a list, then the data.
+ */
+export function Loaded<T>({ state: { data, error, reload }, empty, className, children }: LoadedProps<T>) {
   let content: ReactNode;
   if (data === undefined) content = !error && <Loading />;
   else if (empty !== undefined && Array.isArray(data) && data.length === 0) content = <Empty>{empty}</Empty>;
@@ -417,17 +395,7 @@ export function Loaded<T>({ state: { data, error, reload }, empty, children }: L
   return (
     <>
       {error && <RetryBanner error={error} onRetry={() => void reload()} />}
-      {content}
-    </>
-  );
-}
-
-/** The message of a confirmation that stops the server: what happens, then who is online (`usePlayersOnline`). */
-export function StopNotice({ online, children }: { online: string | undefined; children: ReactNode }) {
-  return (
-    <>
-      <p>{children}</p>
-      {online && <p className="warn-text">{online}</p>}
+      {className ? <div className={className}>{content}</div> : content}
     </>
   );
 }
@@ -462,19 +430,6 @@ export function Badge({ tone, title, children }: { tone: Tone; title?: string; c
 /** A user's role; colour stays for states. */
 export function RoleBadge({ role }: { role: Role }) {
   return <Badge tone="muted">{ROLE_LABELS[role]}</Badge>;
-}
-
-/** Where a mod's download stands against the latest version, or nothing when it is current. */
-export function ModUpdateBadge({ update }: { update: ModUpdate }) {
-  if (update.downloaded) {
-    return (
-      <Badge tone="muted" title="Loads with the next start">
-        Downloaded
-      </Badge>
-    );
-  }
-  if (!update.installedAt) return <Badge tone="info">Not downloaded</Badge>;
-  return update.available ? <Badge tone="warn">Update available</Badge> : null;
 }
 
 // --- Failures ----------------------------------------------------------------
@@ -543,68 +498,7 @@ export function CompareView(props: ComponentProps<typeof LazyCompareView>) {
   );
 }
 
-// --- Server status ---------------------------------------------------------
-
-/** The game runs or is on its way up. */
-export const isUp = (status: Status) => status.state === 'running' || status.state === 'starting';
-
-interface StatusView {
-  tone: Tone;
-  label: string;
-  detail: string | null;
-  /** An operation runs: `detail` is its current step, or its sentence while it names no step */
-  busy: boolean;
-}
-
-/** What a running operation is doing right now, in one line. */
-const stepOf = (status: Status) => status.progress?.step ?? status.operation;
-
-export function viewOf(status: Status | undefined, reachable: boolean): StatusView {
-  if (!reachable) return { tone: 'error', label: 'Manager unreachable', detail: 'Reconnecting …', busy: false };
-  if (!status) return { tone: 'muted', label: 'Connecting', detail: null, busy: false };
-  if (!status.runnerConnected) return { tone: 'error', label: 'Unreachable', detail: 'The server container does not answer', busy: false };
-  switch (status.state) {
-    case 'running':
-      if (status.unresponsiveSince) return { tone: 'warn', label: 'Not responding', detail: `Since ${formatWhen(status.unresponsiveSince)}`, busy: false };
-      return { tone: 'ok', label: STATE_LABELS.running, detail: status.rconConnected ? null : 'RCon not connected', busy: false };
-    case 'starting':
-    case 'stopping':
-    case 'updating':
-      return { tone: 'warn', label: STATE_LABELS[status.state], detail: stepOf(status), busy: true };
-    case 'stopped':
-      if (status.lastError) return { tone: 'error', label: 'Failed', detail: status.lastError, busy: false };
-      if (status.busy) return { tone: 'warn', label: 'Busy', detail: stepOf(status), busy: true };
-      return { tone: 'muted', label: status.installed ? STATE_LABELS.stopped : 'Not installed', detail: null, busy: false };
-  }
-}
-
-interface ServerStatusProps {
-  status: Status | undefined;
-  reachable: boolean;
-  /** Adds a bar for a running operation; where it sits is the stylesheet's (the page header draws it along its edge) */
-  bar?: boolean;
-  /** Leaves the step of a running operation to an `OperationProgress` next to it */
-  brief?: boolean;
-}
-
-/** The server state as a coloured dot, a label and an optional second line. */
-export function ServerStatus({ status, reachable, bar = false, brief = false }: ServerStatusProps) {
-  const { tone, label, detail, busy } = viewOf(status, reachable);
-  return (
-    <div className={classes('server-status', `tone-${tone}`, busy && 'busy')}>
-      <span className="dot" />
-      <span className="server-status-text">
-        <strong>{label}</strong>
-        {detail && !(brief && busy) && (
-          <span className="server-status-detail ellipsis" title={detail}>
-            {detail}
-          </span>
-        )}
-      </span>
-      {bar && busy && <ProgressBar progress={status?.progress ?? null} label={status?.operation ?? label} />}
-    </div>
-  );
-}
+// --- Progress ----------------------------------------------------------------
 
 /**
  * A thin bar for something that runs. It fills only as far as `progress` says; without a number it
@@ -628,22 +522,7 @@ export function ProgressBar({ progress, label }: { progress: Progress | null; la
   );
 }
 
-/** A running operation in full: its sentence, the current step, the bar and what SteamCMD measures. */
-export function OperationProgress({ operation, progress }: { operation: string; progress: Progress | null }) {
-  const measure = progress && measureOf(progress);
-  return (
-    <div className="operation">
-      <div className="operation-head">
-        <strong>{operation}</strong>
-        {measure && <span className="hint">{measure}</span>}
-      </div>
-      <ProgressBar progress={progress} label={operation} />
-      {progress && <span className="hint">{progress.step}</span>}
-    </div>
-  );
-}
-
 /** A class attribute from the names that are set. */
-function classes(...names: (string | false | null | undefined)[]): string {
+export function classes(...names: (string | false | null | undefined)[]): string {
   return names.filter(Boolean).join(' ');
 }

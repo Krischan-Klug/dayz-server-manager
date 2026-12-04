@@ -1,0 +1,166 @@
+/* The cards of the Overview. */
+
+/* The event history by day. Each day is one grid whose rows share its columns, so the tags and
+   sentences line up: clock time, tag of a fixed width, sentence, user. */
+.event-day {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0;
+  padding: var(--space-2) 0 var(--space-1);
+  color: var(--muted);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  background: var(--panel);
+}
+
+.events {
+  display: grid;
+  grid-template-columns: auto 6.5em minmax(0, 1fr) auto;
+  column-gap: var(--space-3);
+}
+
+.events li {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  row-gap: var(--space-1);
+  min-height: var(--row-h);
+  padding: var(--space-1-5) 0;
+}
+
+.events time,
+.event-by {
+  color: var(--muted);
+  font-size: var(--fs-label);
+  white-space: nowrap;
+}
+
+.events time {
+  font-variant-numeric: tabular-nums;
+}
+
+.event-by {
+  text-align: right;
+}
+
+/* A long path in a sentence wraps instead of widening the list. */
+.event-text {
+  overflow-wrap: anywhere;
+}
+
+/* The actions of a crash go below its sentence. */
+.event-actions {
+  grid-column: 3 / -1;
+}
+
+.countdown {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.countdown strong {
+  font-size: var(--fs-figure);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.countdown .hint {
+  font-variant-numeric: tabular-nums;
+}
+
+.reasons {
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+/* A list that shows about eight rows and scrolls inside its card. Positioned, so absolutely placed
+   content inside is clipped by it (see styles.css). */
+.scroll-list {
+  position: relative;
+  max-height: calc(8 * var(--row-h) + var(--space-2));
+  overflow-y: auto;
+}
+
+.scroll-list .show-more {
+  width: 100%;
+  margin-top: var(--space-1);
+}
+
+.findings {
+  padding: 0 var(--space-3);
+  background: var(--panel-raised);
+  border-radius: var(--radius-small);
+}
+
+.finding {
+  display: grid;
+  grid-template-columns: 74px 1fr;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-2) 0;
+}
+
+/* A .group-label in the colour of the finding's severity. */
+.severity {
+  color: var(--warn);
+}
+
+.severity.error {
+  color: var(--danger);
+}
+
+/* Performance: three charts side by side, stacked on narrow screens, and the disk below. */
+.charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: var(--space-4) var(--space-5);
+}
+
+.meter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.meter-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.meter-bar {
+  height: 6px;
+  overflow: hidden;
+  background: var(--panel-raised);
+  border-radius: var(--radius-pill);
+}
+
+.meter-bar span {
+  display: block;
+  height: 100%;
+  background: var(--muted);
+}
+
+.meter.low .meter-bar span {
+  background: var(--tone);
+}
+
+@media (max-width: 600px) {
+  /* The user goes below the sentence. */
+  .events {
+    grid-template-columns: auto 6.5em minmax(0, 1fr);
+  }
+
+  .event-by {
+    grid-column: 3;
+    text-align: left;
+  }
+
+  .event-by:empty {
+    display: none;
+  }
+}

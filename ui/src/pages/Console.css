@@ -1,0 +1,88 @@
+/* The live log and the log files. */
+
+.log-line {
+  display: grid;
+  grid-template-columns: 70px 64px 1fr;
+  gap: var(--space-2);
+}
+
+.log-line,
+.log-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  /* Lines out of view skip layout and paint; a line keeps its height once it was shown. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 18px;
+}
+
+.log-more {
+  display: flex;
+  width: 100%;
+  margin-bottom: var(--space-2);
+}
+
+.log-group + .log-group {
+  margin-top: var(--space-3);
+}
+
+.log-file {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0);
+}
+
+.log-file-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Positioned, so absolutely placed content inside is clipped by it (see styles.css). */
+.log-hits ol {
+  position: relative;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.log-hits li {
+  display: grid;
+  grid-template-columns: 7ch 1fr;
+  gap: var(--space-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log-hit-line {
+  color: var(--muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.log-line time {
+  color: var(--muted);
+}
+
+.log-source {
+  padding-left: var(--space-1-5);
+  color: var(--tone);
+  box-shadow: inset 2px 0 0 var(--tone);
+}
+
+/* The live log with its "Jump to latest" button over it; it takes the height of its card. */
+.log-frame {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: var(--pane-min-h);
+}
+
+.log-frame .jump {
+  position: absolute;
+  right: var(--space-4);
+  bottom: var(--space-3);
+  box-shadow: var(--shadow-pop);
+}

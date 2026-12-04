@@ -4,8 +4,8 @@ import { PLAYER_ID, STEAM64 } from '../../../../src/shared/players';
 import type { WhitelistEntry, WhitelistInput } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
-import { Button, Card, Empty, Field, Fields, IconButton, Loading, RetryBanner, Toggle } from '../../components';
-import { useConfirm } from '../../confirm';
+import { Button, Card, Field, Fields, IconButton, Loaded, Toggle } from '../../components';
+import { useConfirm } from '../../dialog';
 import { PlusIcon, ShieldIcon, TrashIcon } from '../../icons';
 
 /** What to send back for an entry: its Steam64 ID where known, so it stays in the comment. */
@@ -13,7 +13,8 @@ const inputOf = ({ id, note, steam64 }: WhitelistEntry): WhitelistInput => ({ id
 
 /** whitelist.txt, and the serverDZ.cfg entry that turns it on. It works while the server is stopped too. */
 export function Whitelist() {
-  const { data, error, reload, setData } = useLoad(api.whitelist);
+  const whitelist = useLoad(api.whitelist);
+  const { data, setData } = whitelist;
   const { run, pending } = useAction();
   const confirm = useConfirm();
   const entries = data?.entries;
@@ -29,42 +30,35 @@ export function Whitelist() {
 
   return (
     <Card title="Whitelist" icon={ShieldIcon}>
-      {data && (
-        <fieldset className="plain" disabled={pending}>
-          <Toggle label="Only whitelisted players can join" checked={data.enabled} onChange={setEnabled} />
-        </fieldset>
-      )}
-      {error && <RetryBanner error={error} onRetry={() => void reload()} />}
-      {!entries ? (
-        !error && <Loading />
-      ) : entries.length === 0 ? (
-        <Empty>Nobody on the whitelist</Empty>
-      ) : (
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Player</th>
-                <th>Note</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {entries.map((entry) => (
-                <tr key={entry.id}>
-                  <td className="mono" title={entry.id}>
-                    {entry.steam64 ?? entry.id}
-                  </td>
-                  <td>{entry.note || '–'}</td>
-                  <td className="actions">
-                    <IconButton icon={TrashIcon} label="Remove" disabled={pending} onClick={() => void remove(entry)} />
-                  </td>
+      {data && <Toggle label="Only whitelisted players can join" checked={data.enabled} disabled={pending} onChange={setEnabled} />}
+      <Loaded state={{ ...whitelist, data: entries }} empty="Nobody on the whitelist">
+        {(list) => (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Player</th>
+                  <th>Note</th>
+                  <th />
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+              </thead>
+              <tbody>
+                {list.map((entry) => (
+                  <tr key={entry.id}>
+                    <td className="mono" title={entry.id}>
+                      {entry.steam64 ?? entry.id}
+                    </td>
+                    <td>{entry.note || '–'}</td>
+                    <td className="actions">
+                      <IconButton icon={TrashIcon} label="Remove" disabled={pending} onClick={() => void remove(entry)} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Loaded>
       {entries && <AddEntry pending={pending} onAdd={(entry) => save([...entries.map(inputOf), entry], 'Added')} />}
     </Card>
   );

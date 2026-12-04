@@ -3,7 +3,7 @@ import type { Ban } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
 import { Button, Card, Loaded } from '../../components';
-import { useConfirm } from '../../confirm';
+import { useConfirm } from '../../dialog';
 import { formatTimeLeft } from '../../format';
 import { BanIcon, PlusIcon } from '../../icons';
 import { BanDialog } from './BanDialog';

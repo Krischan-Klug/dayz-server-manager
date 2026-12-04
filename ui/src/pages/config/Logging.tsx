@@ -1,10 +1,12 @@
 import { settingValue, withSetting } from '../../../../src/shared/settings';
 import type { ContentConfig } from '../../../../src/shared/types';
 import { useAction } from '../../async';
-import { ConfigLoading, Field, Fields, FormSection, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
+import { Field, Fields, FormSection, NumberInput, numberError, Toggle } from '../../components';
 import { LogFileIcon } from '../../icons';
 import { hasFlag, withFlag } from '../../launch';
+import { ConfigLoading } from '../../session';
 import { useContentForm, useInstanceForm, type FormSpec, type Problems } from './form';
+import { SettingsForm } from './SettingsForm';
 
 const ADMIN_LOG = '-adminlog';
 const SERVER_LOG = '-dologs';

@@ -1,7 +1,8 @@
 import { formatDuration } from '../../../../src/shared/format';
 import { useNow } from '../../async';
-import { Card, OperationProgress, ServerStatus } from '../../components';
+import { Card } from '../../components';
 import { ServerIcon } from '../../icons';
+import { OperationProgress, ServerStatus } from '../../ServerStatus';
 import { useCan } from '../../session';
 import { useReachable, useStatus } from '../../status';
 

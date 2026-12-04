@@ -1,10 +1,10 @@
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { MIN_PASSWORD_LENGTH, PERMISSIONS, permissionsAdded, ROLE_LABELS, ROLES, USER_NAME, USER_NAME_RULE, type Role } from '../../../../src/shared/roles';
 import type { User } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
 import { Badge, Button, Card, Field, Help, Loaded, RoleBadge } from '../../components';
-import { Dialog, useConfirm } from '../../confirm';
+import { FormDialog, useConfirm } from '../../dialog';
 import { formatDateTime } from '../../format';
 import { PlusIcon, UserListIcon } from '../../icons';
 import { useUser } from '../../session';
@@ -168,68 +168,69 @@ interface DialogProps {
   onSaved: () => Promise<void>;
 }
 
+/** The role of a user, from the lowest to the highest. */
+function RoleSelect({ value, autofocus = false, onChange }: { value: Role; autofocus?: boolean; onChange: (role: Role) => void }) {
+  return (
+    <Field label="Role">
+      <select data-autofocus={autofocus || undefined} value={value} onChange={(event) => onChange(event.target.value as Role)}>
+        {ROLES.map((role) => (
+          <option key={role} value={role}>
+            {ROLE_LABELS[role]}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
 function AddUser({ onClose, onSaved }: DialogProps) {
   const [name, setName] = useState('');
   const [role, setRole] = useState<Role>('moderator');
   const [password, setPassword] = useState('');
   const { run, pending } = useAction();
   const key = name.trim().toLowerCase();
-  const valid = USER_NAME.test(key) && password.length >= MIN_PASSWORD_LENGTH;
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (valid && (await run(() => api.createUser({ name: key, role, password }).then(onSaved), `${key} added`))) onClose();
+  const submit = async () => {
+    if (await run(() => api.createUser({ name: key, role, password }).then(onSaved), `${key} added`)) onClose();
   };
 
   return (
-    <Dialog title="Add user" onClose={onClose}>
-      <form className="stack" onSubmit={submit}>
-        <Field label="Name" help={`${USER_NAME_RULE}.`} error={key !== '' && !USER_NAME.test(key) && 'Not a valid name.'}>
-          <input data-autofocus autoComplete="off" value={name} onChange={(event) => setName(event.target.value)} />
-        </Field>
-        <Field label="Role">
-          <select value={role} onChange={(event) => setRole(event.target.value as Role)}>
-            {ROLES.map((candidate) => (
-              <option key={candidate} value={candidate}>
-                {ROLE_LABELS[candidate]}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <NewPasswordField value={password} onChange={setPassword} />
-        <div className="row right">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={!valid || pending}>
-            Add user
-          </Button>
-        </div>
-      </form>
-    </Dialog>
+    <FormDialog
+      title="Add user"
+      action="Add user"
+      valid={USER_NAME.test(key) && password.length >= MIN_PASSWORD_LENGTH}
+      pending={pending}
+      onSubmit={() => void submit()}
+      onClose={onClose}
+    >
+      <Field label="Name" help={`${USER_NAME_RULE}.`} error={key !== '' && !USER_NAME.test(key) && 'Not a valid name.'}>
+        <input data-autofocus autoComplete="off" value={name} onChange={(event) => setName(event.target.value)} />
+      </Field>
+      <RoleSelect value={role} onChange={setRole} />
+      <NewPasswordField value={password} onChange={setPassword} />
+    </FormDialog>
   );
 }
 
 function ResetPassword({ user, onClose, onSaved }: DialogProps & { user: User }) {
   const [password, setPassword] = useState('');
   const { run, pending } = useAction();
-  const valid = password.length >= MIN_PASSWORD_LENGTH;
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (valid && (await run(() => api.updateUser(user.name, { password }).then(onSaved), `Password of ${user.name} reset`))) onClose();
+  const submit = async () => {
+    if (await run(() => api.updateUser(user.name, { password }).then(onSaved), `Password of ${user.name} reset`)) onClose();
   };
 
   return (
-    <Dialog title={`Reset the password of ${user.name}`} onClose={onClose}>
-      <form className="stack" onSubmit={submit}>
-        <NewPasswordField value={password} onChange={setPassword} />
-        <div className="row right">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={!valid || pending}>
-            Reset password
-          </Button>
-        </div>
-      </form>
-    </Dialog>
+    <FormDialog
+      title={`Reset the password of ${user.name}`}
+      action="Reset password"
+      valid={password.length >= MIN_PASSWORD_LENGTH}
+      pending={pending}
+      onSubmit={() => void submit()}
+      onClose={onClose}
+    >
+      <NewPasswordField value={password} onChange={setPassword} />
+    </FormDialog>
   );
 }
 
@@ -238,33 +239,21 @@ function ChangeRole({ user, onClose, onSaved }: DialogProps & { user: User }) {
   const [role, setRole] = useState(user.role);
   const { run, pending } = useAction();
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (role !== user.role && (await run(() => api.updateUser(user.name, { role }).then(onSaved), `${user.name} is now ${withArticle(role)}`))) {
-      onClose();
-    }
+  const submit = async () => {
+    if (await run(() => api.updateUser(user.name, { role }).then(onSaved), `${user.name} is now ${withArticle(role)}`)) onClose();
   };
 
   return (
-    <Dialog title={`Change the role of ${user.name}`} onClose={onClose}>
-      <p className="dialog-message">The user is signed out at once.</p>
-      <form className="stack" onSubmit={submit}>
-        <Field label="Role">
-          <select data-autofocus value={role} onChange={(event) => setRole(event.target.value as Role)}>
-            {ROLES.map((candidate) => (
-              <option key={candidate} value={candidate}>
-                {ROLE_LABELS[candidate]}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <div className="row right">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={role === user.role || pending}>
-            Change role
-          </Button>
-        </div>
-      </form>
-    </Dialog>
+    <FormDialog
+      title={`Change the role of ${user.name}`}
+      message="The user is signed out at once."
+      action="Change role"
+      valid={role !== user.role}
+      pending={pending}
+      onSubmit={() => void submit()}
+      onClose={onClose}
+    >
+      <RoleSelect value={role} autofocus onChange={setRole} />
+    </FormDialog>
   );
 }

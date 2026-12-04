@@ -2,15 +2,17 @@ import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_INSTANCE } from '../../../../src/shared/defaults';
 import { INSTANCE_BOUNDS } from '../../../../src/shared/limits';
 import { parseSettings, renderSettings } from '../../../../src/shared/settings';
+import type { ContentConfig } from '../../../../src/shared/types';
 import type { EditorHandle } from '../../CodeEditor';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
-import { Banner, Button, CodeEditor, CompareView, ConfigLoading, Field, Fields, FormSection, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
+import { CodeEditor, Field, Fields, FormSection, NumberInput, numberError, Toggle } from '../../components';
 import { GamepadIcon } from '../../icons';
 import { argValue, withArgValue } from '../../launch';
-import { CompareDialog } from '../../confirm';
-import { ConfigChangedError, useConfig } from '../../session';
-import { useInstanceForm, type FormSpec } from './form';
+import { ConfigChangedError, ConfigLoading, useConfig } from '../../session';
+import { EditorConflict } from './EditorConflict';
+import { useContentForm, useInstanceForm, type FormSpec } from './form';
+import { SettingsForm } from './SettingsForm';
 
 interface ServerForm {
   name: string;
@@ -48,32 +50,28 @@ const SERVER: FormSpec<ServerForm> = {
   }),
 };
 
+const MISSION: FormSpec<{ mission: string }, ContentConfig> = {
+  read: ({ mission }) => ({ mission }),
+  write: ({ mission }, content) => ({ ...content, mission }),
+};
+
 /**
  * What players see of the server and what it runs: name, access and start from the instance
- * settings; mission and serverDZ.cfg entries from the content, which config packages carry.
+ * settings; mission and serverDZ.cfg entries from the content, which config packages carry. The
+ * serverDZ.cfg text is saved together with the mission.
  */
 export function GameSettings() {
   const server = useInstanceForm(SERVER);
-  const { config, saveContent } = useConfig();
+  const mission = useContentForm(MISSION);
+  const { config } = useConfig();
   const { data: missions } = useLoad(api.missions);
   const { run, pending } = useAction();
   const editor = useRef<EditorHandle>(null);
   const [editorDirty, setEditorDirty] = useState(false);
-  /** The mission as chosen, and as saved when the choice was made */
-  const [mission, setMission] = useState<{ base: string; draft: string }>();
   /** The serverDZ.cfg text was refused as changed elsewhere; the text typed here is kept */
   const [conflict, setConflict] = useState(false);
-  /** The text typed here, compared with the saved one */
-  const [comparing, setComparing] = useState<string>();
   const content = config?.content;
-  const savedMission = content?.mission;
   const settingsText = content && renderSettings(content.settings);
-
-  // When the content changes underneath, as after a save refused as outdated, what was changed here stays.
-  useEffect(() => {
-    if (savedMission === undefined) return;
-    setMission((current) => ({ base: savedMission, draft: current && current.draft !== current.base ? current.draft : savedMission }));
-  }, [savedMission]);
 
   /** The editor starts with the text of its first render and follows later changes through its handle. */
   const editorText = useRef(settingsText);
@@ -83,36 +81,36 @@ export function GameSettings() {
     editor.current?.setSaved(settingsText);
   }, [settingsText]);
 
-  if (!server.draft || !content || !mission || settingsText === undefined) return <ConfigLoading />;
+  if (!server.draft || !mission.draft || !content || settingsText === undefined) return <ConfigLoading />;
 
   const { draft, problems, patch } = server;
-  const missionDirty = mission.draft !== mission.base;
-  const contentDirty = missionDirty || editorDirty;
+  const contentDirty = mission.dirty || editorDirty;
   const canSave = (server.dirty || contentDirty) && !server.invalid && !pending;
   const options = [...new Set([...(missions ?? []), content.mission])].sort();
   const found = missions?.includes(content.mission) ?? true;
 
+  /** The mission and the serverDZ.cfg text in one save of the content. */
+  const writeContent = async () => {
+    const snapshot = editor.current?.snapshot();
+    try {
+      await mission.write((next) => (snapshot ? { ...next, settings: parseSettings(snapshot.text) } : next));
+    } catch (error) {
+      if (error instanceof ConfigChangedError && editorDirty) setConflict(true);
+      throw error;
+    }
+    snapshot?.saved();
+    setConflict(false);
+  };
+
   const save = () =>
     run(async () => {
-      if (contentDirty) {
-        const snapshot = editor.current?.snapshot();
-        const settings = snapshot ? parseSettings(snapshot.text) : content.settings;
-        try {
-          await saveContent({ ...content, mission: mission.draft, settings });
-        } catch (error) {
-          if (error instanceof ConfigChangedError && editorDirty) setConflict(true);
-          throw error;
-        }
-        snapshot?.saved();
-        setConflict(false);
-        setMission({ base: mission.draft, draft: mission.draft });
-      }
+      if (contentDirty) await writeContent();
       if (server.dirty) await server.write();
     }, 'Saved');
 
   const discard = () => {
     server.discard();
-    setMission({ ...mission, draft: mission.base });
+    mission.discard();
     editor.current?.discard();
     setConflict(false);
   };
@@ -165,7 +163,7 @@ export function GameSettings() {
 
       <FormSection title="Mission" help="Mission and serverDZ.cfg belong to the content, which config packages carry from one instance to another.">
         <Field label="Mission folder" width="m">
-          <select className="mono" value={mission.draft} onChange={(event) => setMission({ ...mission, draft: event.target.value })}>
+          <select className="mono" value={mission.draft.mission} onChange={(event) => mission.patch({ mission: event.target.value })}>
             {options.map((option) => (
               <option key={option} value={option}>
                 {option === content.mission && !found ? `${option} (not found)` : option}
@@ -180,21 +178,15 @@ export function GameSettings() {
         help="Server name, player limit, passwords, query port and mission come from the settings above and are not set here. The logging entries have switches under Backups and logs."
       >
         {conflict && editorDirty && (
-          <Banner kind="warn">
-            <div className="row wrap">
-              <span className="grow">serverDZ.cfg was changed elsewhere. Your text is kept; saving it replaces the other change.</span>
-              <Button variant="ghost" onClick={() => setComparing(editor.current?.snapshot().text)}>
-                Compare
-              </Button>
-            </div>
-          </Banner>
+          <EditorConflict
+            path="serverDZ.cfg"
+            message="serverDZ.cfg was changed elsewhere. Your text is kept; saving it replaces the other change."
+            saved={settingsText}
+            savedLabel="Saved"
+            editor={editor}
+          />
         )}
         <CodeEditor label="serverDZ.cfg" path="serverDZ.cfg" initial={settingsText} handle={editor} onDirty={setEditorDirty} onSave={() => canSave && void save()} />
-        {comparing !== undefined && (
-          <CompareDialog path="serverDZ.cfg" labels={['Saved', 'Yours']} onClose={() => setComparing(undefined)}>
-            <CompareView path="serverDZ.cfg" current={settingsText} next={comparing} />
-          </CompareDialog>
-        )}
       </FormSection>
     </SettingsForm>
   );

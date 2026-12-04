@@ -1,29 +1,16 @@
 import { clock } from '../../../../src/shared/format';
-import { INSTANCE_BOUNDS } from '../../../../src/shared/limits';
 import { fill, MAX_MESSAGE, oneLine, PLACEHOLDERS } from '../../../../src/shared/messages';
-import { Button, ConfigLoading, Field, FormSection, IconButton, NumberInput, numberError, SettingsForm, Toggle } from '../../components';
+import { Button, Field, FormSection, IconButton, NumberInput, Toggle } from '../../components';
 import { MessageIcon, PlusIcon, TrashIcon } from '../../icons';
-import { useConfig } from '../../session';
+import { ConfigLoading, useConfig } from '../../session';
 import { useStatusOf } from '../../status';
 import { useInstanceForm, type FormSpec } from './form';
-
-interface Recurring {
-  text: string;
-  everyMinutes: string;
-  enabled: boolean;
-}
+import { EVERY, recurringProblem, type Recurring } from './recurring';
+import { SettingsForm } from './SettingsForm';
 
 interface MessagesForm {
   welcome: string;
   recurring: Recurring[];
-}
-
-const EVERY = INSTANCE_BOUNDS.everyMinutes;
-
-function recurringProblem(recurring: Recurring[]): string | undefined {
-  if (recurring.some((message) => !message.text.trim())) return 'Every message needs a text';
-  const every = recurring.map((message) => numberError(message.everyMinutes, EVERY.min, EVERY.max)).find(Boolean);
-  return every && `Interval: ${every}`;
 }
 
 const MESSAGES: FormSpec<MessagesForm> = {
@@ -54,6 +41,8 @@ export function Messages() {
   // An example of what the placeholders become in game.
   const example = (text: string) =>
     oneLine(fill(text, { name: 'Survivor', players: '12', maxPlayers: String(maxPlayers), serverName: name, nextRestart: nextRestart ? clock(new Date(nextRestart)) : '-' }));
+  /** Whether this input of a recurring message is the one its problem is about */
+  const marked = (index: number, input: keyof Recurring) => (problems.recurring?.input === input && problems.recurring.rows.includes(index)) || undefined;
   const setRecurring = (index: number, changes: Partial<Recurring>) =>
     patch({ recurring: recurring.map((message, at) => (at === index ? { ...message, ...changes } : message)) });
 
@@ -90,7 +79,7 @@ export function Messages() {
             <li key={index}>
               <input
                 aria-label={`Message ${index + 1}`}
-                aria-invalid={!message.text.trim() || undefined}
+                aria-invalid={marked(index, 'text')}
                 maxLength={MAX_MESSAGE}
                 value={message.text}
                 onChange={(event) => setRecurring(index, { text: event.target.value })}
@@ -98,7 +87,7 @@ export function Messages() {
               <span className="unit">every</span>
               <NumberInput
                 aria-label={`Interval of message ${index + 1}`}
-                aria-invalid={Boolean(numberError(message.everyMinutes, EVERY.min, EVERY.max)) || undefined}
+                aria-invalid={marked(index, 'everyMinutes')}
                 value={message.everyMinutes}
                 min={EVERY.min}
                 max={EVERY.max}
@@ -110,7 +99,7 @@ export function Messages() {
             </li>
           ))}
         </ul>
-        {problems.recurring && <span className="field-error">{problems.recurring}</span>}
+        {problems.recurring && <span className="field-error">{problems.recurring.message}</span>}
         <div>
           <Button variant="ghost" icon={PlusIcon} onClick={() => patch({ recurring: [...recurring, { text: '', everyMinutes: '30', enabled: true }] })}>
             Add message

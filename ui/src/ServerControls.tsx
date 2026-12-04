@@ -1,11 +1,12 @@
 import type { ServerAction, Status } from '../../src/shared/types';
 import { api } from './api';
 import { useAction } from './async';
-import { Badge, Button, isUp, ServerStatus, viewOf } from './components';
-import { useConfirm } from './confirm';
+import { Badge, Button } from './components';
+import { useConfirm } from './dialog';
 import { RestartIcon, StartIcon, StopIcon } from './icons';
+import { ServerStatus, viewOf } from './ServerStatus';
 import { useCan } from './session';
-import { playersOnline, useReachable, useRefreshStatus, useStatus, useStatusOf } from './status';
+import { isUp, playersOnline, useReachable, useRefreshStatus, useStatus, useStatusOf } from './status';
 
 const QUESTIONS = {
   stop: { title: 'Stop the server?', action: 'Stop' },

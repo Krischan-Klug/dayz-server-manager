@@ -1,10 +1,13 @@
 // The list of scheduled restart times in the Restarts form.
+import type { ListProblem } from './form';
 
 /** The problem with the list of times, or undefined when it is fine. */
-export function timesProblem(times: string[]): string | undefined {
-  if (times.some((time) => !time)) return 'Every row needs a time';
-  const twice = times.find((time, index) => times.indexOf(time) !== index);
-  return twice ? `${twice} is listed twice` : undefined;
+export function timesProblem(times: string[]): ListProblem | undefined {
+  const empty = times.flatMap((time, index) => (time ? [] : [index]));
+  if (empty.length > 0) return { message: 'Every row needs a time', rows: empty };
+  // A time is marked where it repeats one above it.
+  const repeated = times.flatMap((time, index) => (times.indexOf(time) !== index ? [index] : []));
+  return repeated.length > 0 ? { message: `${times[repeated[0]!]} is listed twice`, rows: repeated } : undefined;
 }
 
 /** The next full hour six hours after the last time that is not taken yet; empty when all 24 are taken. */

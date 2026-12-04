@@ -1,15 +1,16 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { formatBytes } from '../../../src/shared/format';
 import { mapOf } from '../../../src/shared/missions';
 import type { Backup, BackupPart, BackupReason, ServerConfig, WipeScope } from '../../../src/shared/types';
 import { api } from '../api';
-import { useAction, useLoad } from '../async';
-import { Badge, Button, ButtonLink, Card, Check, isUp, Loaded, StopNotice } from '../components';
-import { Dialog, useConfirm } from '../confirm';
+import { useLoad } from '../async';
+import { Badge, Button, ButtonLink, Card, Check, Loaded, UploadButton } from '../components';
+import { Dialog, useConfirm } from '../dialog';
 import { formatDateTime } from '../format';
-import { BackupsIcon, DownloadIcon, PlusIcon, UploadIcon, WipeIcon } from '../icons';
+import { BackupsIcon, DownloadIcon, PlusIcon, WipeIcon } from '../icons';
 import { useConfig } from '../session';
-import { usePlayersOnline, useServerOperation, useStatusOf } from '../status';
+import { StopNotice, usePlayersOnline, useServerOperation, useStatusOf } from '../status';
+import './Backups.css';
 
 const REASONS: Record<BackupReason, string> = {
   restart: 'Restart',
@@ -30,21 +31,14 @@ const UNCLEAN = 'The game did not shut down cleanly before this backup; the worl
 const modIds = (mods: { id: string }[]) => mods.map((mod) => mod.id).join();
 
 export function Backups() {
-  const server = useStatusOf(({ status }) => ({
-    busy: status?.busy ?? false,
-    running: status ? isUp(status) : false,
-    installedBuild: status?.updates.game.installed ?? null,
-  }));
+  const installedBuild = useStatusOf(({ status }) => status?.updates.game.installed ?? null);
   const backups = useLoad(api.backups);
   const { reload } = backups;
   const { config } = useConfig();
-  const { run, pending } = useAction();
-  const operation = useServerOperation(() => void reload());
+  const { run, start, locked: busy, up } = useServerOperation(() => void reload());
   const confirm = useConfirm();
   const online = usePlayersOnline();
-  const fileInput = useRef<HTMLInputElement>(null);
   const [restoring, setRestoring] = useState<Backup>();
-  const busy = pending || operation.running || server.busy;
 
   const act = async (action: () => Promise<unknown>, message: string) => {
     if (await run(action, message)) await reload();
@@ -52,14 +46,14 @@ export function Backups() {
 
   const create = async () => {
     const confirmed =
-      !server.running ||
+      !up ||
       (await confirm({
         title: 'Create a backup?',
         message: <StopNotice online={online}>The server is stopped for the backup and started again.</StopNotice>,
         action: 'Create backup',
         danger: online !== undefined,
       }));
-    if (confirmed) void operation.start(api.createBackup, 'Backup created');
+    if (confirmed) void start(api.createBackup, 'Backup created');
   };
 
   const remove = async (backup: Backup) => {
@@ -82,26 +76,15 @@ export function Backups() {
             <ButtonLink variant="ghost" href="#/config/backups">
               Settings
             </ButtonLink>
-            <Button icon={UploadIcon} disabled={busy} onClick={() => fileInput.current?.click()}>
+            <UploadButton accept=".gz,.tgz,application/gzip" disabled={busy} onFiles={([file]) => void act(() => api.uploadBackup(file!), 'Backup uploaded')}>
               Upload
-            </Button>
+            </UploadButton>
             <Button variant="primary" icon={PlusIcon} disabled={busy} onClick={() => void create()}>
               Create backup
             </Button>
           </>
         }
       >
-        <input
-          ref={fileInput}
-          type="file"
-          accept=".gz,.tgz,application/gzip"
-          hidden
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = '';
-            if (file) void act(() => api.uploadBackup(file), 'Backup uploaded');
-          }}
-        />
         <Loaded state={backups} empty="No backups">
           {(list) => (
             <div className="table-scroll">
@@ -165,22 +148,22 @@ export function Backups() {
           <RestoreDialog
             backup={restoring}
             config={config}
-            installedBuild={server.installedBuild}
-            running={server.running}
+            installedBuild={installedBuild}
+            running={up}
             online={online}
             onClose={() => setRestoring(undefined)}
             onRestore={(parts) => {
               setRestoring(undefined);
-              void operation.start(() => api.restoreBackup(restoring.name, { parts }), 'Backup restored');
+              void start(() => api.restoreBackup(restoring.name, { parts }), 'Backup restored');
             }}
           />
         )}
       </Card>
       <WipeCard
         busy={busy}
-        running={server.running}
+        running={up}
         online={online}
-        onWipe={(scope) => void operation.start(() => api.wipe(scope), 'Wiped')}
+        onWipe={(scope) => void start(() => api.wipe(scope), 'Wiped')}
       />
     </div>
   );
@@ -216,7 +199,7 @@ function WipeCard({ busy, running, online, onWipe }: WipeCardProps) {
 
   return (
     <Card title="Wipe" icon={WipeIcon} className="danger-zone">
-      <ul className="wipe-list bare-list">
+      <ul className="item-list divided bare-list">
         {WIPES.map((choice) => (
           <li key={choice.scope}>
             <div className="grow">

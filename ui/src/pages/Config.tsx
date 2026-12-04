@@ -1,14 +1,17 @@
 import { BackupsIcon, ChestIcon, DownloadIcon, FileTreeIcon, GamepadIcon, HookIcon, KeyIcon, MessageIcon, RestartIcon, TransferIcon, UserListIcon } from '../icons';
 import { Sections, type SectionGroup } from '../sections';
 import { Accounts } from './config/Accounts';
-import { Users } from './config/Users';
+import { BackupsAndLogs } from './config/BackupsAndLogs';
 import { Economy } from './config/Economy';
 import { ExportImport } from './config/ExportImport';
 import { Files } from './config/Files';
 import { GameSettings } from './config/GameSettings';
 import { Hooks } from './config/Hooks';
-import { BackupsAndLogs, Restarts, Updates } from './config/Instance';
 import { Messages } from './config/Messages';
+import { Restarts } from './config/Restarts';
+import { Updates } from './config/Updates';
+import { Users } from './config/Users';
+import './Config.css';
 
 /** How the server runs first, then the content: its files, and the config packages that carry it between instances. */
 const GROUPS: SectionGroup[] = [

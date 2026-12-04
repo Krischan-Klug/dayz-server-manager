@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+// Modal dialogs: the one dialog element, its form and compare variants, and confirm and prompt.
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Field } from './components';
 import { hasUnsaved } from './navigation';
 
@@ -143,6 +144,47 @@ export function Dialog({ title, wide, onClose, children }: DialogProps) {
   );
 }
 
+interface FormDialogProps {
+  title: ReactNode;
+  /** Shown above the fields */
+  message?: ReactNode;
+  /** Label of the submit button */
+  action: string;
+  danger?: boolean;
+  /** The fields are complete; until then submitting does nothing */
+  valid: boolean;
+  /** The submit runs; the button waits for it */
+  pending?: boolean;
+  onSubmit: () => void;
+  onClose: () => void;
+  /** The fields; the one marked `data-autofocus` gets the focus */
+  children: ReactNode;
+}
+
+/** A dialog that asks for a few fields: Cancel, and the submit button that Enter presses too. */
+export function FormDialog({ title, message, action, danger = false, valid, pending = false, onSubmit, onClose, children }: FormDialogProps) {
+  return (
+    <Dialog title={title} onClose={onClose}>
+      {message && <div className="dialog-message">{message}</div>}
+      <form
+        className="stack"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (valid && !pending) onSubmit();
+        }}
+      >
+        {children}
+        <div className="row right">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant={danger ? 'danger' : 'primary'} disabled={!valid || pending}>
+            {action}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 interface CompareDialogProps {
   path: string;
   /** What the left and the right side are, e.g. "On disk" and "Yours" */
@@ -191,27 +233,20 @@ function PromptDialog({ request, onClose }: { request: PromptRequest; onClose: (
   const [text, setText] = useState(request.initial ?? '');
   const empty = request.required === true && text.trim() === '';
   const problem = request.problem?.(text.trim());
-  const blocked = empty || problem !== undefined;
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (!blocked) onClose(text.trim());
-  };
 
   return (
-    <Dialog title={request.title} onClose={() => onClose(null)}>
-      {request.message && <div className="dialog-message">{request.message}</div>}
-      <form className="stack" onSubmit={submit}>
-        <Field label={request.label} help={request.help} error={problem}>
-          <input data-autofocus autoComplete="off" placeholder={request.placeholder} value={text} onChange={(event) => setText(event.target.value)} />
-        </Field>
-        <div className="row right">
-          <Button onClick={() => onClose(null)}>Cancel</Button>
-          <Button type="submit" variant={request.danger ? 'danger' : 'primary'} disabled={blocked}>
-            {request.action}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
+    <FormDialog
+      title={request.title}
+      message={request.message}
+      action={request.action}
+      danger={request.danger}
+      valid={!empty && problem === undefined}
+      onSubmit={() => onClose(text.trim())}
+      onClose={() => onClose(null)}
+    >
+      <Field label={request.label} help={request.help} error={problem}>
+        <input data-autofocus autoComplete="off" placeholder={request.placeholder} value={text} onChange={(event) => setText(event.target.value)} />
+      </Field>
+    </FormDialog>
   );
 }

@@ -71,21 +71,21 @@ are not listed.
 | `src/testing.ts` | Helpers of the backend's tests, not part of the build. |
 | `src/imports.test.ts` | Holds the import rule of `src/shared/` and the UI, see below. |
 | `ui/src/main.tsx`, `ui/src/App.tsx` | Entry point of the UI and its frame: sidebar, header and the page of the route. |
-| `ui/src/pages/` | One file per page, its cards and dialogs in a folder of the same name. |
+| `ui/src/pages/` | One file per page, its cards and dialogs in a folder of the same name, and the page's own stylesheet next to it (`Mods.css`). Config has one file per section, named like its entry in the navigation; the config forms share `config/form.ts`, `config/SettingsForm.tsx` and `config/EditorConflict.tsx`. |
 | `ui/src/api.ts` | The client of the API: one function per request. |
 | `ui/src/async.tsx` | Loading data and running actions, with toasts. |
-| `ui/src/status.tsx` | The polled server status. |
-| `ui/src/session.tsx` | The signed-in user and the shared config. |
+| `ui/src/status.tsx`, `ui/src/ServerStatus.tsx` | The polled server status, and the operations that need the server stopped; the state in words, as the header and the Overview show it. |
+| `ui/src/session.tsx` | The signed-in user and the shared config, which every config form saves through. |
 | `ui/src/router.ts`, `ui/src/navigation.tsx`, `ui/src/sections.tsx` | The hash routing with its guard for unsaved changes, its connection to the browser, and pages of sections. |
 | `ui/src/Setup.tsx` | The first-run setup wizard. |
 | `ui/src/ServerControls.tsx` | The server state and its actions in the header of every page. |
 | `ui/src/UserMenu.tsx` | The signed-in user's menu: own password and sessions. |
-| `ui/src/components.tsx`, `ui/src/confirm.tsx`, `ui/src/icons.tsx` | The UI's building blocks, its dialogs and its icons. |
-| `ui/src/Chart.tsx` | The line charts of the Performance card. |
+| `ui/src/components.tsx`, `ui/src/dialog.tsx`, `ui/src/icons.tsx` | The UI's building blocks (the kit: it imports neither the session nor the navigation), its dialogs (`Dialog`, `FormDialog`, `CompareDialog`, confirm and prompt) and its icons. |
+| `ui/src/Chart.tsx` | The line charts of the Performance card, with their stylesheet. |
 | `ui/src/CodeEditor.tsx`, `ui/src/CompareView.tsx`, `ui/src/codemirror.ts` | The code editor, the side-by-side comparison of two versions of a file, and their syntax highlighting (CodeMirror). |
 | `ui/src/format.ts` | Sizes, times and durations in the browser's locale and time zone. |
 | `ui/src/launch.ts` | Reading and switching single launch arguments in the instance's list. |
-| `ui/src/styles.css` | The one stylesheet. |
+| `ui/src/styles.css` | The shared stylesheet: tokens, the frame of the app and the kit. |
 | `ui/src/testing.ts` | Helpers of the UI's tests. |
 | `runner/` | `runner.mjs`, one dependency-free JavaScript file with JSDoc types, and its own Dockerfile. Covered by `npm test` and `npm run typecheck`. |
 | `Dockerfile`, `compose.yaml` | The manager image and the instance. |
@@ -115,6 +115,20 @@ are not listed.
 - Request bodies are parsed with a zod schema declared next to the routes; where the API has a
   type for the body in `src/shared/`, the schema states it with `satisfies z.ZodType<Type>`.
 - Docs live in `docs/`, each fact in one place; keep them true when the behaviour changes.
+
+## UI
+
+- Loading: `useLoad(load, { every, key })` loads, reloads every `every` ms and loads again when
+  `key` changes; `Loaded` renders what it returns (the failure with a retry, `Loading …`, the
+  empty text, or the data).
+- Config forms: `useInstanceForm` and `useContentForm` (`pages/config/form.ts`) hold a draft and
+  save what their spec writes as a function of the config saved last; `saveInstance` and
+  `saveContent` apply it to the latest config, so two saves in a row never undo each other. A
+  list field marks the rows of the problem it shows, from the same result as the message.
+- Dialogs that ask for input are a `FormDialog`; a file to upload is an `UploadButton`.
+- Stylesheets: `styles.css` is imported first (`main.tsx`); a page imports its own after it, so a
+  page rule of the same specificity wins over a shared one. What more than one page uses stays in
+  `styles.css`, and repeated values become tokens in its `:root`.
 
 ## Releases
 

@@ -1,0 +1,7 @@
+/* The Backups page. */
+
+/* A card of irreversible actions, set apart from the rest of the page. */
+.danger-zone {
+  margin-top: var(--space-5);
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
+}

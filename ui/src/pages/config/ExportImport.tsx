@@ -1,14 +1,14 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { formatBytes } from '../../../../src/shared/format';
-import type { ImportRequest, ModListChange, PackagePreview, SettingChange } from '../../../../src/shared/types';
+import type { ImportRequest, ModListChange, PackagePreview, SettingChange, StagedPackage } from '../../../../src/shared/types';
 import { api } from '../../api';
-import { useAction, useLoad } from '../../async';
-import { Badge, Button, ButtonLink, Card, Check, CompareView, Empty, FormSection, Help, isUp, Loaded, RetryBanner, StopNotice } from '../../components';
-import { CompareDialog, useConfirm } from '../../confirm';
+import { useLoad } from '../../async';
+import { Badge, Button, ButtonLink, Card, Check, CompareView, Empty, FormSection, Help, Loaded, UploadButton } from '../../components';
+import { CompareDialog, useConfirm } from '../../dialog';
 import { formatDateTime } from '../../format';
-import { DownloadIcon, HistoryIcon, PlusIcon, TransferIcon, UploadIcon } from '../../icons';
+import { DownloadIcon, HistoryIcon, PlusIcon, TransferIcon } from '../../icons';
 import { useConfig } from '../../session';
-import { usePlayersOnline, useServerOperation, useStatusOf } from '../../status';
+import { StopNotice, usePlayersOnline, useServerOperation } from '../../status';
 
 /** Starts the download of a file the manager serves, like a click on a download link. */
 function download(url: string): void {
@@ -19,13 +19,12 @@ function download(url: string): void {
 }
 
 export function ExportImport() {
-  const server = useStatusOf(({ status }) => ({ busy: status?.busy ?? false, running: status ? isUp(status) : false }));
   const packages = useLoad(api.packages);
   const reloadPackages = packages.reload;
-  const { data: staged, error: stagedError, setData: setStaged, reload: reloadStaged } = useLoad(api.staged);
+  const staged = useLoad(api.staged);
+  const { setData: setStaged, reload: reloadStaged } = staged;
   const { reload: reloadConfig } = useConfig();
-  const { run, pending } = useAction();
-  const operation = useServerOperation(() => {
+  const { run, start, locked: busy, up } = useServerOperation(() => {
     void reloadPackages();
     void reloadStaged();
     // An imported package changed the content.
@@ -33,8 +32,6 @@ export function ExportImport() {
   });
   const confirm = useConfirm();
   const online = usePlayersOnline();
-  const fileInput = useRef<HTMLInputElement>(null);
-  const busy = pending || operation.running || server.busy;
 
   const exportNow = () =>
     run(async () => {
@@ -43,7 +40,7 @@ export function ExportImport() {
       download(api.packageUrl(created.name));
     });
 
-  const stage = (load: () => Promise<{ preview: PackagePreview | null }>) => run(async () => setStaged(await load()));
+  const stage = (load: () => Promise<StagedPackage>) => run(async () => setStaged(await load()));
 
   const discard = async () => {
     if (await run(api.discardStaged)) setStaged({ preview: null });
@@ -54,14 +51,14 @@ export function ExportImport() {
       title: 'Import this package?',
       message: (
         <StopNotice online={online}>
-          {server.running ? 'The server stops, the changes listed are made, and it starts again.' : 'The changes listed are made.'} The
+          {up ? 'The server stops, the changes listed are made, and it starts again.' : 'The changes listed are made.'} The
           current config is kept as a package first.
         </StopNotice>
       ),
-      action: server.running ? 'Import and restart' : 'Import',
-      danger: server.running,
+      action: up ? 'Import and restart' : 'Import',
+      danger: up,
     });
-    if (confirmed) void operation.start(() => api.importStaged(selection), 'Package imported');
+    if (confirmed) void start(() => api.importStaged(selection), 'Package imported');
   };
 
   const remove = async (name: string) => {
@@ -80,39 +77,31 @@ export function ExportImport() {
         icon={TransferIcon}
         actions={
           <>
-            <Button icon={UploadIcon} disabled={busy} onClick={() => fileInput.current?.click()}>
+            <UploadButton accept=".gz,.tgz,application/gzip" disabled={busy} onFiles={([file]) => void stage(() => api.stageUpload(file!))}>
               Upload
-            </Button>
+            </UploadButton>
             <Button icon={DownloadIcon} disabled={busy} onClick={() => void exportNow()}>
               Export
             </Button>
           </>
         }
       >
-        <input
-          ref={fileInput}
-          type="file"
-          accept=".gz,.tgz,application/gzip"
-          hidden
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            event.target.value = '';
-            if (file) void stage(() => api.stageUpload(file));
-          }}
-        />
-        {stagedError && <RetryBanner error={stagedError} onRetry={() => void reloadStaged()} />}
-        {staged?.preview ? (
-          <Preview
-            key={JSON.stringify(staged.preview.manifest)}
-            preview={staged.preview}
-            busy={busy}
-            running={server.running}
-            onDiscard={() => void discard()}
-            onImport={(selection) => void importStaged(selection)}
-          />
-        ) : (
-          !stagedError && <Empty>No package staged</Empty>
-        )}
+        <Loaded state={staged}>
+          {({ preview }) =>
+            preview ? (
+              <Preview
+                key={JSON.stringify(preview.manifest)}
+                preview={preview}
+                busy={busy}
+                running={up}
+                onDiscard={() => void discard()}
+                onImport={(selection) => void importStaged(selection)}
+              />
+            ) : (
+              <Empty>No package staged</Empty>
+            )
+          }
+        </Loaded>
       </Card>
 
       <Card
@@ -423,7 +412,7 @@ function CompareButton({ path, onCompare }: { path: string; onCompare: (path: st
 }
 
 function PackageCompare({ path, onClose }: { path: string; onClose: () => void }) {
-  const texts = useLoad(() => api.compareStaged(path), undefined, path);
+  const texts = useLoad(() => api.compareStaged(path), { key: path });
   return (
     <CompareDialog path={path} labels={['Current', 'Package']} onClose={onClose}>
       <Loaded state={texts}>{({ current, package: next }) => <CompareView path={path} current={current} next={next} />}</Loaded>

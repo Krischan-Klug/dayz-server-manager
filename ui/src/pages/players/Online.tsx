@@ -4,7 +4,7 @@ import type { Player } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction } from '../../async';
 import { Button, Card, Empty, Loading } from '../../components';
-import { usePrompt } from '../../confirm';
+import { usePrompt } from '../../dialog';
 import { formatWhen } from '../../format';
 import { OnlineIcon } from '../../icons';
 import { useRefreshStatus, useStatusOf } from '../../status';

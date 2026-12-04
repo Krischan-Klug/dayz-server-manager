@@ -1,5 +1,5 @@
 // The server status, polled once for the whole UI, and the operations that wait for it.
-import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { names, plural } from '../../src/shared/format';
 import type { Status } from '../../src/shared/types';
 import { api, ApiError } from './api';
@@ -103,6 +103,9 @@ export function useStatusOf<T>(select: (snapshot: StatusSnapshot) => T): T {
   return useSyncExternalStore(store.subscribe, getSnapshot);
 }
 
+/** The game runs or is on its way up. */
+export const isUp = (status: Status) => status.state === 'running' || status.state === 'starting';
+
 /** The whole server status; re-renders on every change of it. */
 export const useStatus = () => useStatusOf((snapshot) => snapshot.status);
 /** False while the manager does not answer. */
@@ -119,12 +122,23 @@ export function playersOnline(players: string[]): string | undefined {
 /** `playersOnline` for the current server; every confirmation of an action that stops the server shows it. */
 export const usePlayersOnline = () => useStatusOf(({ status }) => playersOnline(status?.players.map((player) => player.name) ?? []));
 
+/** The message of a confirmation that stops the server: what happens, then who is online (`usePlayersOnline`). */
+export function StopNotice({ online, children }: { online: string | undefined; children: ReactNode }) {
+  return (
+    <>
+      <p>{children}</p>
+      {online && <p className="warn-text">{online}</p>}
+    </>
+  );
+}
+
 /**
- * Starts a server operation that runs on in the background, such as a restore. Once the server is
- * idle again, its outcome shows as a toast and `done` runs.
+ * The actions of a page that runs server operations, such as a restore: `start` begins one that
+ * runs on in the background; once the server is idle again, its outcome shows as a toast and
+ * `done` runs. `run` is for the page's other actions, which wait like the operations do.
  */
 export function useServerOperation(done: () => void) {
-  const outcome = useStatusOf(({ status }) => status && { busy: status.busy, lastError: status.lastError });
+  const server = useStatusOf(({ status }) => status && { busy: status.busy, lastError: status.lastError, up: isUp(status) });
   const refresh = useRefreshStatus();
   const notify = useNotify();
   const { run, pending } = useAction();
@@ -134,11 +148,11 @@ export function useServerOperation(done: () => void) {
   doneRef.current = done;
 
   useEffect(() => {
-    if (!running || !outcome || outcome.busy) return;
+    if (!running || !server || server.busy) return;
     setRunning(undefined);
-    notify(outcome.lastError ?? running, outcome.lastError ? 'error' : 'ok');
+    notify(server.lastError ?? running, server.lastError ? 'error' : 'ok');
     doneRef.current();
-  }, [running, outcome, notify]);
+  }, [running, server, notify]);
 
   const start = async (action: () => Promise<unknown>, success: string) => {
     if (!(await run(action))) return;
@@ -147,5 +161,12 @@ export function useServerOperation(done: () => void) {
     setRunning(success);
   };
 
-  return { start, running: pending || running !== undefined };
+  return {
+    run,
+    start,
+    /** An action or operation of the page runs, or the server is busy with another: everything waits */
+    locked: pending || running !== undefined || (server?.busy ?? false),
+    /** The game runs or is on its way up, so an operation stops it first */
+    up: server?.up ?? false,
+  };
 }

@@ -1,11 +1,9 @@
-import { useRef } from 'react';
 import { plural } from '../../../../../src/shared/format';
 import type { EconomyFile, ShippedFile } from '../../../../../src/shared/types';
 import { api } from '../../../api';
 import { useAction } from '../../../async';
-import { Badge, Button, ButtonLink } from '../../../components';
-import { useConfirm } from '../../../confirm';
-import { UploadIcon } from '../../../icons';
+import { Badge, Button, ButtonLink, UploadButton } from '../../../components';
+import { useConfirm } from '../../../dialog';
 
 /** Reloads the overview after a change. */
 export type Reload = () => Promise<void>;
@@ -120,8 +118,7 @@ export function FileTable({ folder, files, modId, shipped = [], onChanged }: Fil
 }
 
 /** "Add files": uploads the selected XML files one by one into a mod's folder, or into misc for null. */
-export function UploadButton({ modId, onAdded }: { modId: string | null; onAdded: Reload }) {
-  const input = useRef<HTMLInputElement>(null);
+export function AddFilesButton({ modId, onAdded }: { modId: string | null; onAdded: Reload }) {
   const { run, pending } = useAction();
 
   const upload = async (selected: File[]) => {
@@ -137,22 +134,8 @@ export function UploadButton({ modId, onAdded }: { modId: string | null; onAdded
   };
 
   return (
-    <>
-      <Button variant="ghost" icon={UploadIcon} disabled={pending} onClick={() => input.current?.click()}>
-        Add files
-      </Button>
-      <input
-        ref={input}
-        type="file"
-        accept=".xml,text/xml"
-        multiple
-        hidden
-        onChange={(event) => {
-          const selected = [...(event.target.files ?? [])];
-          event.target.value = '';
-          if (selected.length > 0) void upload(selected);
-        }}
-      />
-    </>
+    <UploadButton variant="ghost" accept=".xml,text/xml" multiple disabled={pending} onFiles={(selected) => void upload(selected)}>
+      Add files
+    </UploadButton>
   );
 }

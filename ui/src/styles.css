@@ -34,6 +34,13 @@
   /* The page header: one row of controls, its padding and its border */
   --header-h: calc(var(--control-h) + 2 * var(--space-3) + 1px);
   --row-h: 40px;
+  /* A button inside a line of a list, as low as the text */
+  --row-button-h: 22px;
+  /* The least height of an editor or a log, so a few lines show even on a short screen */
+  --pane-min-h: 320px;
+  --icon: 16px;
+  /* Beside a label, a step smaller than the label's own icons */
+  --icon-small: 15px;
   --radius: 8px;
   --radius-small: 6px;
   /* Fully rounded ends, for badges, chips and bars */
@@ -45,6 +52,9 @@
   /* Shadows of what floats above the page */
   --shadow-pop: 0 8px 24px rgb(0 0 0 / 45%);
   --shadow-dialog: 0 16px 48px rgb(0 0 0 / 55%);
+
+  /* What cannot be used now */
+  --disabled-opacity: 0.45;
 
   /* Type scale */
   --fs-title: 18px;
@@ -169,7 +179,7 @@ code,
 
 .sidebar nav .icon,
 .subnav .icon {
-  font-size: 16px;
+  font-size: var(--icon);
 }
 
 .sidebar nav a:hover,
@@ -213,7 +223,7 @@ code,
 
 .user-button .icon {
   flex: none;
-  font-size: 16px;
+  font-size: var(--icon);
   color: var(--muted);
 }
 
@@ -448,15 +458,6 @@ main {
   color: var(--muted);
 }
 
-/* What is missing, and the action that sets it up or who can. */
-.setup-step {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-3);
-}
-
 /* The last row of a card: at its foot, aligned across a row of cards. */
 .card-foot {
   margin-top: auto;
@@ -521,7 +522,7 @@ input[type='checkbox'] {
 .button:disabled,
 input:disabled,
 select:disabled {
-  opacity: 0.45;
+  opacity: var(--disabled-opacity);
   cursor: not-allowed;
 }
 
@@ -600,28 +601,6 @@ fieldset.checks {
 
 fieldset.checks.single {
   grid-template-columns: minmax(0, 1fr);
-}
-
-/* The events of a hook: "All events", then one row per group that opens to its single events. */
-.hook-event-row {
-  padding-bottom: var(--space-1);
-  border-bottom: 1px solid var(--line);
-}
-
-.hook-event-row:last-child {
-  border-bottom: 0;
-}
-
-/* Single events, indented under their group's checkbox. */
-fieldset.checks.hook-event-list {
-  padding: var(--space-1) 0 var(--space-2) var(--space-5);
-}
-
-/* A hook's name with the host it sends to below. */
-.hook-name {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
 }
 
 /* A fieldset only for disabling a group of fields together. */
@@ -771,41 +750,17 @@ fieldset.form-body {
   outline-offset: 2px;
 }
 
-fieldset:disabled .toggle {
-  opacity: 0.45;
+fieldset:disabled .toggle,
+.toggle:has(input:disabled) {
+  opacity: var(--disabled-opacity);
   cursor: not-allowed;
 }
 
-/* Restart times and IDs, one per row. */
-.time-list li,
-.id-list li {
+/* Values one per row, each with its Remove button: restart times, IDs. */
+.value-list li {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-}
-
-.time-list input {
-  width: 120px;
-}
-
-/* Recurring messages: the text takes the room the other controls leave. */
-.message-list {
-  display: flex;
-  flex-direction: column;
-  align-self: stretch;
-  gap: var(--space-2);
-}
-
-.message-list li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.message-list li > input {
-  flex: 1 1 240px;
-  min-width: 0;
 }
 
 /* A field with its button at the height of the field, not of its label. */
@@ -815,48 +770,6 @@ fieldset:disabled .toggle {
 
 .add-value > .button {
   margin-top: calc(var(--fs-label) * 1.45 + var(--space-1));
-}
-
-/* What players will read. */
-.preview {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  background: var(--panel-raised);
-  border-radius: var(--radius-small);
-}
-
-/* A card of irreversible actions, set apart from the rest of the page. */
-.danger-zone {
-  margin-top: var(--space-5);
-  border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
-}
-
-.wipe-list {
-  display: flex;
-  flex-direction: column;
-}
-
-.wipe-list li {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) 0;
-  border-bottom: 1px solid var(--line);
-}
-
-.wipe-list li:last-child {
-  border-bottom: 0;
-}
-
-/* Keeps a destructive action apart from the others in a row. */
-.separator {
-  align-self: stretch;
-  width: 1px;
-  margin: var(--space-1);
-  background: var(--line);
 }
 
 /* For screen readers only. */
@@ -870,17 +783,15 @@ fieldset:disabled .toggle {
 }
 
 /* Every box that scrolls or clips content is positioned: absolutely placed content inside it
-   (.sr-only, the input of a .toggle) is then clipped by it instead of growing the page. */
+   (.sr-only, the input of a .toggle) is then clipped by it instead of growing the page. Boxes
+   of a single page say so in its stylesheet. */
 .table-scroll,
 .names,
 .compare,
-.scroll-list,
 .editor,
 .file-list,
 .log,
-.log-hits ol,
-.output,
-.workshop-item {
+.output {
   position: relative;
 }
 
@@ -894,7 +805,7 @@ fieldset:disabled .toggle {
 .help-button {
   display: inline-flex;
   padding: 0;
-  font-size: 15px;
+  font-size: var(--icon-small);
   color: var(--muted);
   background: none;
   border: 0;
@@ -1268,124 +1179,22 @@ td.actions > * + * {
   margin-left: var(--space-1);
 }
 
-.mod-list li,
-.update-list li,
-.events li {
-  min-height: var(--row-h);
+/* A line between the items of a list, none below the last. */
+.divided > * {
   border-bottom: 1px solid var(--line);
 }
 
-.update-list li,
-.events li {
-  padding: var(--space-1-5) 0;
-}
-
-.mod-list li:last-child,
-.update-list li:last-child,
-.events li:last-child {
+.divided > :last-child {
   border-bottom: 0;
 }
 
-/* One line per mod: position, title, folder and state, Workshop link, order and Remove. */
-.mod-list li {
-  display: grid;
-  grid-template-columns: 2ch minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-0) 0;
-}
-
-.position {
-  color: var(--muted);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.mod-info {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  white-space: nowrap;
-}
-
-.mod-title {
-  flex: 0 1 auto;
-}
-
-.mod-folder {
-  flex: 0 2 auto;
-  color: var(--muted);
-}
-
-.mod-id {
-  color: var(--muted);
-  font-size: var(--fs-label);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Lines of a help popover, one point each. */
-.help-line {
-  display: block;
-}
-
-.update-list li {
+/* One item per row: what it is, taking the room, then its badge or action. */
+.item-list > li {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-}
-
-/* The event history by day. Each day is one grid whose rows share its columns, so the tags and
-   sentences line up: clock time, tag of a fixed width, sentence, user. */
-.event-day {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  margin: 0;
-  padding: var(--space-2) 0 var(--space-1);
-  color: var(--muted);
-  font-size: var(--fs-label);
-  font-weight: 600;
-  background: var(--panel);
-}
-
-.events {
-  display: grid;
-  grid-template-columns: auto 6.5em minmax(0, 1fr) auto;
-  column-gap: var(--space-3);
-}
-
-.events li {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: subgrid;
-  align-items: center;
-  row-gap: var(--space-1);
-}
-
-.events time,
-.event-by {
-  color: var(--muted);
-  font-size: var(--fs-label);
-  white-space: nowrap;
-}
-
-.events time {
-  font-variant-numeric: tabular-nums;
-}
-
-.event-by {
-  text-align: right;
-}
-
-/* A long path in a sentence wraps instead of widening the list. */
-.event-text {
-  overflow-wrap: anywhere;
-}
-
-/* The actions of a crash go below its sentence. */
-.event-actions {
-  grid-column: 3 / -1;
+  min-height: var(--row-h);
+  padding: var(--space-1-5) 0;
 }
 
 /* Label and value pairs, two per row. */
@@ -1425,50 +1234,6 @@ summary {
   overflow-wrap: anywhere;
 }
 
-.diff {
-  margin: 0;
-  padding-left: var(--space-5);
-  --tone: var(--muted);
-}
-
-.diff li::marker {
-  color: var(--tone);
-}
-
-.diff .added {
-  --tone: var(--ok);
-}
-
-.diff .changed {
-  --tone: var(--warn);
-}
-
-.diff .removed {
-  --tone: var(--danger);
-}
-
-/* Row actions inside lists stay as low as the text. */
-.diff .button,
-.profile-folder .button {
-  height: 22px;
-  padding: 0 var(--space-2);
-}
-
-/* The files of a folder, their checkboxes under the folder's label. */
-.profile-folder ul {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0);
-  padding-left: var(--space-5);
-}
-
-.profile-folder li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
 .compare {
   max-height: 70vh;
   overflow: auto;
@@ -1483,40 +1248,6 @@ summary {
   font-size: var(--fs-label);
 }
 
-/* --- Overview ------------------------------------------------------------ */
-
-.countdown {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-}
-
-.countdown strong {
-  font-size: var(--fs-figure);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.countdown .hint {
-  font-variant-numeric: tabular-nums;
-}
-
-.reasons {
-  margin: 0;
-  padding-left: var(--space-5);
-}
-
-/* A list that shows about eight rows and scrolls inside its card. */
-.scroll-list {
-  max-height: calc(8 * var(--row-h) + var(--space-2));
-  overflow-y: auto;
-}
-
-.scroll-list .show-more {
-  width: 100%;
-  margin-top: var(--space-1);
-}
-
 /* A badge that opens what it counts. */
 .badge-toggle {
   display: inline-flex;
@@ -1526,234 +1257,6 @@ summary {
   border: 0;
   border-radius: var(--radius-pill);
   cursor: pointer;
-}
-
-.findings {
-  padding: 0 var(--space-3);
-  background: var(--panel-raised);
-  border-radius: var(--radius-small);
-}
-
-.finding {
-  display: grid;
-  grid-template-columns: 74px 1fr;
-  gap: var(--space-1) var(--space-3);
-  padding: var(--space-2) 0;
-  border-bottom: 1px solid var(--line);
-}
-
-.finding:last-child {
-  border-bottom: 0;
-}
-
-.severity {
-  color: var(--warn);
-  font-size: var(--fs-small);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.severity.error {
-  color: var(--danger);
-}
-
-/* Performance: three charts side by side, stacked on narrow screens, and the disk below. */
-.charts {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-  gap: var(--space-4) var(--space-5);
-}
-
-.chart {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-  margin: 0;
-}
-
-.chart-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.chart-value {
-  font-size: var(--fs-figure);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.chart-plot {
-  position: relative;
-  height: 96px;
-  cursor: crosshair;
-  touch-action: pan-y;
-}
-
-.chart-plot svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-
-.chart-base {
-  stroke: var(--line);
-  stroke-width: 1;
-}
-
-.chart-line {
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.chart-area {
-  fill: var(--accent);
-  opacity: 0.06;
-}
-
-.chart-cross {
-  stroke: var(--muted);
-  stroke-width: 1;
-  stroke-dasharray: 3 3;
-}
-
-.chart-max {
-  position: absolute;
-  top: var(--space-0);
-  left: 0;
-  color: var(--muted);
-  font-size: var(--fs-small);
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
-}
-
-.chart-tip {
-  position: absolute;
-  bottom: calc(100% + var(--space-1));
-  z-index: 1;
-  display: flex;
-  gap: var(--space-2);
-  padding: var(--space-0) var(--space-2);
-  font-size: var(--fs-small);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  background: var(--panel-raised);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-small);
-  pointer-events: none;
-}
-
-.chart-tip time,
-.chart-axis {
-  color: var(--muted);
-}
-
-.chart-axis {
-  display: flex;
-  justify-content: space-between;
-  font-size: var(--fs-small);
-  font-variant-numeric: tabular-nums;
-}
-
-.meter {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  font-variant-numeric: tabular-nums;
-}
-
-.meter-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-
-.meter-bar {
-  height: 6px;
-  overflow: hidden;
-  background: var(--panel-raised);
-  border-radius: var(--radius-pill);
-}
-
-.meter-bar span {
-  display: block;
-  height: 100%;
-  background: var(--muted);
-}
-
-.meter.low .meter-bar span {
-  background: var(--tone);
-}
-
-/* --- Mods and Workshop --------------------------------------------------- */
-
-.workshop-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: var(--space-3);
-  transition: opacity 0.15s;
-}
-
-.workshop-grid.loading {
-  opacity: 0.5;
-}
-
-.workshop-item {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  background: var(--panel-raised);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-
-.workshop-item img,
-.preview-missing {
-  display: block;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: cover;
-  background: var(--bg);
-}
-
-.workshop-body {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--space-0);
-  padding: var(--space-2) var(--space-3) 0;
-}
-
-.workshop-title {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--text);
-  font-weight: 600;
-  text-decoration: none;
-  overflow-wrap: anywhere;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
-
-.workshop-title:hover {
-  color: var(--accent);
-}
-
-.workshop-action {
-  display: flex;
-  padding: var(--space-2) var(--space-3) var(--space-3);
-}
-
-.pager {
-  justify-content: center;
 }
 
 /* --- Pages of sections: Config, Players, Console ----------------------------- */
@@ -1783,17 +1286,9 @@ summary {
   display: none;
 }
 
-.account-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
-  align-items: start;
-  gap: var(--space-4);
-  max-width: 1000px;
-}
-
 /* An editor in a form; where it fills a card (.files), it takes the card's height instead. */
 .editor {
-  height: max(320px, 60dvh);
+  height: max(var(--pane-min-h), 60dvh);
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: var(--radius-small);
@@ -1835,14 +1330,7 @@ summary {
 .files .editor,
 .log {
   height: auto;
-  min-height: 320px;
-}
-
-.tree-children {
-  /* The line runs below the middle of the folder's disclosure triangle. */
-  margin-left: 9px;
-  padding-left: var(--space-2);
-  border-left: 1px solid var(--line);
+  min-height: var(--pane-min-h);
 }
 
 .file {
@@ -1862,131 +1350,6 @@ summary {
 .file:hover,
 .file.on {
   background: var(--panel-raised);
-}
-
-/* Economy files: the same columns in every card, so kind, entries and actions line up down the
-   page. The name takes the rest and wraps; below the minimum width the table scrolls sideways. */
-.file-table {
-  min-width: 560px;
-  table-layout: fixed;
-}
-
-.file-table td:first-child {
-  overflow-wrap: anywhere;
-}
-
-.file-table th:nth-child(2) {
-  width: 130px;
-}
-
-.file-table th:nth-child(3) {
-  width: 80px;
-}
-
-.file-table th:nth-child(4) {
-  width: 160px;
-}
-
-/* A group set apart inside a card, such as an economy folder that is not sorted yet. */
-.strip {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  background: var(--panel-raised);
-  border-radius: var(--radius-small);
-}
-
-.strip select,
-.strip .button:not(.ghost) {
-  background: var(--panel);
-}
-
-/* --- Console ------------------------------------------------------------- */
-
-.log-line {
-  display: grid;
-  grid-template-columns: 70px 64px 1fr;
-  gap: var(--space-2);
-}
-
-.log-line,
-.log-text {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  /* Lines out of view skip layout and paint; a line keeps its height once it was shown. */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 18px;
-}
-
-.log-more {
-  display: flex;
-  width: 100%;
-  margin-bottom: var(--space-2);
-}
-
-.log-group + .log-group {
-  margin-top: var(--space-3);
-}
-
-.log-file {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0);
-}
-
-.log-file-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.log-hits ol {
-  max-height: 200px;
-  overflow-y: auto;
-}
-
-.log-hits li {
-  display: grid;
-  grid-template-columns: 7ch 1fr;
-  gap: var(--space-2);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.log-hit-line {
-  color: var(--muted);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.log-line time {
-  color: var(--muted);
-}
-
-.log-source {
-  padding-left: var(--space-1-5);
-  color: var(--tone);
-  box-shadow: inset 2px 0 0 var(--tone);
-}
-
-/* The live log with its "Jump to latest" button over it; it takes the height of its card. */
-.log-frame {
-  position: relative;
-  display: flex;
-  flex: 1 1 0;
-  flex-direction: column;
-  min-height: 320px;
-}
-
-.log-frame .jump {
-  position: absolute;
-  right: var(--space-4);
-  bottom: var(--space-3);
-  box-shadow: var(--shadow-pop);
 }
 
 .output {
@@ -2025,7 +1388,7 @@ summary {
   overflow-wrap: anywhere;
 }
 
-/* --- Login and setup ----------------------------------------------------- */
+/* --- Login ---------------------------------------------------------------- */
 
 .center {
   display: flex;
@@ -2038,119 +1401,6 @@ summary {
 .login {
   width: min(340px, 100%);
   gap: var(--space-4);
-}
-
-.setup {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-  width: min(600px, calc(100vw - 2 * var(--space-4)));
-  margin: 8vh auto var(--space-6);
-}
-
-/* One step of the wizard, with more air than a card of the app: it is all there is on the page. */
-.setup-card {
-  gap: var(--space-4);
-  padding: var(--space-5);
-}
-
-.setup-card h2 {
-  font-size: var(--fs-title);
-}
-
-.setup-card h2 .hint {
-  margin-left: var(--space-1);
-  font-weight: 400;
-}
-
-.setup-card .card-foot {
-  margin-top: var(--space-2);
-}
-
-/* The steps in a row: a numbered mark, the name next to it, a line to the next one. */
-.stepper {
-  display: flex;
-  gap: var(--space-2);
-}
-
-.stepper li {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  color: var(--muted);
-  font-size: var(--fs-label);
-}
-
-.stepper li:not(:last-child) {
-  flex: 1;
-}
-
-.stepper li:not(:last-child)::after {
-  content: '';
-  flex: 1;
-  min-width: var(--space-2);
-  height: 1px;
-  background: var(--line);
-}
-
-.step-mark {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  font-size: var(--fs-small);
-  font-variant-numeric: tabular-nums;
-}
-
-.stepper li.done .step-mark {
-  color: var(--ok);
-  border-color: currentColor;
-}
-
-.stepper li.on {
-  color: var(--text);
-  font-weight: 600;
-}
-
-.stepper li.on .step-mark {
-  color: var(--accent-ink);
-  background: var(--accent);
-  border-color: var(--accent);
-}
-
-/* Two or more ways to go on, each a large button with a title and what it leads to. */
-.choices {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
-  gap: var(--space-3);
-}
-
-.choice {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-  padding: var(--space-4);
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  background: var(--panel-raised);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  cursor: pointer;
-}
-
-.choice:hover {
-  border-color: var(--muted);
-}
-
-.choice .icon {
-  margin-bottom: var(--space-1);
-  font-size: 20px;
-  color: var(--muted);
 }
 
 /* --- Narrow screens ------------------------------------------------------ */
@@ -2237,40 +1487,11 @@ summary {
 }
 
 @media (max-width: 600px) {
-  /* Only the marks and the name of the current step. */
-  .stepper li:not(.on) > .ellipsis {
-    display: none;
-  }
-
   .facts {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .server-controls {
     justify-content: flex-start;
-  }
-
-  .mod-list li {
-    grid-template-columns: 2ch minmax(0, 1fr) auto;
-    gap: var(--space-1) var(--space-3);
-  }
-
-  .mod-list li .link {
-    grid-row: 2;
-    grid-column: 2;
-  }
-
-  /* The user goes below the sentence. */
-  .events {
-    grid-template-columns: auto 6.5em minmax(0, 1fr);
-  }
-
-  .event-by {
-    grid-column: 3;
-    text-align: left;
-  }
-
-  .event-by:empty {
-    display: none;
   }
 }

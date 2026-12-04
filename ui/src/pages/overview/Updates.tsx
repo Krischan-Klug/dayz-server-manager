@@ -1,10 +1,11 @@
 import { api } from '../../api';
 import { useAction } from '../../async';
-import { Badge, Banner, Button, Card, isUp, ModUpdateBadge } from '../../components';
+import { Badge, Banner, Button, Card } from '../../components';
 import { formatWhen } from '../../format';
 import { DownloadIcon, RefreshIcon } from '../../icons';
 import { useCan } from '../../session';
-import { useRefreshStatus, useStatusOf } from '../../status';
+import { isUp, useRefreshStatus, useStatusOf } from '../../status';
+import { ModUpdateBadge } from '../mods/ModUpdateBadge';
 
 export function UpdatesCard() {
   const view = useStatusOf(({ status }) => status && { updates: status.updates, up: isUp(status) });
@@ -45,7 +46,7 @@ export function UpdatesCard() {
     >
       {error && <Banner kind="error">{error}</Banner>}
 
-      <ul className="update-list bare-list">
+      <ul className="item-list divided bare-list">
         <li>
           <div className="grow">
             <div>Game</div>

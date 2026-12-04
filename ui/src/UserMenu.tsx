@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { MIN_PASSWORD_LENGTH } from '../../src/shared/roles';
 import { api } from './api';
 import { useAction } from './async';
-import { Button, Field, RoleBadge } from './components';
-import { Dialog, useConfirm, useConfirmDiscard } from './confirm';
+import { Field, RoleBadge } from './components';
+import { FormDialog, useConfirm, useConfirmDiscard } from './dialog';
 import { PersonIcon } from './icons';
 import { useUser } from './session';
 
@@ -85,32 +85,29 @@ function ChangePassword({ onClose }: { onClose: () => void }) {
   const [next, setNext] = useState('');
   const [repeat, setRepeat] = useState('');
   const { run, pending } = useAction();
-  const valid = current !== '' && next.length >= MIN_PASSWORD_LENGTH && next === repeat;
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (valid && (await run(() => api.changePassword({ current, next }), 'Password changed. Your other browsers are signed out.'))) onClose();
+  const submit = async () => {
+    if (await run(() => api.changePassword({ current, next }), 'Password changed. Your other browsers are signed out.')) onClose();
   };
 
   return (
-    <Dialog title="Change password" onClose={onClose}>
-      <form className="stack" onSubmit={submit}>
-        <Field label="Current password">
-          <input type="password" data-autofocus autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} />
-        </Field>
-        <Field label="New password" help={`At least ${MIN_PASSWORD_LENGTH} characters.`}>
-          <input type="password" autoComplete="new-password" value={next} onChange={(event) => setNext(event.target.value)} />
-        </Field>
-        <Field label="New password again" error={repeat !== '' && repeat !== next && 'The passwords do not match.'}>
-          <input type="password" autoComplete="new-password" value={repeat} onChange={(event) => setRepeat(event.target.value)} />
-        </Field>
-        <div className="row right">
-          <Button onClick={onClose}>Cancel</Button>
-          <Button type="submit" variant="primary" disabled={!valid || pending}>
-            Change password
-          </Button>
-        </div>
-      </form>
-    </Dialog>
+    <FormDialog
+      title="Change password"
+      action="Change password"
+      valid={current !== '' && next.length >= MIN_PASSWORD_LENGTH && next === repeat}
+      pending={pending}
+      onSubmit={() => void submit()}
+      onClose={onClose}
+    >
+      <Field label="Current password">
+        <input type="password" data-autofocus autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} />
+      </Field>
+      <Field label="New password" help={`At least ${MIN_PASSWORD_LENGTH} characters.`}>
+        <input type="password" autoComplete="new-password" value={next} onChange={(event) => setNext(event.target.value)} />
+      </Field>
+      <Field label="New password again" error={repeat !== '' && repeat !== next && 'The passwords do not match.'}>
+        <input type="password" autoComplete="new-password" value={repeat} onChange={(event) => setRepeat(event.target.value)} />
+      </Field>
+    </FormDialog>
   );
 }

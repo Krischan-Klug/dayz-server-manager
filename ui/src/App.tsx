@@ -4,7 +4,7 @@ import type { Session, SessionUser } from '../../src/shared/types';
 import { api, UNAUTHORIZED_EVENT } from './api';
 import { useAction } from './async';
 import { Banner, Button, ErrorBoundary, Field, NotAllowed } from './components';
-import { Dialog, useConfirmDiscard } from './confirm';
+import { Dialog, useConfirmDiscard } from './dialog';
 import { BackupsIcon, ConfigIcon, ConsoleIcon, ModsIcon, OverviewIcon, UsersIcon, type Icon } from './icons';
 import { guardLeaving, hasUnsaved, useRoute } from './navigation';
 import { Backups } from './pages/Backups';

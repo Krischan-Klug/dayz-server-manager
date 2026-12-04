@@ -7,6 +7,7 @@ import { useAction, useLoad } from './async';
 import { Banner, Button, Check, Field, LoadingCard, ProgressBar } from './components';
 import { CheckIcon, StartIcon, TransferIcon } from './icons';
 import { ApiKeyHelp, SteamAccountHelp } from './pages/config/Accounts';
+import './Setup.css';
 
 type Step = 'welcome' | 'owner' | 'steam' | 'apiKey';
 
@@ -213,7 +214,7 @@ function Stepper({ steps, current }: { steps: Step[]; current: number }) {
  * text changes with every answer, so it is not a live region; the form announces the check once.
  */
 function SteamCheck({ installs }: { installs: boolean }) {
-  const { data } = useLoad(api.steamCheck, CHECK_POLL_MS);
+  const { data } = useLoad(api.steamCheck, { every: CHECK_POLL_MS });
   const progress = data?.progress ?? null;
   const measure = progress && measureOf(progress);
   return (
