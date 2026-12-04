@@ -29,7 +29,7 @@ export function Overview() {
     <div className="stack">
       {!summary.steamConfigured && control && (
         <Banner kind="warn">
-          No Steam account: game updates and mods cannot be downloaded. {accounts && <a href="#/config/accounts">Add one</a>}
+          No Steam account: game updates and mods cannot be downloaded. {accounts && <a href="#/config/access">Add one</a>}
         </Banner>
       )}
       {/* A stopped server shows its error in the status itself. */}

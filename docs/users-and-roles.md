@@ -14,10 +14,10 @@ of the [API](reference.md#api).
 | `view` | Moderator | Overview, live log, log files and performance |
 | `players` | Moderator | The Players page: messages, kicks, bans and unbans, whitelist and its switch, priority queue |
 | `server` | Admin | Start, stop, restart, plan and cancel restarts, updates, RCon commands |
-| `config` | Admin | Mods, every Config section but Accounts and Users, hooks, config and economy files |
+| `config` | Admin | Mods, every Config section but Access & permissions, hooks, config and economy files |
 | `data` | Admin | Backups, wipes, export and import, crash reports |
-| `accounts` | Owner | Config → Accounts: Steam account, Steam Web API key, in-game admin password |
-| `users` | Owner | Config → Users |
+| `accounts` | Owner | Config → Access & permissions → Accounts: Steam account, Steam Web API key, in-game admin password |
+| `users` | Owner | Config → Access & permissions → Users |
 
 ## The first owner
 

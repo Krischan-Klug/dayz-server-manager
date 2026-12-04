@@ -85,7 +85,7 @@ export function Hooks() {
                     <td>
                       <div className="row">
                         <Badge tone="muted">{KIND_LABELS[hook.kind]}</Badge>
-                        <span className="hook-name">
+                        <span className="row-title">
                           {hook.name}
                           <span className="hint mono">{hook.host}</span>
                         </span>

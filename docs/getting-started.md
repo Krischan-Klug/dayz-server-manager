@@ -104,11 +104,11 @@ percentage for a single mod.
 Server name, player limit and join password are set under Config → Game settings, best before the
 first start; a new server has no join password, so anyone can join it. The in-game admin password
 (typing `#login` and that password in the game chat gives admin rights) is set under Config →
-Accounts.
+Access & permissions.
 
 Owners change the Steam account, the API key and the admin password later under Config →
-Accounts, checked the same way. Saved passwords and the key are never shown again. The admin
-password is written into `serverDZ.cfg` at the next start; removing it turns `#login` off.
+Access & permissions, checked the same way. Saved passwords and the key are never shown again. The
+admin password is written into `serverDZ.cfg` at the next start; removing it turns `#login` off.
 
 ## Join the server
 

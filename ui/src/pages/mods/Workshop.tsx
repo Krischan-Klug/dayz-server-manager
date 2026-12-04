@@ -35,9 +35,9 @@ export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
         <div className="setup-step">
           <p className="warn-text">Searching needs a Steam Web API key.</p>
           {accounts ? (
-            <ButtonLink href="#/config/accounts">Add key</ButtonLink>
+            <ButtonLink href="#/config/access">Add key</ButtonLink>
           ) : (
-            <p className="hint">An owner can add one under Config → Accounts.</p>
+            <p className="hint">An owner can add one under Config → Access & permissions.</p>
           )}
         </div>
       </Card>

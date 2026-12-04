@@ -11,8 +11,8 @@ interface Section {
   /** In front of the label in the navigation */
   icon: Icon;
   component: ComponentType;
-  /** Shown only to roles with this permission beyond the page's own */
-  permission?: Permission;
+  /** Shown only to roles with this permission beyond the page's own; of several, one is enough */
+  permission?: Permission | Permission[];
 }
 
 export interface SectionGroup {
@@ -36,7 +36,7 @@ interface SectionsProps {
 export function Sections({ page, name, groups: allGroups }: SectionsProps) {
   const [, id] = useRoute();
   const { role } = useUser();
-  const allowed = (section: Section) => !section.permission || can(role, section.permission);
+  const allowed = (section: Section) => !section.permission || [section.permission].flat().some((permission) => can(role, permission));
   const groups = allGroups.map((group) => ({ ...group, sections: group.sections.filter(allowed) })).filter((group) => group.sections.length > 0);
   const all = groups.flatMap((group) => group.sections);
   const section = all.find((candidate) => candidate.id === id) ?? all[0]!;

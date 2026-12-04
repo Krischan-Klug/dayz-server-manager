@@ -1,10 +1,11 @@
 import { DEFAULT_INSTANCE } from '../../../../src/shared/defaults';
 import { INSTANCE_BOUNDS } from '../../../../src/shared/limits';
+import { useAction } from '../../async';
 import { Field, FormSection, NumberInput, numberError, Toggle } from '../../components';
 import { BackupsIcon } from '../../icons';
 import { ConfigLoading } from '../../session';
 import { useInstanceForm, type FormSpec } from './form';
-import { Logging } from './Logging';
+import { LoggingSections, useLogging } from './Logging';
 import { SettingsForm } from './SettingsForm';
 
 interface BackupForm {
@@ -22,26 +23,29 @@ const BACKUPS: FormSpec<BackupForm> = {
   }),
 };
 
+/** What is kept of the world and of the logs, and what the game logs; one save for all of it. */
 export function BackupsAndLogs() {
-  return (
-    <div className="stack">
-      <BackupsAndLogFiles />
-      <Logging />
-    </div>
-  );
-}
+  const backups = useInstanceForm(BACKUPS);
+  const logging = useLogging();
+  const { run, pending } = useAction();
+  const { draft, problems, patch } = backups;
+  if (!draft || !logging.launch.draft || !logging.entries.draft) return <ConfigLoading />;
 
-function BackupsAndLogFiles() {
-  const form = useInstanceForm(BACKUPS);
-  const { draft, problems, patch } = form;
-  if (!draft) return <ConfigLoading />;
+  const forms = [logging.entries, backups, logging.launch];
+  const save = () =>
+    run(async () => {
+      for (const form of forms) if (form.dirty) await form.write();
+    }, 'Saved');
 
   return (
     <SettingsForm
-      title="Backups and logs"
+      title="Backups & logs"
       icon={BackupsIcon}
-      className="settings"
-      {...form.props}
+      dirty={forms.some((form) => form.dirty)}
+      invalid={forms.some((form) => form.invalid)}
+      pending={pending}
+      onSave={() => void save()}
+      onDiscard={() => forms.forEach((form) => form.discard())}
     >
       <FormSection title="World backups">
         <Toggle label="Back up on every planned restart" checked={draft.onRestart} onChange={(onRestart) => patch({ onRestart })} />
@@ -60,7 +64,7 @@ function BackupsAndLogFiles() {
         </Field>
       </FormSection>
 
-      <FormSection title="Logs">
+      <FormSection title="Log files">
         <Field
           label="Logs to keep"
           help="Logs and crash dumps of this many server starts, per kind of file. Older ones are deleted before each start."
@@ -76,6 +80,8 @@ function BackupsAndLogFiles() {
           />
         </Field>
       </FormSection>
+
+      <LoggingSections {...logging} />
     </SettingsForm>
   );
 }

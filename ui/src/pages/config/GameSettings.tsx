@@ -175,7 +175,7 @@ export function GameSettings() {
 
       <FormSection
         title="serverDZ.cfg"
-        help="Server name, player limit, passwords, query port and mission come from the settings above and are not set here. The logging entries have switches under Backups and logs."
+        help="Server name, player limit, passwords, query port and mission come from the settings above and are not set here. The logging entries have switches under Backups & logs."
       >
         {conflict && editorDirty && (
           <EditorConflict

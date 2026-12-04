@@ -39,6 +39,8 @@
   /* The least height of an editor or a log, so a few lines show even on a short screen */
   --pane-min-h: 320px;
   --icon: 16px;
+  /* The logo beside the manager's name */
+  --icon-brand: 28px;
   /* Beside a label, a step smaller than the label's own icons */
   --icon-small: 15px;
   --radius: 8px;
@@ -47,7 +49,6 @@
   --radius-pill: 999px;
   --sidebar-w: 224px;
   --content-max: 1200px;
-  --form-max: 760px;
 
   /* Shadows of what floats above the page */
   --shadow-pop: 0 8px 24px rgb(0 0 0 / 45%);
@@ -143,8 +144,21 @@ code,
 
 .brand {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
   padding: var(--space-1) var(--space-2) 0;
+}
+
+.brand .icon {
+  flex: none;
+  font-size: var(--icon-brand);
+  color: var(--accent);
+}
+
+.brand-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .brand span {
@@ -152,11 +166,6 @@ code,
   color: var(--muted);
   font-size: var(--fs-label);
   overflow-wrap: anywhere;
-}
-
-.brand .brand-version {
-  min-height: 0;
-  font-size: var(--fs-small);
 }
 
 .sidebar nav {
@@ -195,9 +204,21 @@ code,
   box-shadow: inset 2px 0 0 var(--accent);
 }
 
-/* The signed-in user at the foot of the sidebar; its menu opens above it. */
+/* The foot of the sidebar: the signed-in user, whose menu opens above it, and the manager's version. */
+.sidebar-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
 .user-menu {
   position: relative;
+}
+
+.app-version {
+  padding: 0 var(--space-2);
+  color: var(--muted);
+  font-size: var(--fs-small);
 }
 
 .user-button {
@@ -461,11 +482,6 @@ main {
 /* The last row of a card: at its foot, aligned across a row of cards. */
 .card-foot {
   margin-top: auto;
-}
-
-/* A form of settings: not wider than it needs to be. */
-.settings {
-  max-width: var(--form-max);
 }
 
 /* --- Controls ------------------------------------------------------------ */
@@ -1448,7 +1464,9 @@ summary {
   }
 
   /* The sidebar is a bar at the top: the user sits on its right, the menu opens below. */
-  .user-menu {
+  .sidebar-foot {
+    flex-direction: row-reverse;
+    align-items: center;
     margin-left: auto;
   }
 

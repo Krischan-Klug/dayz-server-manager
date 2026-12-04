@@ -221,7 +221,7 @@ export class SteamCmd {
   async update(request: UpdateRequest, { progress, signal }: UpdateOptions = {}): Promise<void> {
     const game = request.game || this.installedBuild() === null;
     if (!game && request.modIds.length === 0) return;
-    if (!this.configured) throw new Error('No Steam account is set. Add one under Config → Accounts.');
+    if (!this.configured) throw new Error('No Steam account is set. Add one under Config → Access & permissions.');
 
     let pending = request.modIds;
     for (let attempt = 1; attempt <= MOD_ATTEMPTS; attempt++) {

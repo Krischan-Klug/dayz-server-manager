@@ -15,11 +15,12 @@ fieldset.checks.hook-event-list {
   padding: var(--space-1) 0 var(--space-2) var(--space-5);
 }
 
-/* A hook's name with the host it sends to below. */
-.hook-name {
+/* The name of a table row with a line about it below; two lines need air inside the row. */
+.row-title {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  padding: var(--space-1-5) 0;
 }
 
 /* A restart time: as wide as the time needs. */
@@ -108,14 +109,6 @@ fieldset.checks.hook-event-list {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-}
-
-.account-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
-  align-items: start;
-  gap: var(--space-4);
-  max-width: 1000px;
 }
 
 .tree-children {

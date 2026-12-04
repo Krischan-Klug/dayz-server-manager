@@ -1,12 +1,8 @@
 import { settingValue, withSetting } from '../../../../src/shared/settings';
 import type { ContentConfig } from '../../../../src/shared/types';
-import { useAction } from '../../async';
 import { Field, Fields, FormSection, NumberInput, numberError, Toggle } from '../../components';
-import { LogFileIcon } from '../../icons';
 import { hasFlag, withFlag } from '../../launch';
-import { ConfigLoading } from '../../session';
 import { useContentForm, useInstanceForm, type FormSpec, type Problems } from './form';
-import { SettingsForm } from './SettingsForm';
 
 const ADMIN_LOG = '-adminlog';
 const SERVER_LOG = '-dologs';
@@ -72,38 +68,21 @@ const ENTRIES_SPEC: FormSpec<EntriesForm, ContentConfig> = {
 };
 
 /**
- * The game's logs: the switches are launch arguments of the instance, the details serverDZ.cfg
- * entries of the content. Both take effect at the next start.
+ * The forms of the game's logs: the switches are launch arguments of the instance, the details
+ * serverDZ.cfg entries of the content. Both take effect at the next start.
  */
-export function Logging() {
-  const launch = useInstanceForm(LAUNCH);
-  const entries = useContentForm(ENTRIES_SPEC);
-  const { run, pending } = useAction();
-  if (!launch.draft || !entries.draft) return <ConfigLoading />;
+export function useLogging() {
+  return { launch: useInstanceForm(LAUNCH), entries: useContentForm(ENTRIES_SPEC) };
+}
 
+/** The sections of the game's logs in a settings card that saves the forms of `useLogging`. */
+export function LoggingSections({ launch, entries }: ReturnType<typeof useLogging>) {
+  if (!launch.draft || !entries.draft) return null;
   const { adminLog, serverLog } = launch.draft;
   const { draft, problems, patch } = entries;
-  const save = () =>
-    run(async () => {
-      if (entries.dirty) await entries.write();
-      if (launch.dirty) await launch.write();
-    }, 'Saved');
-  const discard = () => {
-    launch.discard();
-    entries.discard();
-  };
 
   return (
-    <SettingsForm
-      title="Logging"
-      icon={LogFileIcon}
-      className="settings"
-      dirty={launch.dirty || entries.dirty}
-      invalid={launch.invalid || entries.invalid}
-      pending={pending}
-      onSave={() => void save()}
-      onDiscard={discard}
-    >
+    <>
       <FormSection title="Admin log" help="The .ADM file with connections, hits and kills. The kill feed of the hooks needs it.">
         <Toggle label="Write the admin log" checked={adminLog} onChange={(on) => launch.patch({ adminLog: on })} />
         <fieldset className="plain" disabled={!adminLog}>
@@ -125,6 +104,6 @@ export function Logging() {
           </Fields>
         </fieldset>
       </FormSection>
-    </SettingsForm>
+    </>
   );
 }

@@ -71,7 +71,7 @@ are not listed.
 | `src/testing.ts` | Helpers of the backend's tests, not part of the build. |
 | `src/imports.test.ts` | Holds the import rule of `src/shared/` and the UI, see below. |
 | `ui/src/main.tsx`, `ui/src/App.tsx` | Entry point of the UI and its frame: sidebar, header and the page of the route. |
-| `ui/src/pages/` | One file per page, its cards and dialogs in a folder of the same name, and the page's own stylesheet next to it (`Mods.css`). Config has one file per section, named like its entry in the navigation; the config forms share `config/form.ts`, `config/SettingsForm.tsx` and `config/EditorConflict.tsx`. |
+| `ui/src/pages/` | One file per page, its cards and dialogs in a folder of the same name, and the page's own stylesheet next to it (`Mods.css`). Config has one file per section, named like its entry in the navigation (`Access.tsx` shows the cards of `Users.tsx` and `Accounts.tsx`, `BackupsAndLogs.tsx` the log sections of `Logging.tsx`); the config forms share `config/form.ts`, `config/SettingsForm.tsx` and `config/EditorConflict.tsx`. |
 | `ui/src/api.ts` | The client of the API: one function per request. |
 | `ui/src/async.tsx` | Loading data and running actions, with toasts. |
 | `ui/src/status.tsx`, `ui/src/ServerStatus.tsx` | The polled server status, and the operations that need the server stopped; the state in words, as the header and the Overview show it. |

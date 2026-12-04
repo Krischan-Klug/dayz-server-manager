@@ -322,7 +322,7 @@ function StepContent({ step, form, info, askOwner, codeError, patch }: StepProps
           {info.serverInstalled && (
             <>
               <Check label="Continue without a Steam account" checked={form.withoutSteam} onChange={(withoutSteam) => patch({ withoutSteam })} />
-              {form.withoutSteam && <Banner kind="warn">Game updates and mods will not work until a Steam account is added under Config → Accounts.</Banner>}
+              {form.withoutSteam && <Banner kind="warn">Game updates and mods will not work until a Steam account is added under Config → Access & permissions.</Banner>}
             </>
           )}
         </>
@@ -338,7 +338,7 @@ function StepContent({ step, form, info, askOwner, codeError, patch }: StepProps
           <Field label="Key">
             <input className="mono" autoFocus autoComplete="off" value={form.steamApiKey} onChange={(event) => patch({ steamApiKey: event.target.value })} />
           </Field>
-          <p className="hint">It can be added later under Config → Accounts.</p>
+          <p className="hint">It can be added later under Config → Access & permissions.</p>
         </>
       );
   }

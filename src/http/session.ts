@@ -148,7 +148,7 @@ export function sessionRoutes(app: FastifyInstance, { auth, users, secureCookies
   app.post('/api/setup', allow('setup', open), async (request, reply) => {
     if (accounts.isSetUp) throw new HttpError(409, 'The manager is already set up');
     const { code, owner, ...given } = setupRequest.parse(request.body);
-    // The in-game admin password is set under Config → Accounts.
+    // The in-game admin password is set under Config → Access & permissions.
     const values = { ...given, adminPassword: '' };
     auth.checkSetupCode(code);
     if (!users.hasBuiltIn && !owner) throw new HttpError(400, 'Choose a name and a password for the owner');

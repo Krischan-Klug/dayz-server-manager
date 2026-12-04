@@ -143,9 +143,9 @@ While the server is wanted (started and not stopped on purpose), the manager kee
   and no later backup or import starts or installs it.
 - Crashes and failed starts count together: after five within ten minutes the manager stops trying
   and says so in one last event.
-- A frozen game is only restarted with **Restarts → Recovery → Restart a frozen server** (launch
-  argument `-freezecheck`, on by default): the game then ends itself when it freezes, which counts
-  as a crash. Without it a frozen server stays frozen and only shows as Not responding.
+- A frozen game is only restarted with **Restarts → Frozen server → Restart a frozen server**
+  (launch argument `-freezecheck`, on by default): the game then ends itself when it freezes, which
+  counts as a crash. Without it a frozen server stays frozen and only shows as Not responding.
 
 ## Crash reports
 
@@ -157,8 +157,8 @@ the Activity card offers the report while it is kept. The manager does not analy
 
 ## Logging
 
-**Backups and logs → Logging** switches what the game logs. Like every launch option it takes
-effect at the next start (the server shows Restart needed).
+**Backups & logs** switches what the game logs, under **Admin log** and **Server log**. Like every
+launch option it takes effect at the next start (the server shows Restart needed).
 
 - **Write the admin log** (launch argument `-adminlog`, on by default): the `.ADM` file with
   connections, hits and kills; the [kill feed](hooks.md#kill-feed) needs it. Its details are

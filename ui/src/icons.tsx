@@ -24,6 +24,15 @@ const icon = (shape: ReactNode): Icon =>
     );
   };
 
+/** The logo: a can with a bean on it. */
+export const BeansIcon = icon(
+  <>
+    <ellipse cx="12" cy="5.5" rx="6.5" ry="2.5" />
+    <path d="M5.5 5.5v13c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5v-13" />
+    <ellipse cx="12" cy="14" rx="2.6" ry="1.6" transform="rotate(-30 12 14)" />
+  </>,
+);
+
 // --- Navigation ------------------------------------------------------------
 
 export const OverviewIcon = icon(

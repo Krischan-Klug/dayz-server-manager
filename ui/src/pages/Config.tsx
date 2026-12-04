@@ -1,6 +1,6 @@
-import { BackupsIcon, ChestIcon, DownloadIcon, FileTreeIcon, GamepadIcon, HookIcon, KeyIcon, MessageIcon, RestartIcon, TransferIcon, UserListIcon } from '../icons';
+import { BackupsIcon, ChestIcon, DownloadIcon, FileTreeIcon, GamepadIcon, HookIcon, KeyIcon, MessageIcon, RestartIcon, TransferIcon } from '../icons';
 import { Sections, type SectionGroup } from '../sections';
-import { Accounts } from './config/Accounts';
+import { Access } from './config/Access';
 import { BackupsAndLogs } from './config/BackupsAndLogs';
 import { Economy } from './config/Economy';
 import { ExportImport } from './config/ExportImport';
@@ -10,7 +10,6 @@ import { Hooks } from './config/Hooks';
 import { Messages } from './config/Messages';
 import { Restarts } from './config/Restarts';
 import { Updates } from './config/Updates';
-import { Users } from './config/Users';
 import './Config.css';
 
 /** How the server runs first, then the content: its files, and the config packages that carry it between instances. */
@@ -22,10 +21,9 @@ const GROUPS: SectionGroup[] = [
       { id: 'restarts', label: 'Restarts', icon: RestartIcon, component: Restarts },
       { id: 'messages', label: 'Messages', icon: MessageIcon, component: Messages },
       { id: 'updates', label: 'Updates', icon: DownloadIcon, component: Updates },
-      { id: 'backups', label: 'Backups and logs', icon: BackupsIcon, component: BackupsAndLogs },
+      { id: 'backups', label: 'Backups & logs', icon: BackupsIcon, component: BackupsAndLogs },
       { id: 'hooks', label: 'Hooks', icon: HookIcon, component: Hooks },
-      { id: 'accounts', label: 'Accounts', icon: KeyIcon, component: Accounts, permission: 'accounts' },
-      { id: 'users', label: 'Users', icon: UserListIcon, component: Users, permission: 'users' },
+      { id: 'access', label: 'Access & permissions', icon: KeyIcon, component: Access, permission: ['users', 'accounts'] },
     ],
   },
   {

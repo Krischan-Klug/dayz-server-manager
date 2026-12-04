@@ -40,7 +40,6 @@ export function Updates() {
     <SettingsForm
       title="Updates"
       icon={DownloadIcon}
-      className="settings"
       {...form.props}
     >
       <FormSection title="Install automatically" help="Installed at every start, and a new release plans a restart. Otherwise updates are only reported.">

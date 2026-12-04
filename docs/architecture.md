@@ -118,8 +118,8 @@ Defaults are in `src/shared/defaults.ts`.
 | `maxPlayers` | `60` (1 to 127) | Game settings → Max players |
 | `password` | empty | Game settings → Join password |
 | `autoStart` | `true` | Game settings → Start automatically |
-| `launchArgs` | `-adminlog`, `-dologs`, `-freezecheck`, `-limitFPS=200` | Backups and logs → Logging (`-adminlog`, `-dologs`), Restarts → Recovery (`-freezecheck`), Game settings → Server FPS limit (`-limitFPS=<n>`); other arguments are kept as written |
-| `keepLogs` | `20` | Backups and logs → Logs to keep |
+| `launchArgs` | `-adminlog`, `-dologs`, `-freezecheck`, `-limitFPS=200` | Backups & logs → Admin log and Server log (`-adminlog`, `-dologs`), Restarts → Frozen server (`-freezecheck`), Game settings → Server FPS limit (`-limitFPS=<n>`); other arguments are kept as written |
+| `keepLogs` | `20` | Backups & logs → Logs to keep |
 | `restart.times` | `04:00`, `10:00`, `16:00`, `22:00` | Restarts → Times |
 | `restart.warnMinutes` | `15`, `5`, `1` | Restarts → Warnings |
 | `restart.message` | `Server restart in {minutes} min: {reason}.` | Restarts → Message |
@@ -127,8 +127,8 @@ Defaults are in `src/shared/defaults.ts`.
 | `updates.game`, `updates.mods` | `true` | Updates → Game updates, Mod updates |
 | `updates.restartDelayMinutes` | `5` | Updates → Restart delay |
 | `messages.welcome`, `messages.recurring` | empty | Messages |
-| `backup.onRestart` | `true` | Backups and logs → Back up on every planned restart |
-| `backup.keep` | `14` | Backups and logs → Automatic backups to keep |
+| `backup.onRestart` | `true` | Backups & logs → Back up on every planned restart |
+| `backup.keep` | `14` | Backups & logs → Automatic backups to keep |
 
 ## Events
 

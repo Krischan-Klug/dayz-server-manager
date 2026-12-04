@@ -50,7 +50,6 @@ export function Messages() {
     <SettingsForm
       title="Messages"
       icon={MessageIcon}
-      className="settings"
       {...form.props}
     >
       <FormSection

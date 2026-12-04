@@ -5,7 +5,7 @@ import { api, UNAUTHORIZED_EVENT } from './api';
 import { useAction } from './async';
 import { Banner, Button, ErrorBoundary, Field, NotAllowed } from './components';
 import { Dialog, useConfirmDiscard } from './dialog';
-import { BackupsIcon, ConfigIcon, ConsoleIcon, ModsIcon, OverviewIcon, UsersIcon, type Icon } from './icons';
+import { BackupsIcon, BeansIcon, ConfigIcon, ConsoleIcon, ModsIcon, OverviewIcon, UsersIcon, type Icon } from './icons';
 import { guardLeaving, hasUnsaved, useRoute } from './navigation';
 import { Backups } from './pages/Backups';
 import { Config } from './pages/Config';
@@ -214,9 +214,11 @@ function ShellLayout({ version, onSignOut, onSignedOut }: { version: string; onS
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">
-          <strong className="ellipsis">DayZ Server Manager</strong>
-          <span className="brand-version">Version {version}</span>
-          <span>{serverName ?? ' '}</span>
+          <BeansIcon />
+          <div className="brand-name">
+            <strong className="ellipsis">DayZ Server Manager</strong>
+            <span>{serverName ?? ' '}</span>
+          </div>
         </div>
         <nav aria-label="Main">
           {pages.map((candidate) => (
@@ -231,7 +233,10 @@ function ShellLayout({ version, onSignOut, onSignedOut }: { version: string; onS
             </a>
           ))}
         </nav>
-        <UserMenu onSignOut={onSignOut} onSignedOut={onSignedOut} />
+        <div className="sidebar-foot">
+          <UserMenu onSignOut={onSignOut} onSignedOut={onSignedOut} />
+          <span className="app-version">Version {version}</span>
+        </div>
       </aside>
       <main>
         <header className="app-header">
