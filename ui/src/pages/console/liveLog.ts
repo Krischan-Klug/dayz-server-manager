@@ -52,7 +52,7 @@ export function useLogs(limit = 1500): { lines: LogLine[]; connection: LogConnec
 
     const open = () => {
       source = new EventSource(api.liveLogUrl);
-      // The server replays its history on every connect.
+      // The server replays the lines it retains on every connect.
       source.onopen = () => {
         buffer = [];
         setLines([]);
@@ -60,7 +60,7 @@ export function useLogs(limit = 1500): { lines: LogLine[]; connection: LogConnec
       };
       source.onmessage = (event) => {
         const entry = JSON.parse(event.data as string) as LogEntry;
-        buffer.push({ ...entry, clock: clockFormat.format(new Date(entry.time)) });
+        buffer.push({ ...entry, clock: clockFormat.format(new Date(entry.at)) });
         frame ||= requestAnimationFrame(flush);
       };
       source.onerror = () => {

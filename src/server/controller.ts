@@ -209,7 +209,7 @@ export class ServerController implements Downtime {
     return fs.existsSync(path.join(this.options.serverDir, GAME_BINARY));
   }
 
-  get cleanEnd(): boolean {
+  get cleanStop(): boolean {
     // A clean shutdown, through RCon or SIGTERM, ends with an exit code (255).
     return this.lastExit === undefined || this.lastExit.code !== null;
   }

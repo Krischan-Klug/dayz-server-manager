@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { HttpError } from './errors.js';
-import { hashPassword, readSecretFile, sameSecret, verifyPassword, writeSecretFile } from './secrets.js';
+import { hashPassword, verifyPassword } from './passwords.js';
+import { readSecretFile, sameSecret, writeSecretFile } from './secrets.js';
 import { BUILT_IN_OWNER, MIN_PASSWORD_LENGTH, ROLES, USER_NAME, USER_NAME_RULE } from './shared/roles.js';
 import type { NewUser, SessionUser, User, UserUpdate } from './shared/types.js';
 

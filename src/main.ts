@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { AccountStore } from './accounts.js';
 import { Backups } from './backups.js';
 import { checkContent } from './checks/content.js';
 import { ConfigFiles } from './config/files.js';
@@ -25,7 +26,6 @@ import { Bans } from './players/bans.js';
 import { KnownPlayers } from './players/known.js';
 import { ScheduledMessages } from './players/messages.js';
 import { PlayerTracker } from './players/tracker.js';
-import { SecretStore } from './secrets.js';
 import { ServerController } from './server/controller.js';
 import { mirrorOf } from './server/mods.js';
 import { RunnerClient } from './server/runner.js';
@@ -36,10 +36,10 @@ import { Workshop } from './steam/workshop.js';
 import { UserStore } from './users.js';
 
 const env = loadEnv();
-const secrets = new SecretStore(env.secretsFile);
+const accounts = new AccountStore(env.accountsFile);
 const users = new UserStore(env.usersFile, env.secrets.uiPassword);
 const log = new LogBus();
-log.redact(() => [...Object.values(env.secrets), ...secrets.redactable()]);
+log.redact(() => [...Object.values(env.secrets), ...accounts.redactable()]);
 const logManager = (text: string) => log.push('manager', text);
 
 const store = new ConfigStore(env.instanceFile, path.join(env.contentDir, 'content.yaml'), logManager);
@@ -57,7 +57,7 @@ const steam = new SteamCmd(
     dir: env.steamcmdDir,
     homeDir: env.steamHomeDir,
     serverDir: env.serverDir,
-    credentials: () => ({ username: secrets.values.steamUsername, password: secrets.values.steamPassword }),
+    credentials: () => ({ username: accounts.values.steamUsername, password: accounts.values.steamPassword }),
     keepMission: (task) => files.keepMission(task),
   },
   log,
@@ -88,7 +88,7 @@ const backups = new Backups({
   log: logManager,
 });
 const crashes = new CrashReports({ dir: env.crashesDir, serverDir: env.serverDir, origin, log: logManager });
-const workshop = new Workshop(() => secrets.values.steamApiKey);
+const workshop = new Workshop(() => accounts.values.steamApiKey);
 const economy = new Economy(files, content, (id) => steam.modDir(id));
 const tracker = new PlayerTracker();
 const known = new KnownPlayers(env.playersFile, logManager);
@@ -100,7 +100,7 @@ const controller = new ServerController({
   ports: env.ports,
   rconHost: new URL(env.runnerUrl).hostname,
   rconPassword: env.secrets.rconPassword,
-  adminPassword: () => secrets.values.adminPassword,
+  adminPassword: () => accounts.values.adminPassword,
   runner,
   store,
   steam,
@@ -179,13 +179,13 @@ const app = buildApp({
     keyFile: env.sessionKeyFile,
     envPassword: env.secrets.uiPassword,
     users,
-    setupOpen: () => !secrets.isSetUp && !users.hasBuiltIn,
+    setupOpen: () => !accounts.isSetUp && !users.hasBuiltIn,
     log: logManager,
   }),
   users,
   trustProxy: env.trustProxy,
   secureCookies: env.secureCookies,
-  secrets,
+  accounts,
   store,
   files,
   economy,

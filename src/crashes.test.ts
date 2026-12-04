@@ -15,7 +15,7 @@ describe('CrashReports', () => {
       names.push(crashes.record('2026-12-01T09:00:00.000Z', { code: 1, signal: null, at: new Date(Date.UTC(2026, 11, 1, 10, minute)).toISOString(), startedAt: '2026-12-01T09:00:00.000Z' }));
     }
     expect(names.map((name) => name !== undefined && crashes.has(name))).toEqual([false, false, ...Array<boolean>(10).fill(true)]);
-    const newest = crashes.read(names.at(-1)!);
+    const newest = fs.readFileSync(crashes.fileOf(names.at(-1)!), 'utf8');
     for (const part of ['- Time: 2026-12-01T10:11:00.000Z', '- Uptime: 1 h 11 min', '- Exit: code 1', 'None written during this run.']) {
       expect(newest).toContain(part);
     }

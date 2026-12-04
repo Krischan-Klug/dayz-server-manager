@@ -12,7 +12,7 @@ describe('change sentences', () => {
     const before = DEFAULT_INSTANCE;
     expect(instanceChange(before, { ...before })).toBeNull();
     const after = { ...before, password: 'join-secret', restart: { ...before.restart, times: ['06:00'] } };
-    expect(instanceChange(before, after)).toBe('Server settings changed: join password, restarts');
+    expect(instanceChange(before, after)).toBe('Instance settings changed: join password, restarts');
   });
 
   it('names the mods added and removed, the mission and other content changes', () => {
@@ -22,7 +22,7 @@ describe('change sentences', () => {
     expect(contentChange(before, { ...before, mods: [TOOLS, CF] })).toBe('Mod order changed');
     expect(contentChange(before, { ...before, mods: [CF, { ...TOOLS, title: 'Community Online Tools' }] })).toBe('Mod details changed');
     expect(contentChange(before, { ...before, serverMods: [DABS], mission: 'x.sahrani', settings: { hostname: 'secret' } })).toBe(
-      'Server mods added: Dabs Framework; mission set to x.sahrani; game settings changed',
+      'Server mods added: Dabs Framework; mission set to x.sahrani; serverDZ.cfg changed',
     );
   });
 

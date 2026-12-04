@@ -9,7 +9,7 @@ describe('LogBus', () => {
     log.push('steam', 'Success!');
     log.push('server', 'Mission read.', '2026-12-01T10:00:00.000Z');
     expect(printed).toEqual(['[manager] Starting server', '[steam] Success!']);
-    expect(log.history().map(({ source, text }) => `${source}: ${text}`)).toEqual(['manager: Starting server', 'steam: Success!', 'server: Mission read.']);
-    expect(log.history().at(-1)?.time).toBe('2026-12-01T10:00:00.000Z');
+    expect(log.retained().map(({ source, text }) => `${source}: ${text}`)).toEqual(['manager: Starting server', 'steam: Success!', 'server: Mission read.']);
+    expect(log.retained().at(-1)?.at).toBe('2026-12-01T10:00:00.000Z');
   });
 });

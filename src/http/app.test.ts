@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { HTTPMethods } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AccountStore } from '../accounts.js';
 import { Backups } from '../backups.js';
 import { ConfigFiles } from '../config/files.js';
 import { DEFAULT_INSTANCE } from '../config/defaults.js';
@@ -26,7 +27,6 @@ import { Bans } from '../players/bans.js';
 import { battlEyeGuid } from '../players/ids.js';
 import { KnownPlayers } from '../players/known.js';
 import { PlayerTracker } from '../players/tracker.js';
-import { SecretStore } from '../secrets.js';
 import { ServerController } from '../server/controller.js';
 import type { Role } from '../shared/roles.js';
 import type { Backup, ConfigPackage, ConfigState, Origin, ServerAction, SetupRequest, Status } from '../shared/types.js';
@@ -61,7 +61,7 @@ interface CallOptions {
 /** What every manager of these tests is built on: the real stores, config files, event history and archives in a temp folder. */
 function foundation(envPassword: string) {
   const dir = tempDir();
-  const secrets = new SecretStore(path.join(dir, 'secrets.json'));
+  const accounts = new AccountStore(path.join(dir, 'secrets.json'));
   const users = new UserStore(path.join(dir, 'users.json'), envPassword);
   const store = new ConfigStore(path.join(dir, 'instance.yaml'), path.join(dir, 'content/content.yaml'), () => {});
   const serverDir = path.join(dir, 'server');
@@ -96,7 +96,7 @@ function foundation(envPassword: string) {
     record: eventLog.record,
   });
   const crashes = new CrashReports({ dir: path.join(dir, 'crashes'), serverDir, origin, log: () => {} });
-  return { dir, serverDir, secrets, users, store, files, logs, eventLog, events, backups, packages, crashes };
+  return { dir, serverDir, accounts, users, store, files, logs, eventLog, events, backups, packages, crashes };
 }
 type Foundation = ReturnType<typeof foundation>;
 
@@ -149,7 +149,7 @@ afterEach(() => attached.splice(0).forEach((controller) => controller.detach()))
  * and starts the game: the server is installed and stopped, and nothing answers RCon, so a game
  * that runs stays `starting`.
  */
-function runnerGame({ dir, serverDir, store, secrets, logs, eventLog, backups, crashes }: Foundation) {
+function runnerGame({ dir, serverDir, store, accounts, logs, eventLog, backups, crashes }: Foundation) {
   fs.mkdirSync(serverDir, { recursive: true });
   fs.writeFileSync(path.join(serverDir, 'DayZServer'), '');
   const runner = new FakeRunner();
@@ -169,7 +169,7 @@ function runnerGame({ dir, serverDir, store, secrets, logs, eventLog, backups, c
     ports: { game: 2302, query: 2305, rcon: 1 },
     rconHost: '127.0.0.1',
     rconPassword: 'rcon',
-    adminPassword: () => secrets.values.adminPassword,
+    adminPassword: () => accounts.values.adminPassword,
     runner,
     store,
     steam,
@@ -216,7 +216,7 @@ function runnerGame({ dir, serverDir, store, secrets, logs, eventLog, backups, c
 }
 
 /** The app around a foundation and a game, with a fake Steam login check and Workshop, and how the tests call it. */
-function serve({ dir, serverDir, secrets, users, store, files, logs, eventLog, backups, packages, crashes }: Foundation, game: Game, envPassword: string, secureCookies: boolean, allowPrivateHooks: boolean) {
+function serve({ dir, serverDir, accounts, users, store, files, logs, eventLog, backups, packages, crashes }: Foundation, game: Game, envPassword: string, secureCookies: boolean, allowPrivateHooks: boolean) {
   const { controller, maintenance } = game;
   const known = new KnownPlayers(path.join(dir, 'players.json'), () => {});
   known.seen({ slot: 3, name: 'Cheater', guid: OTHER_GUID });
@@ -239,13 +239,13 @@ function serve({ dir, serverDir, secrets, users, store, files, logs, eventLog, b
       keyFile: path.join(dir, 'session-key'),
       envPassword,
       users,
-      setupOpen: () => !secrets.isSetUp && !users.hasBuiltIn,
+      setupOpen: () => !accounts.isSetUp && !users.hasBuiltIn,
       log: (text) => logs.push('manager', text),
     }),
     users,
     trustProxy: false,
     secureCookies,
-    secrets,
+    accounts,
     store,
     steam: {
       installed: true,
@@ -290,10 +290,10 @@ function serve({ dir, serverDir, secrets, users, store, files, logs, eventLog, b
     allowPrivateHooks,
   });
   /** The setup code the manager printed to its log, while the setup is open to anyone */
-  const code = /Setup code: (\w+)/.exec(logs.history().find((entry) => entry.text.startsWith('Setup code'))?.text ?? '')?.[1];
+  const code = /Setup code: (\w+)/.exec(logs.retained().find((entry) => entry.text.startsWith('Setup code'))?.text ?? '')?.[1];
 
   /** A Buffer is sent as an archive upload. */
-  const call = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object | string, cookie?: string | CallOptions) => {
+  const call = async (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, payload?: object | string, cookie?: string | CallOptions) => {
     const options = typeof cookie === 'object' ? cookie : { cookie };
     const headers = {
       ...(options.cookie ? { cookie: options.cookie } : {}),
@@ -313,7 +313,7 @@ function serve({ dir, serverDir, secrets, users, store, files, logs, eventLog, b
       setCookie,
     };
   };
-  const login = async (name: string, password: string, from?: string) => (await call('POST', '/api/login', { name, password }, { from })).cookie;
+  const login = async (name: string, password: string, from?: string) => (await call('POST', '/api/session', { name, password }, { from })).cookie;
 
   return {
     app,
@@ -356,7 +356,7 @@ function registeredRoutes(tree: string): [HTTPMethods, string][] {
 /** Does the first-run setup of a manager: the owner's session, a named server and an in-game admin password. */
 async function ownedBy<M extends Foundation & ReturnType<typeof serve>>(instance: M) {
   const { cookie } = await instance.call('POST', '/api/setup', { ...SETUP, code: instance.code });
-  instance.secrets.update({ adminPassword: 'admin-pass-1' });
+  instance.accounts.update({ adminPassword: 'admin-pass-1' });
   instance.store.saveInstance({ ...instance.store.load().instance, name: 'Test Server' });
   // The setup's own entry is checked with the setup; each test sees only what it caused.
   instance.events.length = 0;
@@ -441,7 +441,7 @@ describe('first-run setup', () => {
     expect((await call('GET', '/api/config')).status).toBe(401);
     expect((await call('GET', '/api/setup')).body).toEqual({ codeRequired: true, serverInstalled: false, steamcmdInstalled: true });
     // Loading the wizard prints the same code again.
-    expect(logs.history().filter((entry) => entry.text.includes(`Setup code: ${code}`))).toHaveLength(2);
+    expect(logs.retained().filter((entry) => entry.text.includes(`Setup code: ${code}`))).toHaveLength(2);
 
     // Without the code, or with a wrong one, nothing happens.
     expect(await call('POST', '/api/verify/steam', { username: 'steam_user', password: 'steam-pass-1' })).toMatchObject({ status: 403 });
@@ -494,7 +494,7 @@ describe('first-run setup', () => {
     const installed = manager();
     installed.server.installed = true;
     expect((await installed.call('POST', '/api/setup', { ...SETUP, code: installed.code, steamUsername: '', steamPassword: '' })).status).toBe(200);
-    expect(installed.secrets.summary().steamPassword).toBe(false);
+    expect(installed.accounts.summary().steamPassword).toBe(false);
   });
 
   it('lets only one of two setups at the same time through', async () => {
@@ -508,7 +508,7 @@ describe('first-run setup', () => {
   });
 
   it('needs the built-in owner to sign in first when UI_PASSWORD is set', async () => {
-    const { call, login, secrets, users, code } = manager('env-pass-123');
+    const { call, login, accounts, users, code } = manager('env-pass-123');
     // No setup code: only the built-in owner can do the setup.
     expect(code).toBeUndefined();
     expect((await call('GET', '/api/session')).body).toEqual({ user: null, setupRequired: true, builtInOwner: true, version: '1.2.3' });
@@ -519,7 +519,7 @@ describe('first-run setup', () => {
     expect((await call('GET', '/api/setup', undefined, cookie)).body).toMatchObject({ codeRequired: false });
     const { owner: _, ...withoutOwner } = SETUP;
     expect((await call('POST', '/api/setup', withoutOwner, cookie)).status).toBe(200);
-    expect(secrets.summary()).toMatchObject({ steamUsername: 'steam_user' });
+    expect(accounts.summary()).toMatchObject({ steamUsername: 'steam_user' });
     expect(users.list()).toEqual([{ name: 'owner', role: 'owner', builtIn: true, createdAt: null, lastLogin: expect.any(String) }]);
     expect((await call('GET', '/api/session', undefined, cookie)).body).toMatchObject({ user: { name: 'owner', role: 'owner', builtIn: true } });
   });
@@ -564,25 +564,25 @@ describe('accounts', () => {
   });
 
   it('checks before saving and applies the change at once', async () => {
-    const { call, cookie, secrets, steamChecks, failSteam } = await setUp();
+    const { call, cookie, accounts, steamChecks, failSteam } = await setUp();
 
     failSteam('Steam login failed: wrong account name or password');
-    expect((await call('PUT', '/api/accounts', { steam: { username: 'other_user', password: 'other-pass' } }, cookie)).status).toBe(422);
-    expect(secrets.values.steamUsername).toBe('steam_user');
+    expect((await call('PATCH', '/api/accounts', { steam: { username: 'other_user', password: 'other-pass' } }, cookie)).status).toBe(422);
+    expect(accounts.values.steamUsername).toBe('steam_user');
 
     // What SteamCMD could take for commands never reaches it.
-    expect((await call('PUT', '/api/accounts', { steam: { username: 'user +quit', password: 'x' } }, cookie)).status).toBe(400);
-    expect((await call('PUT', '/api/accounts', { steam: { username: 'other_user', password: 'a"b' } }, cookie)).status).toBe(400);
+    expect((await call('PATCH', '/api/accounts', { steam: { username: 'user +quit', password: 'x' } }, cookie)).status).toBe(400);
+    expect((await call('PATCH', '/api/accounts', { steam: { username: 'other_user', password: 'a"b' } }, cookie)).status).toBe(400);
 
     failSteam(null);
-    const saved = await call('PUT', '/api/accounts', { steam: { username: 'other_user', password: 'other-pass' }, adminPassword: '' }, cookie);
+    const saved = await call('PATCH', '/api/accounts', { steam: { username: 'other_user', password: 'other-pass' }, adminPassword: '' }, cookie);
     expect(saved.body).toMatchObject({ steamUsername: 'other_user', adminPassword: false });
     expect(steamChecks.at(-1)).toBe('other_user');
-    expect(secrets.values).toMatchObject({ steamUsername: 'other_user', steamPassword: 'other-pass', adminPassword: '' });
+    expect(accounts.values).toMatchObject({ steamUsername: 'other_user', steamPassword: 'other-pass', adminPassword: '' });
 
-    expect((await call('PUT', '/api/accounts', { steamApiKey: 'test-key-rejected' }, cookie)).status).toBe(422);
-    expect((await call('PUT', '/api/accounts', { steamApiKey: GOOD_KEY }, cookie)).body).toMatchObject({ steamApiKey: true });
-    expect((await call('PUT', '/api/accounts', { steamApiKey: '' }, cookie)).body).toMatchObject({ steamApiKey: false });
+    expect((await call('PATCH', '/api/accounts', { steamApiKey: 'test-key-rejected' }, cookie)).status).toBe(422);
+    expect((await call('PATCH', '/api/accounts', { steamApiKey: GOOD_KEY }, cookie)).body).toMatchObject({ steamApiKey: true });
+    expect((await call('PATCH', '/api/accounts', { steamApiKey: '' }, cookie)).body).toMatchObject({ steamApiKey: false });
   });
 
   it('notes the changes that only the next start applies', async () => {
@@ -594,32 +594,35 @@ describe('accounts', () => {
 
     await saveInstance({ ...instance, restart: { ...instance.restart, times: ['06:00'] } });
     await saveContent(content);
-    await call('PUT', '/api/accounts', { steamApiKey: GOOD_KEY }, cookie);
-    await call('PUT', '/api/accounts', { adminPassword: 'admin-pass-1' }, cookie);
+    await call('PATCH', '/api/accounts', { steamApiKey: GOOD_KEY }, cookie);
+    await call('PATCH', '/api/accounts', { adminPassword: 'admin-pass-1' }, cookie);
     expect(server.restartNotes).toBe(0);
 
     await saveInstance({ ...instance, maxPlayers: 10 });
     await saveContent({ ...content, mission: 'empty.sahrani' });
-    await call('PUT', '/api/accounts', { adminPassword: 'admin-pass-2' }, cookie);
+    await call('PATCH', '/api/accounts', { adminPassword: 'admin-pass-2' }, cookie);
     expect(server.restartNotes).toBe(3);
   });
 
   it('marks the cookie Secure behind HTTPS, or always with COOKIE_SECURE', async () => {
     const plain = manager();
     expect((await plain.call('POST', '/api/setup', { ...SETUP, code: plain.code })).setCookie).not.toContain('Secure');
-    expect((await plain.call('POST', '/api/login', OWNER, { headers: { 'x-forwarded-proto': 'https' } })).setCookie).toContain('; Secure');
+    expect((await plain.call('POST', '/api/session', OWNER, { headers: { 'x-forwarded-proto': 'https' } })).setCookie).toContain('; Secure');
     const forced = await setUp('', true);
-    expect((await forced.call('POST', '/api/login', OWNER)).setCookie).toContain('; Secure');
+    expect((await forced.call('POST', '/api/session', OWNER)).setCookie).toContain('; Secure');
   });
 });
 
 describe('sessions', () => {
   it('signs in by name, ignoring its case, and refuses a wrong name or password alike', async () => {
-    const { call, login } = await setUp();
-    expect(await call('POST', '/api/login', { name: 'boss', password: 'wrong-pass-1' })).toMatchObject({ status: 401, body: { error: 'Wrong name or password' } });
-    expect(await call('POST', '/api/login', { name: 'nobody', password: 'owner-pass-1' })).toMatchObject({ status: 401, body: { error: 'Wrong name or password' } });
-    const cookie = await login('BOSS', 'owner-pass-1');
-    expect((await call('GET', '/api/session', undefined, cookie)).body).toMatchObject({ user: { name: 'boss', role: 'owner' } });
+    const { call } = await setUp();
+    expect(await call('POST', '/api/session', { name: 'boss', password: 'wrong-pass-1' })).toMatchObject({ status: 401, body: { error: 'Wrong name or password' } });
+    expect(await call('POST', '/api/session', { name: 'nobody', password: 'owner-pass-1' })).toMatchObject({ status: 401, body: { error: 'Wrong name or password' } });
+    const signedIn = await call('POST', '/api/session', { name: 'BOSS', password: 'owner-pass-1' });
+    // The answer is the session, as it reads afterwards.
+    const { cookie } = signedIn;
+    expect(signedIn.body).toEqual((await call('GET', '/api/session', undefined, cookie)).body);
+    expect(signedIn.body).toMatchObject({ user: { name: 'boss', role: 'owner' }, setupRequired: false });
     // A cookie with another name in it is not valid.
     expect((await call('GET', '/api/session', undefined, cookie!.replace('.boss.', '.mia.'))).body).toMatchObject({ user: null });
   });
@@ -627,10 +630,10 @@ describe('sessions', () => {
   it('changes the own password and ends the other sessions', async () => {
     const { call, login, cookie } = await setUp();
     const other = await login('boss', 'owner-pass-1');
-    expect(await call('PUT', '/api/account/password', { current: 'wrong-pass-1', next: 'new-pass-123' }, cookie)).toMatchObject({ status: 403 });
-    expect((await call('PUT', '/api/account/password', { current: 'owner-pass-1', next: 'short' }, cookie)).status).toBe(400);
+    expect(await call('PUT', '/api/session/password', { current: 'wrong-pass-1', next: 'new-pass-123' }, cookie)).toMatchObject({ status: 403 });
+    expect((await call('PUT', '/api/session/password', { current: 'owner-pass-1', next: 'short' }, cookie)).status).toBe(400);
 
-    const changed = await call('PUT', '/api/account/password', { current: 'owner-pass-1', next: 'new-pass-123' }, cookie);
+    const changed = await call('PUT', '/api/session/password', { current: 'owner-pass-1', next: 'new-pass-123' }, cookie);
     expect(changed.status).toBe(200);
     expect((await call('GET', '/api/accounts', undefined, other)).status).toBe(401);
     expect((await call('GET', '/api/accounts', undefined, cookie)).status).toBe(401);
@@ -642,7 +645,7 @@ describe('sessions', () => {
   it('refuses a password change for the built-in owner', async () => {
     const { call, login } = manager('env-pass-123');
     const cookie = await login('owner', 'env-pass-123');
-    expect(await call('PUT', '/api/account/password', { current: 'env-pass-123', next: 'new-pass-123' }, cookie)).toMatchObject({
+    expect(await call('PUT', '/api/session/password', { current: 'env-pass-123', next: 'new-pass-123' }, cookie)).toMatchObject({
       status: 409,
       body: { error: 'Your password is UI_PASSWORD in the environment; change it there' },
     });
@@ -660,19 +663,19 @@ describe('sessions', () => {
     const { call, login, cookie, signedIn } = await setUp();
     const other = await login('boss', 'owner-pass-1');
     const someoneElse = await signedIn('mia', 'admin');
-    const out = await call('POST', '/api/logout/all', undefined, cookie);
-    expect(out.status).toBe(200);
+    const out = await call('DELETE', '/api/session/all', undefined, cookie);
+    expect(out).toMatchObject({ status: 200, body: { ok: true } });
     expect(out.setCookie).toMatch(/^dzm_session=;.*Max-Age=0/);
     expect((await call('GET', '/api/metrics', undefined, cookie)).status).toBe(401);
     expect((await call('GET', '/api/metrics', undefined, other)).status).toBe(401);
     expect((await call('GET', '/api/metrics', undefined, someoneElse)).status).toBe(200);
-    expect((await call('POST', '/api/logout/all')).status).toBe(401);
+    expect((await call('DELETE', '/api/session/all')).status).toBe(401);
   });
 
   it('signs out everywhere the built-in owner too', async () => {
     const { call, login } = manager('env-pass-123');
     const cookie = await login('owner', 'env-pass-123');
-    expect((await call('POST', '/api/logout/all', undefined, cookie)).status).toBe(200);
+    expect((await call('DELETE', '/api/session/all', undefined, cookie)).status).toBe(200);
     expect((await call('GET', '/api/session', undefined, cookie)).body).toMatchObject({ user: null });
     expect(await login('owner', 'env-pass-123')).toMatch(/^dzm_session=/);
   });
@@ -682,9 +685,10 @@ describe('users', () => {
   it('are managed by owners, and every change ends the sessions of the user it changes', async () => {
     const { call, cookie, login } = await setUp();
     const added = await call('POST', '/api/users', { name: 'Mia', role: 'moderator', password: 'mia-pass-123' }, cookie);
-    expect(added.body).toEqual([
+    expect(added.body).toEqual({ name: 'mia', role: 'moderator', builtIn: false, createdAt: expect.any(String), lastLogin: null });
+    expect((await call('GET', '/api/users', undefined, cookie)).body).toEqual([
       { name: 'boss', role: 'owner', builtIn: false, createdAt: expect.any(String), lastLogin: null },
-      { name: 'mia', role: 'moderator', builtIn: false, createdAt: expect.any(String), lastLogin: null },
+      added.body,
     ]);
     expect(JSON.stringify(added.body)).not.toContain('scrypt');
     expect((await call('POST', '/api/users', { name: 'MIA', role: 'admin', password: 'mia-pass-123' }, cookie)).status).toBe(409);
@@ -692,23 +696,24 @@ describe('users', () => {
     expect((await call('POST', '/api/users', { name: 'max', role: 'god', password: 'max-pass-123' }, cookie)).status).toBe(400);
 
     let mia = await login('mia', 'mia-pass-123');
-    expect((await call('PUT', '/api/users/mia', { role: 'admin' }, cookie)).body).toContainEqual(expect.objectContaining({ name: 'mia', role: 'admin' }));
+    expect((await call('PATCH', '/api/users/MIA', { role: 'admin' }, cookie)).body).toMatchObject({ name: 'mia', role: 'admin' });
     expect((await call('GET', '/api/metrics', undefined, mia)).status).toBe(401);
 
     mia = await login('mia', 'mia-pass-123');
-    expect((await call('PUT', '/api/users/mia', { password: 'mia-pass-456' }, cookie)).status).toBe(200);
+    expect((await call('PATCH', '/api/users/mia', { password: 'mia-pass-456' }, cookie)).status).toBe(200);
     expect((await call('GET', '/api/metrics', undefined, mia)).status).toBe(401);
     expect(await login('mia', 'mia-pass-123')).toBeUndefined();
 
     mia = await login('mia', 'mia-pass-456');
-    expect((await call('DELETE', '/api/users/mia', undefined, cookie)).body).toHaveLength(1);
+    expect((await call('DELETE', '/api/users/mia', undefined, cookie)).body).toEqual({ ok: true });
+    expect((await call('GET', '/api/users', undefined, cookie)).body).toHaveLength(1);
     expect((await call('GET', '/api/metrics', undefined, mia)).status).toBe(401);
     expect((await call('DELETE', '/api/users/mia', undefined, cookie)).status).toBe(404);
   });
 
   it('never lets an owner demote or remove itself', async () => {
     const { call, cookie } = await setUp();
-    expect(await call('PUT', '/api/users/boss', { role: 'admin' }, cookie)).toMatchObject({ status: 409, body: { error: 'You cannot change your own role' } });
+    expect(await call('PATCH', '/api/users/boss', { role: 'admin' }, cookie)).toMatchObject({ status: 409, body: { error: 'You cannot change your own role' } });
     expect(await call('DELETE', '/api/users/boss', undefined, cookie)).toMatchObject({ status: 409, body: { error: 'You cannot remove yourself' } });
   });
 
@@ -721,8 +726,8 @@ describe('users', () => {
       { name: 'boss', builtIn: false },
     ]);
     const boss = await login('boss', 'owner-pass-1');
-    expect((await call('PUT', '/api/users/owner', { role: 'admin' }, boss)).status).toBe(409);
-    expect((await call('PUT', '/api/users/owner', { password: 'new-pass-123' }, boss)).status).toBe(409);
+    expect((await call('PATCH', '/api/users/owner', { role: 'admin' }, boss)).status).toBe(409);
+    expect((await call('PATCH', '/api/users/owner', { password: 'new-pass-123' }, boss)).status).toBe(409);
     expect((await call('DELETE', '/api/users/owner', undefined, boss)).status).toBe(409);
     expect((await call('POST', '/api/users', { name: 'owner', role: 'admin', password: 'some-pass-123' }, boss)).status).toBe(409);
     // With the built-in owner, the last stored owner can go.
@@ -745,14 +750,47 @@ describe('roles', () => {
       const { statusCode } = await app.inject({ method, url: url.replaceAll(/:\w+/g, 'x') });
       if (statusCode !== 401) reachable.push(`${method} ${url}`);
     }
-    expect(reachable.sort()).toEqual(['GET /api/health', 'GET /api/session', 'HEAD /api/health', 'HEAD /api/session', 'POST /api/login']);
+    expect(reachable.sort()).toEqual(['GET /api/health', 'GET /api/session', 'HEAD /api/health', 'HEAD /api/session', 'POST /api/session']);
+  });
+
+  it('serves every request the UI client can make', async () => {
+    const { app } = manager();
+    const routes = registeredRoutes(app.printRoutes({ commonPrefix: false })).map(
+      ([method, url]) => [method, new RegExp(`^${url.replaceAll('.', '\\.').replaceAll(/:\w+/g, '[^/]+')}$`)] as const,
+    );
+    // The client, loaded by its path: its types belong to the UI's build, not to this one.
+    const { api } = (await import(path.resolve(import.meta.dirname, '../../ui/src/api.ts'))) as { api: Record<string, unknown> };
+    const requests: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      requests.push(`${init?.method ?? 'GET'} ${url}`);
+      return Response.json({});
+    });
+    // One value for every argument: any text, number, object or file the client builds a request from.
+    const anything: unknown = new Proxy(() => {}, { get: (_target, key) => (key === Symbol.toPrimitive || key === 'toJSON' ? () => 'x' : anything) });
+    try {
+      for (const member of Object.values(api)) {
+        const result = typeof member === 'function' ? (member as (...args: unknown[]) => unknown)(anything, anything, anything, anything) : member;
+        // A request answers with a promise; a URL the UI links to is requested by the browser with GET.
+        if (result instanceof Promise) await result;
+        else requests.push(`GET ${String(result)}`);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    expect(requests).toHaveLength(Object.keys(api).length);
+    const unknown = requests.filter((request) => {
+      const [method, url] = request.split(' ') as [string, string];
+      return !routes.some(([routeMethod, pattern]) => routeMethod === method && pattern.test(url.split('?')[0]!));
+    });
+    expect(unknown).toEqual([]);
   });
 
   it('lets each role do what the role table allows, and nothing more', async () => {
     const { call, cookie, signedIn } = await setUp();
     const admin = await signedIn('ann', 'admin');
     const moderator = await signedIn('mona', 'moderator');
-    const as = (who: string, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object) =>
+    const as = (who: string, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, payload?: object) =>
       call(method, url, payload, who).then((response) => response.status);
 
     // Moderators read the Overview and the logs and act on players, nothing else.
@@ -787,7 +825,7 @@ describe('roles', () => {
     expect(await as(admin, 'GET', '/api/crashes/x.md')).toBe(404);
     for (const [method, url] of [
       ['GET', '/api/accounts'],
-      ['PUT', '/api/accounts'],
+      ['PATCH', '/api/accounts'],
       ['GET', '/api/users'],
       ['POST', '/api/users'],
       ['DELETE', '/api/users/mona'],
@@ -809,7 +847,7 @@ describe('roles', () => {
     fs.writeFileSync(path.join(dir, 'server/error_1.log'), 'error\n');
     expect((await call('GET', '/api/logs/live')).status).toBe(401);
     expect((await call('GET', '/api/logs/error_1.log/download')).status).toBe(401);
-    expect((await call('GET', '/api/crashes/x.md/download')).status).toBe(401);
+    expect((await call('GET', '/api/crashes/x.md')).status).toBe(401);
     expect((await call('GET', '/api/logs/error_1.log/download', undefined, cookie)).status).toBe(200);
   });
 });
@@ -840,20 +878,20 @@ describe('audit', () => {
     await call('PUT', '/api/config/content', { revision: revisions.content, content: { ...content, mods } }, cookie);
     await call('PUT', '/api/config/content', { revision: store.load().revisions.content, content: { ...content, mods } }, cookie);
     await call('POST', '/api/rcon', { command: '#login admin-pass-1' }, cookie);
-    await call('PUT', '/api/accounts', { steamApiKey: GOOD_KEY, adminPassword: '' }, cookie);
+    await call('PATCH', '/api/accounts', { steamApiKey: GOOD_KEY, adminPassword: '' }, cookie);
     const hook = await call('POST', '/api/hooks', { name: 'Team', kind: 'discord', url: 'https://hooks.test/api/webhooks/1/token-part', events: [], enabled: true }, cookie);
     const hookId = (hook.body as { id: string }).id;
-    await call('PUT', `/api/hooks/${hookId}`, { name: 'Team', enabled: true }, cookie);
-    await call('PUT', `/api/hooks/${hookId}`, { name: 'Crew' }, cookie);
+    await call('PATCH', `/api/hooks/${hookId}`, { name: 'Team', enabled: true }, cookie);
+    await call('PATCH', `/api/hooks/${hookId}`, { name: 'Crew' }, cookie);
     await call('DELETE', `/api/hooks/${hookId}`, undefined, cookie);
     await call('POST', '/api/updates/apply', undefined, cookie);
     await call('POST', '/api/users', { name: 'Mia', role: 'moderator', password: 'mia-pass-123' }, cookie);
-    await call('PUT', '/api/users/mia', { role: 'moderator', password: 'mia-pass-456' }, cookie);
+    await call('PATCH', '/api/users/mia', { role: 'moderator', password: 'mia-pass-456' }, cookie);
     await call('PUT', '/api/files/content', { path: 'profiles/notes.txt', content: 'x', revision: null }, cookie);
     await call('PUT', '/api/players/whitelist', [{ id: STEAM_ID, note: 'Friend' }], cookie);
     await call('PUT', '/api/players/priority', [STEAM_ID], cookie);
     await call('PUT', '/api/players/priority', [STEAM_ID], cookie);
-    await call('PUT', '/api/account/password', { current: 'owner-pass-1', next: 'new-pass-123' }, cookie);
+    await call('PUT', '/api/session/password', { current: 'owner-pass-1', next: 'new-pass-123' }, cookie);
 
     expect(events).toEqual(
       [
@@ -879,38 +917,38 @@ describe('audit', () => {
 describe('login throttling', () => {
   it('counts parallel attempts and limits each client address on its own', async () => {
     const { call } = await setUp();
-    const attempts = await Promise.all(Array.from({ length: 15 }, () => call('POST', '/api/login', { name: 'boss', password: 'wrong-pass' }, { from: '10.0.0.1' })));
+    const attempts = await Promise.all(Array.from({ length: 15 }, () => call('POST', '/api/session', { name: 'boss', password: 'wrong-pass' }, { from: '10.0.0.1' })));
     expect(attempts.filter((attempt) => attempt.status === 401)).toHaveLength(10);
     expect(attempts.filter((attempt) => attempt.status === 429)).toHaveLength(5);
-    expect((await call('POST', '/api/login', OWNER, { from: '10.0.0.1' })).status).toBe(429);
+    expect((await call('POST', '/api/session', OWNER, { from: '10.0.0.1' })).status).toBe(429);
     // Someone else is not locked out.
-    expect((await call('POST', '/api/login', OWNER, { from: '10.0.0.2' })).status).toBe(200);
+    expect((await call('POST', '/api/session', OWNER, { from: '10.0.0.2' })).status).toBe(200);
   });
 
   it('limits each name on its own, so behind one proxy a name under attack does not lock out the others', async () => {
     const { call, signedIn } = await setUp();
     await signedIn('mia', 'admin');
-    for (let attempt = 0; attempt < 10; attempt++) await call('POST', '/api/login', { name: 'boss', password: 'wrong-pass' }, { from: '10.0.0.1' });
-    expect((await call('POST', '/api/login', OWNER, { from: '10.0.0.1' })).status).toBe(429);
-    expect((await call('POST', '/api/login', { name: 'MIA', password: 'mia-pass-123' }, { from: '10.0.0.1' })).status).toBe(200);
+    for (let attempt = 0; attempt < 10; attempt++) await call('POST', '/api/session', { name: 'boss', password: 'wrong-pass' }, { from: '10.0.0.1' });
+    expect((await call('POST', '/api/session', OWNER, { from: '10.0.0.1' })).status).toBe(429);
+    expect((await call('POST', '/api/session', { name: 'MIA', password: 'mia-pass-123' }, { from: '10.0.0.1' })).status).toBe(200);
   });
 
   // Each wrong password costs a full password hash, a hundred of them take a few seconds.
   it('has a ceiling for all addresses together, and says so in the log once', { timeout: 30_000 }, async () => {
     const { call, logs } = await setUp();
     for (let client = 0; client < 10; client++) {
-      await Promise.all(Array.from({ length: 10 }, () => call('POST', '/api/login', { name: 'boss', password: 'wrong-pass' }, { from: `10.0.1.${client}` })));
+      await Promise.all(Array.from({ length: 10 }, () => call('POST', '/api/session', { name: 'boss', password: 'wrong-pass' }, { from: `10.0.1.${client}` })));
     }
-    expect((await call('POST', '/api/login', OWNER, { from: '10.0.2.1' })).status).toBe(429);
-    expect((await call('POST', '/api/login', OWNER, { from: '10.0.2.2' })).status).toBe(429);
-    expect(logs.history().filter((entry) => entry.text.startsWith('Sign-ins refused for a few minutes'))).toHaveLength(1);
+    expect((await call('POST', '/api/session', OWNER, { from: '10.0.2.1' })).status).toBe(429);
+    expect((await call('POST', '/api/session', OWNER, { from: '10.0.2.2' })).status).toBe(429);
+    expect(logs.retained().filter((entry) => entry.text.startsWith('Sign-ins refused for a few minutes'))).toHaveLength(1);
   });
 });
 
 describe('HTTP hardening', () => {
   it('refuses state-changing requests from other sites, but not non-browser clients', async () => {
     const { call, cookie } = await setUp();
-    const post = (headers: Record<string, string>) => call('POST', '/api/logout', undefined, { cookie, headers });
+    const post = (headers: Record<string, string>) => call('DELETE', '/api/session', undefined, { cookie, headers });
     expect((await post({ 'sec-fetch-site': 'same-site' })).status).toBe(403);
     expect((await post({ 'sec-fetch-site': 'cross-site' })).status).toBe(403);
     expect((await post({ origin: 'https://evil.example', host: 'manager.example' })).status).toBe(403);
@@ -918,7 +956,7 @@ describe('HTTP hardening', () => {
     expect((await post({ 'sec-fetch-site': 'same-origin' })).status).toBe(200);
     expect((await post({})).status).toBe(200);
     // The login too: a foreign page cannot sign the browser in.
-    expect((await call('POST', '/api/login', OWNER, { headers: { 'sec-fetch-site': 'cross-site' } })).status).toBe(403);
+    expect((await call('POST', '/api/session', OWNER, { headers: { 'sec-fetch-site': 'cross-site' } })).status).toBe(403);
     expect((await call('GET', '/api/accounts', undefined, { cookie, headers: { 'sec-fetch-site': 'cross-site' } })).status).toBe(200);
   });
 
@@ -947,12 +985,12 @@ describe('HTTP hardening', () => {
     });
     const failed = await call('GET', '/api/events', undefined, cookie);
     expect(failed).toMatchObject({ status: 500, body: { error: 'Internal error, see the manager log' } });
-    expect(logs.history().some((entry) => entry.text.startsWith('HTTP error in GET /api/events: TypeError: broken inside'))).toBe(true);
+    expect(logs.retained().some((entry) => entry.text.startsWith('HTTP error in GET /api/events: TypeError: broken inside'))).toBe(true);
   });
 
   it('limits request bodies, small where no session is needed', async () => {
     const { call, cookie, store } = await setUp();
-    expect((await call('POST', '/api/login', { name: 'boss', password: 'x'.repeat(20_000) })).status).toBe(413);
+    expect((await call('POST', '/api/session', { name: 'boss', password: 'x'.repeat(20_000) })).status).toBe(413);
     const { instance, revisions } = store.load();
     const large = { revision: revisions.instance, instance: { ...instance, name: 'x'.repeat(2_000_000) } };
     expect((await call('PUT', '/api/config/instance', large, cookie)).status).toBe(413);
@@ -1009,7 +1047,7 @@ describe('hooks', () => {
     expect((await add('http://name.invalid/')).body).toEqual({ error: 'name.invalid cannot be resolved' });
     const created = await add('https://93.184.215.14/hook');
     expect(created.status).toBe(200);
-    expect((await refusing.call('PUT', `/api/hooks/${created.body.id}`, { url: 'http://127.0.0.1/' }, cookie!)).status).toBe(400);
+    expect((await refusing.call('PATCH', `/api/hooks/${created.body.id}`, { url: 'http://127.0.0.1/' }, cookie!)).status).toBe(400);
 
     const allowing = await setUp();
     const local = await allowing.call('POST', '/api/hooks', { name: 'Local', kind: 'webhook', url: 'http://127.0.0.1/', events: [], enabled: true }, allowing.cookie);
@@ -1030,7 +1068,7 @@ describe('hooks', () => {
     expect(created.body).toEqual(view);
 
     // Left-out fields stay as they are.
-    expect((await call('PUT', `/api/hooks/${id}`, { name: 'Renamed', enabled: false }, cookie)).body).toEqual({ ...view, name: 'Renamed', enabled: false });
+    expect((await call('PATCH', `/api/hooks/${id}`, { name: 'Renamed', enabled: false }, cookie)).body).toEqual({ ...view, name: 'Renamed', enabled: false });
     const stored = fs.readFileSync(path.join(dir, 'hooks.json'), 'utf8');
     expect(stored).toContain(HOOK_URL);
     expect(stored).toContain('shh');
@@ -1156,7 +1194,7 @@ describe('config file syntax on save', () => {
     });
     const current = (await call('GET', '/api/files/content?path=profiles/notes.txt', undefined, cookie)).body as { revision: string };
     const saved = await call('PUT', '/api/files/content', { path: 'profiles/notes.txt', content: 'mine', revision: current.revision }, cookie);
-    expect(saved).toMatchObject({ status: 200, body: { ok: true, revision: expect.any(String) } });
+    expect(saved).toMatchObject({ status: 200, body: { revision: expect.any(String) } });
     expect(fs.readFileSync(file, 'utf8')).toBe('mine');
   });
 
@@ -1194,6 +1232,7 @@ describe('crash reports', () => {
 
     const report = await call('GET', `/api/crashes/${name}`, undefined, cookie);
     expect(report.headers['content-type']).toContain('text/markdown');
+    expect(report.headers['content-disposition']).toBe(`attachment; filename="${name}"`);
     const text = String(report.body);
     for (const part of ['- Uptime: 1 h 0 min', '- Exit: signal SIGSEGV', '- Game build: 100', '- Mission: dayzOffline.chernarusplus', 'CF (@cf, 1559212036)', 'line 100\n', 'line 399', 'Access violation', '- DayZServer_x64.mdmp']) {
       expect(text).toContain(part);
@@ -1202,8 +1241,6 @@ describe('crash reports', () => {
     expect(text).not.toContain('an earlier run');
     expect(text).toContain('````text\nAccess violation ```\n````');
 
-    const file = await call('GET', `/api/crashes/${name}/download`, undefined, cookie);
-    expect(file.headers['content-disposition']).toBe(`attachment; filename="${name}"`);
     expect((await call('GET', '/api/crashes/..%2Fsecrets.json', undefined, cookie)).status).toBe(404);
   });
 });
@@ -1271,15 +1308,20 @@ describe('economy', () => {
       vanilla: { references: [], missing: [] },
     });
 
-    expect((await call('POST', '/api/economy/mods/1/files', { path: 'Extras/types.xml' }, cookie)).body).toEqual({ type: 'types' });
-    expect((await call('POST', '/api/economy/mods/1/files', { path: 'Extras/types.xml' }, cookie)).status).toBe(409);
+    // Every change answers with the economy as it is now.
+    const shipped = await call('POST', '/api/economy/files', { modId: '1', path: 'Extras/types.xml' }, cookie);
+    expect(shipped.body.mods[0]).toMatchObject({ files: [expect.objectContaining({ name: 'types.xml', type: 'types' })], shipped: [] });
+    expect((await call('POST', '/api/economy/files', { modId: '1', path: 'Extras/types.xml' }, cookie)).status).toBe(409);
+    expect((await call('POST', '/api/economy/files', { modId: null, path: 'Extras/types.xml' }, cookie)).status).toBe(400);
     expect((await call('POST', '/api/economy/files', { modId: '1', name: 'types.xml', content: TYPES }, cookie)).status).toBe(409);
-    expect((await call('POST', '/api/economy/files', { modId: null, name: 'Cars.xml', content: TYPES }, cookie)).body).toEqual({ type: 'types' });
+    const added = await call('POST', '/api/economy/files', { modId: null, name: 'Cars.xml', content: TYPES }, cookie);
+    expect(added.body.misc).toEqual({ folder: 'misc', files: [expect.objectContaining({ name: 'Cars.xml', type: 'types' })] });
     expect((await call('POST', '/api/economy/files', { folder: 'extra', name: 'Boats.xml', content: TYPES }, cookie)).status).toBe(400);
     expect((await call('POST', '/api/economy/folders/move', { from: 'extra', modId: null }, cookie)).status).toBe(409);
-    expect((await call('DELETE', '/api/economy/files?folder=misc&name=Cars.xml', undefined, cookie)).status).toBe(200);
-    expect((await call('POST', '/api/economy/folders/move', { from: 'extra', modId: null }, cookie)).body).toEqual({ folder: 'misc', count: 1 });
-    expect((await call('POST', '/api/economy/folders/move', { from: 'misc', modId: '1' }, cookie)).body).toEqual({ folder: 'mods/guns', count: 1 });
+    expect((await call('DELETE', '/api/economy/files?folder=misc&name=Cars.xml', undefined, cookie)).body).toEqual({ ok: true });
+    expect((await call('POST', '/api/economy/folders/move', { from: 'extra', modId: null }, cookie)).body).toMatchObject({ unsorted: [], misc: { files: [expect.objectContaining({ name: 'Cars.xml' })] } });
+    const moved = await call('POST', '/api/economy/folders/move', { from: 'misc', modId: '1' }, cookie);
+    expect(moved.body.mods[0].files.map((file: { name: string }) => file.name)).toEqual(['types.xml', 'Cars.xml']);
     expect(fs.existsSync(path.join(mission, 'mods/guns/Cars.xml'))).toBe(true);
     expect((await call('POST', '/api/economy/vanilla', undefined, cookie)).status).toBe(409);
 
@@ -1338,9 +1380,8 @@ describe('server actions', () => {
     await start();
     expect((await call('POST', '/api/restart/plan', { minutes: 0 }, cookie)).status).toBe(400);
 
-    const planned = await call('POST', '/api/restart/plan', { minutes: 5 }, cookie);
-    expect(planned).toMatchObject({ status: 200, body: { restart: { at: expect.any(String), reasons: [{ kind: 'manual' }] } } });
-    expect((await status()).restart).toEqual(planned.body.restart);
+    expect(await call('POST', '/api/restart/plan', { minutes: 5 }, cookie)).toMatchObject({ status: 200, body: { ok: true } });
+    expect((await status()).restart).toEqual({ at: expect.any(String), reasons: [{ kind: 'manual' }] });
     expect((await call('DELETE', '/api/restart/plan', undefined, cookie)).status).toBe(200);
     expect((await status()).restart).toBeNull();
     expect(await call('DELETE', '/api/restart/plan', undefined, cookie)).toMatchObject({ status: 409, body: { error: 'No restart is planned' } });
@@ -1366,7 +1407,8 @@ describe('server actions', () => {
     fs.writeFileSync(path.join(dir, 'backups', invalid), 'not an archive');
     const { name: exported } = (await call('POST', '/api/packages', { label: 'export' }, cookie)).body as ConfigPackage;
 
-    const { restart: plan } = (await call('POST', '/api/restart/plan', { minutes: 5 }, cookie)).body as { restart: Status['restart'] };
+    await call('POST', '/api/restart/plan', { minutes: 5 }, cookie);
+    const { restart: plan } = await status();
     expect(plan).toMatchObject({ reasons: [{ kind: 'manual' }] });
     events.length = 0;
     const refused = async (url: string, payload: object | undefined, status: number, error?: string) => {
@@ -1374,7 +1416,7 @@ describe('server actions', () => {
       expect(answer, url).toMatchObject({ status, body: { error: error === undefined ? expect.any(String) : expect.stringContaining(error) } });
     };
     const restore = `/api/backups/${backup!.name}/restore`;
-    const apply = '/api/packages/staged/apply';
+    const importStaged = '/api/packages/staged/import';
 
     await refused('/api/server/explode', undefined, 400);
     await refused('/api/world/wipe', { scope: 'everything' }, 400);
@@ -1387,10 +1429,10 @@ describe('server actions', () => {
     store.saveContent({ ...content, mission: 'dayzOffline.enoch' });
     await refused(restore, { parts: ['world'] }, 409, 'The world is from the map chernarusplus');
     store.saveContent(content);
-    await refused(apply, { profiles: [], keepWorld: false }, 409, 'No package is staged');
+    await refused(importStaged, { profiles: [], keepWorld: false }, 409, 'No package is staged');
     expect((await call('POST', `/api/packages/${exported}/stage`, undefined, cookie)).status).toBe(200);
-    await refused(apply, undefined, 400);
-    await refused(apply, { profiles: ['profiles/Mod/other.json'], keepWorld: false }, 400, 'not a profiles/ file of this package');
+    await refused(importStaged, undefined, 400);
+    await refused(importStaged, { profiles: ['profiles/Mod/other.json'], keepWorld: false }, 400, 'not a profiles/ file of this package');
 
     // Nothing of all that touched the plan, the game or the history.
     expect((await status()).restart).toEqual(plan);
@@ -1398,7 +1440,7 @@ describe('server actions', () => {
     expect(events).toEqual([]);
 
     // The import that begins drops it.
-    expect((await run(apply, { profiles: [], keepWorld: false })).restart).toBeNull();
+    expect((await run(importStaged, { profiles: [], keepWorld: false })).restart).toBeNull();
     expect(events).toEqual(['imported: Config package "export" from Test Server imported (by boss)']);
   });
 });
@@ -1505,7 +1547,7 @@ describe('world backups', () => {
       ['/api/backups'],
       [`/api/backups/${backup!.name}/restore`, { parts: ['world'] }],
       ['/api/world/wipe', { scope: 'all' }],
-      ['/api/packages/staged/apply', { profiles: [], keepWorld: false }],
+      ['/api/packages/staged/import', { profiles: [], keepWorld: false }],
     ] as const) {
       expect(await call('POST', url, payload, cookie), url).toMatchObject(BUSY);
     }
@@ -1700,7 +1742,7 @@ describe('world backups', () => {
       ['POST', '/api/packages/staged'],
       ['POST', '/api/packages/x.tar.gz/stage'],
       ['GET', '/api/packages/staged/compare'],
-      ['POST', '/api/packages/staged/apply'],
+      ['POST', '/api/packages/staged/import'],
       ['DELETE', '/api/packages/staged'],
     ] as const) {
       expect(await call(method, url, method === 'POST' ? body : undefined, moderator), `${method} ${url}`).toMatchObject({
@@ -1794,14 +1836,14 @@ describe('config packages', () => {
     put(`${mission}/new.xml`, 'only here');
     put('profiles/Mod/config.json', 'mod v2');
     put('profiles/Mod/other.json', 'only here');
-    const apply = (body?: object) => call('POST', '/api/packages/staged/apply', body, cookie);
+    const importStaged = (body?: object) => call('POST', '/api/packages/staged/import', body, cookie);
     events.length = 0;
 
-    expect(await apply({ profiles: [], keepWorld: false })).toMatchObject({ status: 409, body: { error: 'No package is staged' } });
+    expect(await importStaged({ profiles: [], keepWorld: false })).toMatchObject({ status: 409, body: { error: 'No package is staged' } });
     await call('POST', `/api/packages/${name}/stage`, undefined, cookie);
-    expect((await apply()).status).toBe(400);
-    expect((await apply({ profiles: [] })).status).toBe(400);
-    expect(await apply({ profiles: ['profiles/Mod/other.json'], keepWorld: false })).toMatchObject({
+    expect((await importStaged()).status).toBe(400);
+    expect((await importStaged({ profiles: [] })).status).toBe(400);
+    expect(await importStaged({ profiles: ['profiles/Mod/other.json'], keepWorld: false })).toMatchObject({
       status: 400,
       body: { error: 'profiles/Mod/other.json: not a profiles/ file of this package' },
     });
@@ -1809,7 +1851,7 @@ describe('config packages', () => {
     // A refused import keeps the package staged and open to the next request.
     expect((await call('GET', '/api/packages/staged', undefined, cookie)).body).toMatchObject({ preview: { profiles: { changed: ['profiles/Mod/config.json'] } } });
 
-    expect(await run('/api/packages/staged/apply', { profiles: ['profiles/Mod/config.json'], keepWorld: false })).toMatchObject({ state: 'starting', lastError: null });
+    expect(await run('/api/packages/staged/import', { profiles: ['profiles/Mod/config.json'], keepWorld: false })).toMatchObject({ state: 'starting', lastError: null });
     expect(runner.signals).toEqual(['SIGTERM']);
     expect(runner.starts).toHaveLength(2);
     expect(text(`${mission}/init.c`)).toBe('init v1');
@@ -1820,7 +1862,7 @@ describe('config packages', () => {
     expect((await packageList()).map((item) => `${item.manifest!.label} ${item.manifest!.automatic}`).sort()).toEqual(['before-import true', 'export false']);
     expect(events).toEqual(['imported: Config package "export" from Test Server imported (by boss)']);
     expect((await call('GET', '/api/packages/staged', undefined, cookie)).body).toEqual({ preview: null });
-    expect(await apply({ profiles: [], keepWorld: false })).toMatchObject({ status: 409 });
+    expect(await importStaged({ profiles: [], keepWorld: false })).toMatchObject({ status: 409 });
   });
 
   it('imports over a content.yaml that is broken on disk, and over whatever a config page has open', async () => {
@@ -1840,7 +1882,7 @@ describe('config packages', () => {
     expect(staged).toMatchObject({ status: 200, body: { preview: { mission: null, settings: [{ key: 'disableVoN', from: 1, to: exported.content.settings.disableVoN }] } } });
     expect((await call('GET', '/api/packages/staged', undefined, cookie)).body).toEqual(staged.body);
 
-    expect(await run('/api/packages/staged/apply', { profiles: [], keepWorld: false })).toMatchObject({ state: 'stopped', lastError: null });
+    expect(await run('/api/packages/staged/import', { profiles: [], keepWorld: false })).toMatchObject({ state: 'stopped', lastError: null });
     expect(events).toEqual(['imported: Config package "export" from Test Server imported (by boss)']);
     // The file is whole again and holds the package's content; the page that was open saves over nothing.
     const repaired = await config();
@@ -1864,7 +1906,7 @@ describe('config packages', () => {
     await call('POST', `/api/packages/${name}/stage`, undefined, cookie);
     events.length = 0;
 
-    const failed = await run('/api/packages/staged/apply', { profiles: [], keepWorld: false });
+    const failed = await run('/api/packages/staged/import', { profiles: [], keepWorld: false });
     expect(failed).toMatchObject({ state: 'stopped', startedAt: null, lastError: expect.any(String) });
     expect(events).toEqual([`operation-failed: Config package import failed: ${failed.lastError} (by boss)`]);
     expect(runner.starts).toHaveLength(1);

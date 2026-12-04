@@ -6,7 +6,7 @@ import { HttpError } from '../errors.js';
 import { resolveInside, walk } from '../paths.js';
 import { missionPath } from '../server/layout.js';
 import { modTitle } from '../shared/mods.js';
-import type { EconomyFile, EconomyFolder, EconomyFolderMoved, EconomyOverview, ShippedFile, VanillaAdded, VanillaReport } from '../shared/types.js';
+import type { EconomyFile, EconomyFolder, EconomyOverview, ShippedFile, VanillaReport } from '../shared/types.js';
 import { ECONOMY_CORE, ENTRY_TAG, fileKind, parseCeFolders, typesFiles, writeCeFolders, type CeFile, type CeFolder, type FileKind } from './core.js';
 import { mentionedNames, namedBlocks, xmlError } from './xml.js';
 
@@ -32,6 +32,18 @@ const modFolder = (mod: ModRef) => `mods/${mod.name}`;
 interface Current {
   mission: string;
   mods: ModRef[];
+}
+
+/** Where the files of a moved economy folder are now, and how many. */
+interface FolderMoved {
+  folder: string;
+  count: number;
+}
+
+/** The file the missing vanilla types went into, and how many. */
+interface VanillaAdded {
+  file: string;
+  count: number;
 }
 
 /**
@@ -217,7 +229,7 @@ export class Economy {
    * `<ce>` block go away. Nothing is changed when a file of that name is already in the target
    * folder, or when a move fails.
    */
-  moveFolder(from: string, modId: string | null): EconomyFolderMoved {
+  moveFolder(from: string, modId: string | null): FolderMoved {
     const current = this.current();
     const { mission } = current;
     const { folder: to, title } = this.target(current, modId);

@@ -9,7 +9,7 @@ describe('loadEnv', () => {
   it('keeps the manager-only secrets apart from the shared data volume', () => {
     const data = tempDir();
     const env = loadEnv({ DATA_DIR: data, SECRETS_DIR: '/secrets' });
-    expect([env.secretsFile, env.usersFile, env.sessionKeyFile, env.hooksFile]).toEqual(
+    expect([env.accountsFile, env.usersFile, env.sessionKeyFile, env.hooksFile]).toEqual(
       ['secrets.json', 'users.json', 'session-key', 'hooks.json'].map((file) => path.join('/secrets', file)),
     );
     // SteamCMD runs in the manager: the game must not be able to replace it or read its saved login.

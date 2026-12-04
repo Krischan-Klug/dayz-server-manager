@@ -40,7 +40,7 @@ function RolesHelp() {
 /** The users of the manager, for owners. The built-in owner and the own row have no actions. */
 export function Users() {
   const users = useLoad(api.users);
-  const { setData } = users;
+  const { reload } = users;
   const me = useUser();
   const [adding, setAdding] = useState(false);
   const [resetting, setResetting] = useState<User>();
@@ -50,7 +50,7 @@ export function Users() {
 
   const remove = async (user: User) => {
     const confirmed = await confirm({ title: `Delete ${user.name}?`, message: 'The user is signed out at once.', action: 'Delete', danger: true });
-    if (confirmed) await run(async () => setData(await api.deleteUser(user.name)), `${user.name} deleted`);
+    if (confirmed) await run(() => api.deleteUser(user.name).then(reload), `${user.name} deleted`);
   };
 
   return (
@@ -121,9 +121,9 @@ export function Users() {
           </div>
         )}
       </Loaded>
-      {adding && <AddUser onClose={() => setAdding(false)} onSaved={setData} />}
-      {resetting && <ResetPassword user={resetting} onClose={() => setResetting(undefined)} onSaved={setData} />}
-      {changingRole && <ChangeRole user={changingRole} onClose={() => setChangingRole(undefined)} onSaved={setData} />}
+      {adding && <AddUser onClose={() => setAdding(false)} onSaved={reload} />}
+      {resetting && <ResetPassword user={resetting} onClose={() => setResetting(undefined)} onSaved={reload} />}
+      {changingRole && <ChangeRole user={changingRole} onClose={() => setChangingRole(undefined)} onSaved={reload} />}
     </Card>
   );
 }
@@ -164,7 +164,8 @@ function NewPasswordField({ value, onChange }: PasswordFieldProps) {
 
 interface DialogProps {
   onClose: () => void;
-  onSaved: (users: User[]) => void;
+  /** Loads the users again */
+  onSaved: () => Promise<void>;
 }
 
 function AddUser({ onClose, onSaved }: DialogProps) {
@@ -177,7 +178,7 @@ function AddUser({ onClose, onSaved }: DialogProps) {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (valid && (await run(async () => onSaved(await api.createUser({ name: key, role, password })), `${key} added`))) onClose();
+    if (valid && (await run(() => api.createUser({ name: key, role, password }).then(onSaved), `${key} added`))) onClose();
   };
 
   return (
@@ -214,7 +215,7 @@ function ResetPassword({ user, onClose, onSaved }: DialogProps & { user: User })
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (valid && (await run(async () => onSaved(await api.updateUser(user.name, { password })), `Password of ${user.name} reset`))) onClose();
+    if (valid && (await run(() => api.updateUser(user.name, { password }).then(onSaved), `Password of ${user.name} reset`))) onClose();
   };
 
   return (
@@ -239,7 +240,7 @@ function ChangeRole({ user, onClose, onSaved }: DialogProps & { user: User }) {
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (role !== user.role && (await run(async () => onSaved(await api.updateUser(user.name, { role })), `${user.name} is now ${withArticle(role)}`))) {
+    if (role !== user.role && (await run(() => api.updateUser(user.name, { role }).then(onSaved), `${user.name} is now ${withArticle(role)}`))) {
       onClose();
     }
   };

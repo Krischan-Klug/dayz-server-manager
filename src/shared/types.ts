@@ -212,7 +212,7 @@ export interface Player {
 
 export interface LogEntry {
   id: number;
-  time: string;
+  at: string;
   source: LogSource;
   text: string;
 }
@@ -294,11 +294,6 @@ export type RestartReason =
 export interface RestartPlan {
   at: string;
   reasons: RestartReason[];
-}
-
-/** The answer to planning a restart by hand: the plan as it stands now. */
-export interface PlannedRestart {
-  restart: RestartPlan | null;
 }
 
 /** What the game answered to an RCon command. */
@@ -522,7 +517,7 @@ export interface SettingChange {
   to: CfgValue | null;
 }
 
-/** What applying the staged config package would change. */
+/** What importing the staged config package would change. */
 export interface PackagePreview {
   manifest: PackageManifest;
   /** The installed server build, to compare with the package's */
@@ -543,7 +538,8 @@ export interface StagedPackage {
   preview: PackagePreview | null;
 }
 
-export interface ApplyRequest {
+/** What to take over when the staged package is imported. */
+export interface ImportRequest {
   /** The profiles/ files to take over */
   profiles: string[];
   /** On a mission change on the same map: move the storage_* folders to the new mission */
@@ -619,23 +615,6 @@ export interface EconomyOverview {
   /** In the order cfgeconomycore.xml registers them */
   unsorted: EconomyFolder[];
   vanilla: VanillaReport;
-}
-
-/** The answer to adding an economy file: the type it is registered as in cfgeconomycore.xml. */
-export interface EconomyFileAdded {
-  type: string;
-}
-
-/** The answer to moving the files of an economy folder: where they are now and how many. */
-export interface EconomyFolderMoved {
-  folder: string;
-  count: number;
-}
-
-/** The answer to adding the missing vanilla types: the file they went into and how many. */
-export interface VanillaAdded {
-  file: string;
-  count: number;
 }
 
 export interface VanillaReport {

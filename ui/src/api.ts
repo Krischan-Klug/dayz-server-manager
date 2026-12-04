@@ -1,7 +1,6 @@
 import type {
   Accounts,
   AccountsUpdate,
-  ApplyRequest,
   Backup,
   Ban,
   BanRequest,
@@ -10,12 +9,11 @@ import type {
   ConfigPackage,
   ConfigState,
   ContentSave,
-  EconomyFileAdded,
-  EconomyFolderMoved,
   EconomyOverview,
   FileComparison,
   FileSaved,
   FileText,
+  ImportRequest,
   InstanceSave,
   KickRequest,
   KnownPlayer,
@@ -27,7 +25,6 @@ import type {
   Metrics,
   NewUser,
   PasswordChange,
-  PlannedRestart,
   RconAnswer,
   ResolvedMods,
   RestoreRequest,
@@ -43,7 +40,6 @@ import type {
   UpdateState,
   User,
   UserUpdate,
-  VanillaAdded,
   Whitelist,
   WhitelistInput,
   WipeScope,
@@ -71,7 +67,8 @@ export const isStale = (error: unknown) => error instanceof ApiError && error.st
 async function send<T>(method: string, url: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`/api${url}`, { method, ...init });
   const data = (await response.json().catch(() => null)) as (T & { error?: string }) | null;
-  if (response.status === 401 && url !== '/login') window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
+  // A refused sign-in is a wrong password, not an ended session.
+  if (response.status === 401 && !(method === 'POST' && url === '/session')) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
   if (!response.ok) throw new ApiError(response.status, data?.error ?? response.statusText, data);
   return data as T;
 }
@@ -98,21 +95,21 @@ const REACHABLE_MS = 5000;
 export const api = {
   /** Gives up after a few seconds, so a manager that hangs counts as unreachable */
   session: () => send<Session>('GET', '/session', { signal: AbortSignal.timeout(REACHABLE_MS) }),
-  login: (login: LoginRequest) => request('POST', '/login', login),
-  logout: () => request('POST', '/logout'),
+  login: (login: LoginRequest) => request<Session>('POST', '/session', login),
+  logout: () => request('DELETE', '/session'),
   /** Ends every session of the signed-in user */
-  logoutEverywhere: () => request('POST', '/logout/all'),
+  logoutEverywhere: () => request('DELETE', '/session/all'),
   /** Ends the user's other sessions; this browser stays signed in */
-  changePassword: (change: PasswordChange) => request('PUT', '/account/password', change),
+  changePassword: (change: PasswordChange) => request('PUT', '/session/password', change),
 
   users: () => request<User[]>('GET', '/users'),
-  createUser: (user: NewUser) => request<User[]>('POST', '/users', user),
+  createUser: (user: NewUser) => request<User>('POST', '/users', user),
   /** Ends the user's sessions */
-  updateUser: (name: string, update: UserUpdate) => request<User[]>('PUT', `/users/${encodeURIComponent(name)}`, update),
-  deleteUser: (name: string) => request<User[]>('DELETE', `/users/${encodeURIComponent(name)}`),
+  updateUser: (name: string, update: UserUpdate) => request<User>('PATCH', `/users/${encodeURIComponent(name)}`, update),
+  deleteUser: (name: string) => request('DELETE', `/users/${encodeURIComponent(name)}`),
 
   setupInfo: () => request<SetupInfo>('GET', '/setup'),
-  setup: (setup: SetupRequest) => request('POST', '/setup', setup),
+  setup: (setup: SetupRequest) => request<Session>('POST', '/setup', setup),
   /** `code` while `SetupInfo.codeRequired`; a wrong one is refused with 403 */
   verifySteam: (username: string, password: string, code?: string) => request('POST', '/verify/steam', { username, password, code }),
   /** Where the Steam check that runs is, null without one or before its first step */
@@ -120,15 +117,15 @@ export const api = {
   /** `code` while `SetupInfo.codeRequired`; a wrong one is refused with 403 */
   verifyApiKey: (key: string, code?: string) => request('POST', '/verify/api-key', { key, code }),
   accounts: () => request<Accounts>('GET', '/accounts'),
-  updateAccounts: (update: AccountsUpdate) => request<Accounts>('PUT', '/accounts', update),
+  updateAccounts: (update: AccountsUpdate) => request<Accounts>('PATCH', '/accounts', update),
 
   /** Gives up after a few seconds, so a manager that hangs counts as unreachable */
   status: () => send<Status>('GET', '/status', { signal: AbortSignal.timeout(REACHABLE_MS) }),
   action: (action: ServerAction) => request('POST', `/server/${action}`),
-  planRestart: (minutes: number) => request<PlannedRestart>('POST', '/restart/plan', { minutes }),
+  planRestart: (minutes: number) => request('POST', '/restart/plan', { minutes }),
   cancelRestart: () => request('DELETE', '/restart/plan'),
   checkUpdates: () => request<UpdateState>('POST', '/updates/check'),
-  applyUpdates: () => request<UpdateState>('POST', '/updates/apply'),
+  applyUpdates: () => request('POST', '/updates/apply'),
   /** The newest events, of one group or of all */
   events: (limit: number, group?: EventGroup) => request<ServerEvent[]>('GET', `/events?limit=${limit}${group ? `&group=${group}` : ''}`),
   rcon: (command: string) => request<RconAnswer>('POST', '/rcon', { command }),
@@ -164,7 +161,7 @@ export const api = {
   hooks: () => request<Hook[]>('GET', '/hooks'),
   createHook: (input: HookInput) => request<Hook>('POST', '/hooks', input),
   /** Left-out fields stay as they are */
-  updateHook: (id: string, update: HookUpdate) => request<Hook>('PUT', `/hooks/${id}`, update),
+  updateHook: (id: string, update: HookUpdate) => request<Hook>('PATCH', `/hooks/${id}`, update),
   deleteHook: (id: string) => request('DELETE', `/hooks/${id}`),
   testHook: (id: string) => request<Delivery>('POST', `/hooks/${id}/test`),
 
@@ -192,18 +189,19 @@ export const api = {
   economy: () => request<EconomyOverview>('GET', '/economy'),
   /** Into a mod's folder, or into misc for a mod id of null */
   addEconomyFile: (modId: string | null, name: string, content: string) =>
-    request<EconomyFileAdded>('POST', '/economy/files', { modId, name, content }),
-  addShippedFile: (modId: string, path: string) => request<EconomyFileAdded>('POST', `/economy/mods/${modId}/files`, { path }),
+    request<EconomyOverview>('POST', '/economy/files', { modId, name, content }),
+  /** A file of the mod's Workshop download, by its path there */
+  addShippedFile: (modId: string, path: string) => request<EconomyOverview>('POST', '/economy/files', { modId, path }),
   removeEconomyFile: (folder: string, name: string) =>
     request('DELETE', `/economy/files?folder=${encodeURIComponent(folder)}&name=${encodeURIComponent(name)}`),
   /** Into a mod's folder, or into misc for a mod id of null; refused with 409 when a name is taken there */
   moveEconomyFolder: (from: string, modId: string | null) =>
-    request<EconomyFolderMoved>('POST', '/economy/folders/move', { from, modId }),
-  addVanilla: () => request<VanillaAdded>('POST', '/economy/vanilla'),
+    request<EconomyOverview>('POST', '/economy/folders/move', { from, modId }),
+  addVanilla: () => request<EconomyOverview>('POST', '/economy/vanilla'),
   checks: () => request<ConfigCheck>('GET', '/checks'),
   /** A crash report as Markdown */
   crash: (name: string) => text(`/crashes/${name}`),
-  crashUrl: (name: string) => `/api/crashes/${name}/download`,
+  crashUrl: (name: string) => `/api/crashes/${name}`,
 
   packages: () => request<ConfigPackage[]>('GET', '/packages'),
   createPackage: (label?: string) => request<ConfigPackage>('POST', '/packages', { label }),
@@ -213,7 +211,7 @@ export const api = {
   stageUpload: (file: File) => upload<StagedPackage>('/packages/staged', file),
   stagePackage: (name: string) => request<StagedPackage>('POST', `/packages/${name}/stage`),
   compareStaged: (path: string) => request<FileComparison>('GET', `/packages/staged/compare${query(path)}`),
-  applyStaged: (selection: ApplyRequest) => request('POST', '/packages/staged/apply', selection),
+  importStaged: (selection: ImportRequest) => request('POST', '/packages/staged/import', selection),
   discardStaged: () => request('DELETE', '/packages/staged'),
 
   backups: () => request<Backup[]>('GET', '/backups'),

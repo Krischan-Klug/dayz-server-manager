@@ -312,7 +312,7 @@ describe('ServerController', () => {
       updates,
       events,
       crashes,
-      managerLog: () => log.history().filter((entry) => entry.source === 'manager').map((entry) => entry.text),
+      managerLog: () => log.retained().filter((entry) => entry.source === 'manager').map((entry) => entry.text),
       modDir,
       rmMod: () => fs.rmSync(modDir('2'), { recursive: true }),
       /** What SteamCMD does when it downloads a version of a mod: a new file in the place of the one before. */
@@ -535,46 +535,46 @@ describe('ServerController', () => {
 
   it('knows whether the game last ended cleanly: by an exit code, not by a signal, also after a takeover', async () => {
     const { controller, runner } = setup();
-    expect(controller.cleanEnd).toBe(true);
+    expect(controller.cleanStop).toBe(true);
     runner.connect();
     await controller.start();
     await controller.stop();
-    expect(controller.cleanEnd).toBe(true);
+    expect(controller.cleanStop).toBe(true);
 
     // Killed at the end of a stop.
     await controller.start();
     runner.ignored = ['SIGTERM'];
     await controller.stop();
-    expect(controller.cleanEnd).toBe(false);
+    expect(controller.cleanStop).toBe(false);
 
     // Ended on its own with a code, then by a crash signal.
     runner.ignored = [];
     await controller.start();
     runner.exit({ code: 255 });
     await vi.waitFor(() => expect(controller.state).toBe('stopped'));
-    expect(controller.cleanEnd).toBe(true);
+    expect(controller.cleanStop).toBe(true);
     await controller.start();
     runner.exit({ signal: 'SIGSEGV' });
     await vi.waitFor(() => expect(controller.state).toBe('stopped'));
-    expect(controller.cleanEnd).toBe(false);
+    expect(controller.cleanStop).toBe(false);
 
     // A run the server container lost with itself, without an exit: not clean either.
     runner.ignored = [];
     await controller.start();
     await controller.stop();
-    expect(controller.cleanEnd).toBe(true);
+    expect(controller.cleanStop).toBe(true);
     await controller.start();
     runner.disconnect();
     runner.game = undefined;
     runner.connect();
     expect(controller.state).toBe('stopped');
-    expect(controller.cleanEnd).toBe(false);
+    expect(controller.cleanStop).toBe(false);
     await controller.stop();
 
     // A new manager learns it from the runner's last exit.
     const restarted = setup();
     restarted.runner.connect({ exit: { code: null, signal: 'SIGKILL', at: new Date().toISOString(), startedAt: new Date(Date.now() - 1000).toISOString() } });
-    expect(restarted.controller.cleanEnd).toBe(false);
+    expect(restarted.controller.cleanStop).toBe(false);
   });
 
   it('names a run by its start, also when a stop and the next start fall into the same millisecond', async () => {
@@ -713,7 +713,7 @@ describe('ServerController', () => {
 
     // Game output keeps the time it was written, also when it is replayed later.
     runner.listener!.line('Mission read.', '2026-12-01T10:00:00.000Z');
-    expect(log.history().at(-1)).toMatchObject({ source: 'server', text: 'Mission read.', time: '2026-12-01T10:00:00.000Z' });
+    expect(log.retained().at(-1)).toMatchObject({ source: 'server', text: 'Mission read.', at: '2026-12-01T10:00:00.000Z' });
 
     // A crash of the adopted server is reported and restarted like any other.
     runner.exit({ code: 1 });
@@ -885,7 +885,7 @@ describe('ServerController', () => {
     expect(controller.status()).toMatchObject({ state: 'stopped', lastError: 'broken' });
 
     // A stopped server stays stopped, whatever becomes of the work.
-    await controller.whileStopped('Applying config package', async () => {});
+    await controller.whileStopped('Importing config package', async () => {});
     await expect(controller.whileStopped('Creating backup', async () => Promise.reject(new Error('no space')))).rejects.toThrow('no space');
     expect(runner.starts).toHaveLength(2);
     expect(events).toEqual(['started: Server started']);

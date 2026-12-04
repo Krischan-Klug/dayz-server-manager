@@ -30,8 +30,8 @@ export class LogBus {
     this.secrets = secrets;
   }
 
-  /** Adds the lines of `text`. `time` is when they were written, by default now. */
-  push(source: LogSource, text: string, time = new Date().toISOString()): void {
+  /** Adds the lines of `text`. `at` is when they were written, by default now. */
+  push(source: LogSource, text: string, at = new Date().toISOString()): void {
     const ring = this.entries.get(source) ?? [];
     this.entries.set(source, ring);
     const secrets = this.secrets().filter((secret) => secret.length >= MIN_SECRET_LENGTH);
@@ -39,7 +39,7 @@ export class LogBus {
     for (const raw of text.replace(ANSI_COLOR, '').split(/\r?\n|\r/)) {
       if (!raw.trim()) continue;
       const line = secrets.reduce((acc, secret) => acc.replaceAll(secret, '***'), raw);
-      const entry: LogEntry = { id: this.nextId++, time, source, text: line };
+      const entry: LogEntry = { id: this.nextId++, at, source, text: line };
       ring.push(entry);
       if (ring.length > this.capacityPerSource) ring.shift();
       if (source !== 'server') this.print(`[${source}] ${line}`);
@@ -48,7 +48,7 @@ export class LogBus {
   }
 
   /** All retained entries in chronological order. */
-  history(): LogEntry[] {
+  retained(): LogEntry[] {
     return [...this.entries.values()].flat().sort((a, b) => a.id - b.id);
   }
 

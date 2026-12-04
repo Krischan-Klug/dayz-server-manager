@@ -1,16 +1,16 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import type { AccountStore } from '../accounts.js';
 import { actingAs } from '../actor.js';
 import { HttpError } from '../errors.js';
 import type { RecordEvent } from '../events.js';
-import type { SecretStore } from '../secrets.js';
 import type { ServerController } from '../server/controller.js';
 import { messageOf } from '../shared/format.js';
 import type { Accounts, AccountsUpdate, LoginRequest, PasswordChange, Progress, Session, SetupInfo, SetupRequest, SteamCheck } from '../shared/types.js';
 import { steamProgress } from '../steam/progress.js';
 import { steamAccountProblem, type SteamCmd } from '../steam/steamcmd.js';
 import type { Workshop } from '../steam/workshop.js';
-import type { UserStore } from '../users.js';
+import type { Principal, UserStore } from '../users.js';
 import { allow, sessionUser, signedIn } from './access.js';
 import type { Auth } from './auth.js';
 
@@ -19,7 +19,7 @@ interface SessionOptions {
   users: UserStore;
   /** Always mark the session cookie Secure, not only when the proxy reports HTTPS */
   secureCookies: boolean;
-  secrets: SecretStore;
+  accounts: AccountStore;
   steam: Pick<SteamCmd, 'checkLogin' | 'installed'>;
   workshop: Pick<Workshop, 'checkKey'>;
   server: Pick<ServerController, 'installed' | 'markRestartNeeded'>;
@@ -76,7 +76,7 @@ async function verified(check: () => Promise<void>): Promise<void> {
 
 /** Login and logout, the signed-in user's password, the first-run setup and the accounts. */
 export function sessionRoutes(app: FastifyInstance, options: SessionOptions): void {
-  const { auth, users, secrets, steam, workshop, server } = options;
+  const { auth, users, accounts, steam, workshop, server } = options;
   const isSecure = (request: FastifyRequest) => options.secureCookies || request.headers['x-forwarded-proto'] === 'https';
 
   /**
@@ -93,30 +93,35 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
     }
   };
 
-  app.get('/api/session', allow('public'), async (request): Promise<Session> => ({
-    user: request.user && sessionUser(request.user),
-    setupRequired: !secrets.isSetUp,
+  /** The session of `user`, null without one. */
+  const sessionOf = (user: Principal | null): Session => ({
+    user: user && sessionUser(user),
+    setupRequired: !accounts.isSetUp,
     builtInOwner: users.hasBuiltIn,
     version: options.version,
-  }));
+  });
 
-  app.post('/api/login', allow('public', open), async (request, reply) => {
+  app.get('/api/session', allow('public'), async (request): Promise<Session> => sessionOf(request.user));
+
+  /** Signs in: sets the session cookie. */
+  app.post('/api/session', allow('public', open), async (request, reply) => {
     const { name, password } = loginRequest.parse(request.body);
     const user = await auth.authenticate(name, password, request.ip);
     if (!user) throw new HttpError(401, 'Wrong name or password');
-    return reply.header('set-cookie', auth.issue(user, isSecure(request))).send({ user: sessionUser(user) });
+    return reply.header('set-cookie', auth.issue(user, isSecure(request))).send(sessionOf(user));
   });
 
-  app.post('/api/logout', allow('session'), async (request, reply) => reply.header('set-cookie', auth.logout(isSecure(request))).send({ user: null }));
+  /** Signs out of this browser. */
+  app.delete('/api/session', allow('session'), async (request, reply) => reply.header('set-cookie', auth.logout(isSecure(request))).send({ ok: true }));
 
   /** Ends every session of the signed-in user, in every browser, this one included. */
-  app.post('/api/logout/all', allow('session'), async (request, reply) => {
+  app.delete('/api/session/all', allow('session'), async (request, reply) => {
     users.endSessions(signedIn(request).name);
-    return reply.header('set-cookie', auth.logout(isSecure(request))).send({ user: null });
+    return reply.header('set-cookie', auth.logout(isSecure(request))).send({ ok: true });
   });
 
   /** A new password for the signed-in user: every other browser is signed out, this one gets a new session. */
-  app.put('/api/account/password', allow('session'), async (request, reply) => {
+  app.put('/api/session/password', allow('session'), async (request, reply) => {
     const user = signedIn(request);
     const { current, next } = passwordChange.parse(request.body);
     if (user.builtIn) throw new HttpError(409, 'Your password is UI_PASSWORD in the environment; change it there');
@@ -154,14 +159,14 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
   });
 
   /**
-   * Saves everything the wizard asked for and signs the user in. Nothing is installed or started:
+   * Saves everything the wizard asked for and signs the user in, answering the session. Nothing is installed or started:
    * that is the Start button's. Without a built-in owner, the wizard's visitor becomes the first owner.
    */
   app.post('/api/setup', allow('setup', open), async (request, reply) => {
-    if (secrets.isSetUp) throw new HttpError(409, 'The manager is already set up');
-    const { code, owner, ...accounts } = setupRequest.parse(request.body);
+    if (accounts.isSetUp) throw new HttpError(409, 'The manager is already set up');
+    const { code, owner, ...given } = setupRequest.parse(request.body);
     // The in-game admin password is set under Config → Accounts.
-    const values = { ...accounts, adminPassword: '' };
+    const values = { ...given, adminPassword: '' };
     auth.checkSetupCode(code);
     if (!users.hasBuiltIn && !owner) throw new HttpError(400, 'Choose a name and a password for the owner');
     if (Boolean(values.steamUsername) !== Boolean(values.steamPassword)) {
@@ -173,35 +178,35 @@ export function sessionRoutes(app: FastifyInstance, options: SessionOptions): vo
 
     const first = users.hasBuiltIn ? null : await users.prepare({ ...owner!, role: 'owner' });
     // Nothing is awaited from here on: of two setups at the same time, only the first gets through.
-    if (secrets.isSetUp) throw new HttpError(409, 'The manager is already set up');
+    if (accounts.isSetUp) throw new HttpError(409, 'The manager is already set up');
     if (first) users.add(first);
-    secrets.setUp(values);
+    accounts.setUp(values);
     const user = first ? users.find(first.name)! : signedIn(request);
     const done = [
       ...(first ? [`owner ${user.name} added`] : []),
       ...(Object.keys(ACCOUNT_NAMES) as (keyof typeof ACCOUNT_NAMES)[]).flatMap((key) => (values[key] ? [`${ACCOUNT_NAMES[key]} set`] : [])),
     ];
     actingAs(user.name, () => options.record('changed', done.length > 0 ? `Setup done: ${done.join(', ')}` : 'Setup done'));
-    return reply.header('set-cookie', auth.issue(user, isSecure(request))).send({ user: sessionUser(user) });
+    return reply.header('set-cookie', auth.issue(user, isSecure(request))).send(sessionOf(user));
   });
 
   // --- Accounts ------------------------------------------------------------
 
-  app.get('/api/accounts', allow('accounts'), async (): Promise<Accounts> => secrets.summary());
+  app.get('/api/accounts', allow('accounts'), async (): Promise<Accounts> => accounts.summary());
 
   /** Checks what it is given the same way the wizard does, then saves it. */
-  app.put('/api/accounts', allow('accounts'), async (request) => {
+  app.patch('/api/accounts', allow('accounts'), async (request): Promise<Accounts> => {
     const { steam: account, steamApiKey, adminPassword } = accountsUpdate.parse(request.body);
     if (account) await verified(() => checkSteam(account));
     if (steamApiKey) await verified(() => workshop.checkKey(steamApiKey));
 
     // The in-game admin password is written into serverDZ.cfg at the start.
-    const adminChanged = adminPassword !== undefined && adminPassword !== secrets.values.adminPassword;
-    secrets.update({ steamUsername: account?.username, steamPassword: account?.password, steamApiKey, adminPassword });
+    const adminChanged = adminPassword !== undefined && adminPassword !== accounts.values.adminPassword;
+    accounts.update({ steamUsername: account?.username, steamPassword: account?.password, steamApiKey, adminPassword });
     if (adminChanged) server.markRestartNeeded();
     const what = (entry: string, value: string | undefined) => (value === undefined ? [] : [`${entry} ${value ? 'set' : 'removed'}`]);
     const parts = [...what(ACCOUNT_NAMES.steamUsername, account?.username), ...what(ACCOUNT_NAMES.steamApiKey, steamApiKey), ...what(ACCOUNT_NAMES.adminPassword, adminPassword)];
     if (parts.length > 0) options.record('changed', `Accounts changed: ${parts.join(', ')}`);
-    return secrets.summary();
+    return accounts.summary();
   });
 }

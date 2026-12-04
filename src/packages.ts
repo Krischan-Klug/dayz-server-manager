@@ -14,9 +14,9 @@ import { messageOf } from './shared/format.js';
 import { mapOf } from './shared/missions.js';
 import { listChange } from './shared/mods.js';
 import type {
-  ApplyRequest,
   ConfigPackage,
   FileComparison,
+  ImportRequest,
   Origin,
   PackageManifest,
   PackagePreview,
@@ -27,7 +27,7 @@ import { moveWorld } from './world.js';
 /** Only the automatic `before-import` packages are pruned; packages a person made stay until deleted. */
 const KEEP_AUTOMATIC = 30;
 const MANIFEST = 'manifest.json';
-const SETTINGS = 'content.yaml';
+const CONTENT_FILE = 'content.yaml';
 const FILES = 'files';
 const MAX_UPLOAD_BYTES = 512 * 1024 ** 2;
 const MAX_UNPACKED_BYTES = 2 * 1024 ** 3;
@@ -43,7 +43,7 @@ const manifestSchema = z.object({
 
 /** `content.yaml` and below `files/` mission files and profiles/. */
 function allows(entry: string, type: 'file' | 'directory'): boolean {
-  if (entry === SETTINGS) return type === 'file';
+  if (entry === CONTENT_FILE) return type === 'file';
   const parts = entry.split('/');
   const [top, area] = parts;
   if (top !== FILES || (type === 'file' && isNativeCode(entry))) return false;
@@ -54,7 +54,7 @@ function allows(entry: string, type: 'file' | 'directory'): boolean {
 }
 
 /** The content a package carries, once it is unpacked into `dir`. */
-const readSettings = (dir: string) => readContent(path.join(dir, SETTINGS));
+const readPackedContent = (dir: string) => readContent(path.join(dir, CONTENT_FILE));
 
 function settingChanges(current: Record<string, SettingChange['to']>, next: Record<string, SettingChange['to']>): SettingChange[] {
   return [...new Set([...Object.keys(current), ...Object.keys(next)])]
@@ -84,8 +84,8 @@ interface PackagesOptions {
  * files/…         laid out like the server folder: the mission folder and profiles/, without runtime data
  * ```
  *
- * The same format serves as export, as import and as the local history. Bringing a package in is
- * always two steps: stage it to see what would change, then apply or discard it.
+ * The same format serves as export, as import and as the package list. Bringing a package in is
+ * always two steps: stage it to see what would change, then import or discard it.
  */
 export class Packages extends ArchiveDir<PackageManifest> {
   /** Staging or importing in progress: the staged package must not change meanwhile */
@@ -112,9 +112,9 @@ export class Packages extends ArchiveDir<PackageManifest> {
         ...this.options.origin(),
       };
       fs.writeFileSync(path.join(work, MANIFEST), JSON.stringify(manifest, null, 2));
-      writeContent(path.join(work, SETTINGS), this.options.store.load().content);
+      writeContent(path.join(work, CONTENT_FILE), this.options.store.load().content);
       this.options.files.copyInto(path.join(work, FILES));
-      const entries = [MANIFEST, SETTINGS, FILES].filter((entry) => fs.existsSync(path.join(work, entry)));
+      const entries = [MANIFEST, CONTENT_FILE, FILES].filter((entry) => fs.existsSync(path.join(work, entry)));
       const created = await this.addArchive(label, (file) => tar('-czf', file, ['-C', work, ...entries]));
       await this.pruneArchives(KEEP_AUTOMATIC, (archive) => archive.manifest?.automatic === true);
       return created;
@@ -123,7 +123,7 @@ export class Packages extends ArchiveDir<PackageManifest> {
     }
   }
 
-  /** Unpacks a package next to the content, after checking every entry, and reports what applying it would change. */
+  /** Unpacks a package next to the content, after checking every entry, and reports what importing it would change. */
   async stage(archiveFile: string): Promise<PackagePreview> {
     this.ensureIdle();
     this.busy = 'staging';
@@ -132,11 +132,11 @@ export class Packages extends ArchiveDir<PackageManifest> {
       try {
         const { manifest, entries } = await this.validate(archiveFile);
         if (!manifest) throw new Error(`${MANIFEST} is missing`);
-        if (!entries.includes(SETTINGS)) throw new Error(`${SETTINGS} is missing`);
+        if (!entries.includes(CONTENT_FILE)) throw new Error(`${CONTENT_FILE} is missing`);
         fs.mkdirSync(this.options.stagingDir, { recursive: true });
         await extract(archiveFile, this.options.stagingDir);
         // Refused here unless it reads like the live file, which is held to what a save accepts.
-        readSettings(this.options.stagingDir);
+        readPackedContent(this.options.stagingDir);
       } catch (error) {
         this.clear();
         throw new HttpError(400, `Not a valid config package: ${messageOf(error)}`);
@@ -161,14 +161,14 @@ export class Packages extends ArchiveDir<PackageManifest> {
   }
 
   /**
-   * What applying the staged package would change, or null when nothing is staged. The settings
-   * are compared with what the manager runs with: the last valid version while the live
+   * What importing the staged package would change, or null when nothing is staged. The content
+   * is compared with what the manager runs with: the last valid version while the live
    * content.yaml is invalid, which an import repairs.
    */
   preview(): PackagePreview | null {
     const { stagingDir, store, files, origin } = this.options;
     if (!this.staged()) return null;
-    const [current, next] = [store.load().content, readSettings(stagingDir)];
+    const [current, next] = [store.load().content, readPackedContent(stagingDir)];
     return {
       manifest: manifestSchema.parse(JSON.parse(fs.readFileSync(path.join(stagingDir, MANIFEST), 'utf8'))),
       installedBuild: origin().gameBuild,
@@ -189,9 +189,9 @@ export class Packages extends ArchiveDir<PackageManifest> {
 
   /**
    * Checks an import before anything happens: a package is staged, at rest, and offers every
-   * chosen profiles/ file. Answers with what applying it changes.
+   * chosen profiles/ file. Answers with what importing it changes.
    */
-  check({ profiles }: ApplyRequest): PackagePreview {
+  check({ profiles }: ImportRequest): PackagePreview {
     this.ensureIdle();
     const preview = this.preview();
     if (!preview) throw new HttpError(409, 'No package is staged');
@@ -203,20 +203,20 @@ export class Packages extends ArchiveDir<PackageManifest> {
 
   /**
    * Takes over the staged package as one operation: the game is stopped when it runs, the current
-   * configuration is saved to the history, the package applied and the game started again. Mission
-   * files and settings are taken as a whole, of profiles/ only the chosen files. The content
+   * configuration is saved to the package list, the package taken over and the game started again.
+   * Mission files and content are taken as a whole, of profiles/ only the chosen files. The content
    * replaces the live one whatever anyone has open. Until it is done, the staged package cannot be
-   * replaced or discarded, so what is applied is what this preview showed.
+   * replaced or discarded, so what is imported is what this preview showed.
    */
-  async apply(selection: ApplyRequest, server: Downtime): Promise<void> {
+  async import(selection: ImportRequest, server: Downtime): Promise<void> {
     const preview = this.check(selection);
     this.busy = 'importing';
     try {
-      await server.whileStopped('Applying config package', async (changing) => {
+      await server.whileStopped('Importing config package', async (changing) => {
         const { stagingDir, store, serverDir, files } = this.options;
         try {
           await this.save('before-import', true);
-          const content = readSettings(stagingDir);
+          const content = readPackedContent(stagingDir);
           changing();
           files.restore(path.join(stagingDir, FILES), content.mission, selection.profiles);
           store.saveContent(content);
@@ -249,7 +249,7 @@ export class Packages extends ArchiveDir<PackageManifest> {
   }
 
   private staged(): boolean {
-    return fs.existsSync(path.join(this.options.stagingDir, SETTINGS));
+    return fs.existsSync(path.join(this.options.stagingDir, CONTENT_FILE));
   }
 
   private clear(): void {

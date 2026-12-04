@@ -6,8 +6,8 @@ import { reasonText } from '../shared/restart.js';
 import { STATE_LABELS, type EventData, type RestartPlan, type ServerState } from '../shared/types.js';
 import type { StoredHook } from './store.js';
 
-/** Something to send: an event, or the test the UI asks for. */
-export interface HookSignal {
+/** What a hook sends: an event of the history, a signal, or the test the UI asks for. */
+export interface HookEvent {
   type: HookEventType | 'test';
   text: string;
   at: string;
@@ -48,7 +48,7 @@ const STATE_SEVERITY: Record<ServerState, Severity> = {
 /** Discord's limits: title 256, description 4096, field value 1024 characters. */
 const cut = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit - 1)}…` : text);
 
-const infoOf = (type: HookSignal['type']) => (type === 'test' ? { label: 'Test', severity: 'neutral' as const } : EVENT_INFO[type]);
+const infoOf = (type: HookEvent['type']) => (type === 'test' ? { label: 'Test', severity: 'neutral' as const } : EVENT_INFO[type]);
 
 /**
  * The headers that sign a webhook request: the time it was made in unix seconds, and
@@ -64,18 +64,18 @@ function signed(body: string, secret: string, at: string): Record<string, string
 }
 
 /** A Discord message with one embed, naming the user who caused the event; it never pings anyone. */
-function discordMessage(signal: HookSignal, instance: string): object {
-  const { label, severity } = infoOf(signal.type);
-  const { by } = signal.data;
+function discordMessage(event: HookEvent, instance: string): object {
+  const { label, severity } = infoOf(event.type);
+  const { by } = event.data;
   return {
     embeds: [
       {
         title: cut(label, 256),
-        description: cut(signal.text, 4096),
+        description: cut(event.text, 4096),
         ...(typeof by === 'string' && { fields: [{ name: 'By', value: cut(by, 1024), inline: true }] }),
         color: COLOURS[severity],
         footer: { text: cut(instance, 2048) },
-        timestamp: signal.at,
+        timestamp: event.at,
       },
     ],
     allowed_mentions: { parse: [] },
@@ -83,23 +83,23 @@ function discordMessage(signal: HookSignal, instance: string): object {
 }
 
 /** The JSON a plain webhook receives. */
-const webhookPayload = (signal: HookSignal, instance: string) => ({
-  event: signal.type,
-  text: signal.text,
-  at: signal.at,
+const webhookPayload = (event: HookEvent, instance: string) => ({
+  event: event.type,
+  text: event.text,
+  at: event.at,
   instance,
-  data: signal.data,
+  data: event.data,
 });
 
 function request(method: Outgoing['method'], url: string, body: string, headers: Record<string, string> = {}): Outgoing {
   return { method, url, body, headers: { 'content-type': 'application/json', 'user-agent': 'dayz-server-manager', ...headers } };
 }
 
-/** The request that delivers a signal through a hook. */
-export function eventRequest(hook: StoredHook, signal: HookSignal, instance: string): Outgoing {
-  if (hook.kind === 'discord') return request('POST', hook.url, JSON.stringify(discordMessage(signal, instance)));
-  const body = JSON.stringify(webhookPayload(signal, instance));
-  return request('POST', hook.url, body, hook.secret ? signed(body, hook.secret, signal.at) : {});
+/** The request that delivers an event through a hook. */
+export function eventRequest(hook: StoredHook, event: HookEvent, instance: string): Outgoing {
+  if (hook.kind === 'discord') return request('POST', hook.url, JSON.stringify(discordMessage(event, instance)));
+  const body = JSON.stringify(webhookPayload(event, instance));
+  return request('POST', hook.url, body, hook.secret ? signed(body, hook.secret, event.at) : {});
 }
 
 /** The live status as an embed, without its time: equal embeds need no edit. */

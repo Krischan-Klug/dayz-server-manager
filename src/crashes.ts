@@ -69,10 +69,7 @@ export class CrashReports {
     return NAME.test(name) && fs.existsSync(path.join(this.options.dir, name));
   }
 
-  read(name: string): string {
-    return fs.readFileSync(this.fileOf(name), 'utf8');
-  }
-
+  /** The file of a kept report; 404 for any other name. */
   fileOf(name: string): string {
     if (!this.has(name)) throw new HttpError(404, 'Crash report not found');
     return path.join(this.options.dir, name);

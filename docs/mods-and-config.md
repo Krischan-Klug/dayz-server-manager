@@ -32,8 +32,8 @@ Without a key, add required mods by hand.
 
 - **Mission**: a folder inside `mpmissions/`.
 - **serverDZ.cfg**: the entries as text, one `key = value;` per line. The manager writes
-  `hostname`, `password`, `passwordAdmin`, `maxPlayers`, `steamQueryPort` and the mission from
-  other settings, so these cannot be set here. Comments, an entry set twice (also in different
+  `hostname`, `password`, `passwordAdmin`, `maxPlayers`, `steamQueryPort` and the mission itself,
+  from the instance settings, the accounts and the Mission field, so these cannot be set here. Comments, an entry set twice (also in different
   case) and line breaks in a value are refused; so is a mod listed twice or two mods with the same
   folder name. A `content.yaml` edited by hand or brought by a config package is held to the same
   rules when it is read. The logging entries also have switches, see [Logging](server.md#logging).
@@ -47,10 +47,10 @@ Without a key, add required mods by hand.
   Config pages name the problem until the file is fixed, and a save based on the version they
   showed before is refused. Importing a [config package](backups-and-config-packages.md#import)
   replaces an invalid `content.yaml` with the package's. A manager that starts while a file is
-  invalid has no valid version to go on with: it answers with the problem instead of the settings
+  invalid has no valid version to go on with: it answers with the problem instead of the config
   until the file is fixed by hand.
 - Name, max players, join password and **Start automatically** (start the installed server when the
-  manager comes up and finds it stopped) belong to the instance, not the content, see
+  manager comes up and finds it stopped) are instance settings, not content, see
   [Architecture](architecture.md#instance-and-content).
 
 ## Config files

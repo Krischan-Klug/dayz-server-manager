@@ -3,7 +3,7 @@ import type { LogSource } from '../../../../src/shared/types';
 import { trimPerSource, type LogLine } from './liveLog';
 
 let id = 0;
-const line = (source: LogSource): LogLine => ({ id: ++id, time: '', clock: '', source, text: `${source} ${id}` });
+const line = (source: LogSource): LogLine => ({ id: ++id, at: '', clock: '', source, text: `${source} ${id}` });
 
 describe('trimPerSource', () => {
   it('keeps the newest entries of each source, in their order', () => {

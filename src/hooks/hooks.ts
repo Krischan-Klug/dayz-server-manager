@@ -3,7 +3,7 @@ import { messageOf } from '../shared/format.js';
 import type { Delivery, Hook, HookEventType, HookInput, HookUpdate } from '../shared/hooks.js';
 import type { EventData } from '../shared/types.js';
 import type { Fetch } from '../steam/workshop.js';
-import { createStatus, editStatus, eventRequest, statusEmbed, TEST_TEXT, type HookSignal, type Outgoing, type ServerSnapshot } from './format.js';
+import { createStatus, editStatus, eventRequest, statusEmbed, TEST_TEXT, type HookEvent, type Outgoing, type ServerSnapshot } from './format.js';
 import { HookQueue, type Sent } from './queue.js';
 import type { HookStore, StoredHook } from './store.js';
 
@@ -89,15 +89,15 @@ export class Hooks {
     } catch (error) {
       return this.options.log(`Hooks not sent for "${text}": ${messageOf(error)}`);
     }
-    const signal: HookSignal = { type, text, at: this.now().toISOString(), data };
-    for (const hook of hooks) void this.send(hook, eventRequest(hook, signal, instance));
+    const event: HookEvent = { type, text, at: this.now().toISOString(), data };
+    for (const hook of hooks) void this.send(hook, eventRequest(hook, event, instance));
   }
 
   /** Sends a test through the hook, enabled or not, and answers with the outcome. */
   async test(id: string): Promise<Delivery> {
     const hook = this.options.store.get(id);
-    const signal: HookSignal = { type: 'test', text: TEST_TEXT, at: this.now().toISOString(), data: {} };
-    const { ok, detail } = await this.send(hook, eventRequest(hook, signal, this.options.instance()));
+    const event: HookEvent = { type: 'test', text: TEST_TEXT, at: this.now().toISOString(), data: {} };
+    const { ok, detail } = await this.send(hook, eventRequest(hook, event, this.options.instance()));
     return { at: this.now().toISOString(), ok, detail };
   }
 

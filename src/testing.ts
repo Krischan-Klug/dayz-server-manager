@@ -82,7 +82,7 @@ export class StoppedGame implements Downtime {
 
   /** `onChanging` runs when a task declares its first change, for a look at what is on disk by then. */
   constructor(
-    readonly cleanEnd = true,
+    readonly cleanStop = true,
     private readonly onChanging: () => void = () => {},
   ) {}
 

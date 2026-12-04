@@ -49,18 +49,18 @@ and their scripts, can neither read nor change them:
 
 | Path | Contents |
 | --- | --- |
-| `/secrets/secrets.json` | Steam account, Steam Web API key, in-game admin password. Its existence means the setup is done. |
+| `/secrets/secrets.json` | The accounts: Steam account, Steam Web API key, in-game admin password. Its existence means the setup is done. |
 | `/secrets/users.json` | Users: name, role, scrypt hash with its parameters, created, last sign-in, session id. For the built-in owner only the last two. |
 | `/secrets/session-key` | Signs the session cookies. |
 | `/secrets/hooks.json` | The [hooks](hooks.md), here because their URLs carry tokens. |
 | `/steam/steamcmd/`, `/steam/home/` | SteamCMD, installed on first use, and its home folder with the saved Steam login. |
-| `instance.yaml` | Settings of this installation, see [below](#instanceyaml). |
+| `instance.yaml` | The instance settings, see [below](#instanceyaml). |
 | `content/content.yaml` | Mission, mods, server mods, `serverDZ.cfg` entries. |
 | `events.jsonl` | Event history, the newest 2000 events. |
 | `metrics.jsonl` | One sample a minute of players, CPU and memory, seven days. |
 | `players.json` | [Known players](players.md#known-players). |
 | `crashes/` | [Crash reports](server.md#crash-reports), the newest 10. |
-| `packages/` | Config packages: the history and the exports. |
+| `packages/` | The package list: config packages created, exported and saved before an import. |
 | `backups/` | World backups. |
 | `server/` | The DayZ server with Workshop downloads, `mpmissions/` and `profiles/`. |
 | `home/` | The game's home folder. |
@@ -95,9 +95,9 @@ The history is therefore a record of what happened, not proof against a compromi
 
 ### Instance and content
 
-The settings are split on purpose:
+What the server is and how this installation runs it are split on purpose:
 
-- **Instance** (`instance.yaml`, `/secrets`): what differs between a test and a production server,
+- **Instance** (`instance.yaml` with the instance settings, `/secrets`): what differs between a test and a production server,
   such as name, passwords and restart times. It never leaves the instance.
 - **Content** (`content/`): what the server is: mission, mods and `serverDZ.cfg` entries. Config
   packages carry it, together with the mission folder and the `profiles/` config files, to another

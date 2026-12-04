@@ -4,7 +4,7 @@ import path from 'node:path';
 import { tempName } from './atomic.js';
 import { MIN_PASSWORD_LENGTH } from './shared/roles.js';
 
-/** Secrets from the environment and those shared with the runner. The accounts live in the SecretStore. */
+/** Secrets from the environment and those shared with the runner. Those of the accounts live in the AccountStore. */
 interface EnvSecrets {
   rconPassword: string;
   /** UI_PASSWORD, the password of the built-in owner; empty when there is none */
@@ -50,8 +50,8 @@ interface Env {
   playersFile: string;
   /** Samples of the server's load, JSON lines */
   metricsFile: string;
-  /** Accounts: Steam, Steam Web API key, admin password. In the manager-only volume. */
-  secretsFile: string;
+  /** `secrets.json`, the accounts: Steam, Steam Web API key, admin password. In the manager-only volume. */
+  accountsFile: string;
   /** The manager's users with their password hashes. In the manager-only volume. */
   usersFile: string;
   /** Signing secret of the session cookies. In the manager-only volume. */
@@ -77,10 +77,6 @@ function parsePorts(range: string, queryPort: string): Ports {
   return { game, query, rcon: last + 1 };
 }
 
-/**
- * BattlEye silently ignores RCon logins with a password longer than 32 characters, the password
- * goes over the wire as ASCII, and beserver_x64.cfg ends a value at a space.
- */
 /** UI_PASSWORD signs in an owner, so it needs at least the length of every user's password. */
 function checkUiPassword(password: string): string {
   if (password && password.length < MIN_PASSWORD_LENGTH) {
@@ -89,6 +85,10 @@ function checkUiPassword(password: string): string {
   return password;
 }
 
+/**
+ * BattlEye silently ignores RCon logins with a password longer than 32 characters, the password
+ * goes over the wire as ASCII, and beserver_x64.cfg ends a value at a space.
+ */
 function checkRconPassword(password: string, source: string): string {
   if (!/^[\x21-\x7e]{1,32}$/.test(password)) {
     throw new Error(`${source} must be 1 to 32 ASCII characters without spaces: BattlEye ignores longer passwords and cannot use others`);
@@ -155,7 +155,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     eventsFile: path.join(dataDir, 'events.jsonl'),
     playersFile: path.join(dataDir, 'players.json'),
     metricsFile: path.join(dataDir, 'metrics.jsonl'),
-    secretsFile: path.join(secretsDir, 'secrets.json'),
+    accountsFile: path.join(secretsDir, 'secrets.json'),
     usersFile: path.join(secretsDir, 'users.json'),
     sessionKeyFile: path.join(secretsDir, 'session-key'),
     hooksFile: path.join(secretsDir, 'hooks.json'),

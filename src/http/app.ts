@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { z, ZodError } from 'zod';
+import type { AccountStore } from '../accounts.js';
 import type { Backups } from '../backups.js';
 import { syntaxError } from '../checks/syntax.js';
 import type { ConfigFiles } from '../config/files.js';
@@ -19,7 +20,6 @@ import type { LogBus } from '../logs.js';
 import type { Maintenance } from '../maintenance/maintenance.js';
 import type { Metrics } from '../metrics.js';
 import type { Packages } from '../packages.js';
-import type { SecretStore } from '../secrets.js';
 import type { ServerController } from '../server/controller.js';
 import { EVENT_GROUPS, EVENT_HISTORY } from '../shared/events.js';
 import { messageOf, plural } from '../shared/format.js';
@@ -28,29 +28,26 @@ import {
   BACKUP_PARTS,
   METRIC_RANGES,
   WIPE_SCOPES,
-  type ApplyRequest,
   type Backup,
   type ConfigCheck,
   type ConfigPackage,
   type ConfigState,
-  type EconomyFileAdded,
-  type EconomyFolderMoved,
+  type EconomyOverview,
   type FileComparison,
   type FileSaved,
   type FileText,
+  type ImportRequest,
   type LogChunk,
   type LogEntry,
   type LogFile,
   type LogSearch,
   type Metrics as MetricsView,
-  type PlannedRestart,
   type RconAnswer,
   type ResolvedMods,
   type RestoreRequest,
   type ServerAction,
   type StagedPackage,
   type Status,
-  type VanillaAdded,
 } from '../shared/types.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 import type { Workshop } from '../steam/workshop.js';
@@ -73,7 +70,7 @@ interface AppOptions {
   trustProxy: boolean | number | string;
   /** COOKIE_SECURE, see docs/deploying.md */
   secureCookies: boolean;
-  secrets: SecretStore;
+  accounts: AccountStore;
   store: ConfigStore;
   files: ConfigFiles;
   economy: Economy;
@@ -106,7 +103,7 @@ const pathQuery = z.object({ path: z.string().min(1) });
 const text = z.string().trim().min(1).max(500);
 /** The config revision a save is based on */
 const revisionField = z.string().min(1);
-const applyRequest = z.object({ profiles: z.array(z.string()), keepWorld: z.boolean() }) satisfies z.ZodType<ApplyRequest>;
+const importRequest = z.object({ profiles: z.array(z.string()), keepWorld: z.boolean() }) satisfies z.ZodType<ImportRequest>;
 const restoreRequest = z.object({ parts: z.array(z.enum(BACKUP_PARTS)).min(1) }) satisfies z.ZodType<RestoreRequest>;
 
 /** Instance settings a start writes into serverDZ.cfg or the launch arguments. */
@@ -131,7 +128,7 @@ function uploaded(request: FastifyRequest): Readable {
 }
 
 export function buildApp(options: AppOptions): FastifyInstance {
-  const { store, files, economy, packages, controller, maintenance, workshop, events, backups, crashes, log, logFiles, metrics, trustProxy, users, secrets } =
+  const { store, files, economy, packages, controller, maintenance, workshop, events, backups, crashes, log, logFiles, metrics, trustProxy, users, accounts } =
     options;
   const { record } = events;
   const app = Fastify({
@@ -182,7 +179,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
     auth: options.auth,
     users,
     secureCookies: options.secureCookies,
-    secrets,
+    accounts,
     steam: options.steam,
     workshop,
     server: controller,
@@ -205,11 +202,11 @@ export function buildApp(options: AppOptions): FastifyInstance {
     return detached(reply, maintenance.act(action));
   });
 
-  app.post('/api/restart/plan', allow('server'), async (request): Promise<PlannedRestart> => {
+  app.post('/api/restart/plan', allow('server'), async (request) => {
     const { minutes } = z.object({ minutes: z.number().int().min(RESTART_PLAN_MINUTES.min).max(RESTART_PLAN_MINUTES.max) }).parse(request.body);
-    const restart = maintenance.planManual(minutes);
+    maintenance.planManual(minutes);
     record('changed', `Restart planned in ${plural(minutes, 'minute')}`);
-    return { restart };
+    return { ok: true };
   });
 
   app.delete('/api/restart/plan', allow('server'), async () => {
@@ -221,9 +218,9 @@ export function buildApp(options: AppOptions): FastifyInstance {
   app.post('/api/updates/check', allow('server'), async () => maintenance.checkUpdates());
 
   app.post('/api/updates/apply', allow('server'), async () => {
-    const updates = maintenance.applyUpdates();
+    maintenance.applyUpdates();
     record('changed', 'Restart planned for the available updates');
-    return updates;
+    return { ok: true };
   });
 
   app.get('/api/events', allow('view'), async (request) => {
@@ -262,7 +259,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
       'x-accel-buffering': 'no',
     });
     const send = (entry: LogEntry) => response.write(`data: ${JSON.stringify(entry)}\n\n`);
-    log.history().forEach(send);
+    log.retained().forEach(send);
     const unsubscribe = log.subscribe(send);
     const heartbeat = setInterval(() => response.write(': ping\n\n'), SSE_HEARTBEAT_MS);
     request.raw.on('close', () => {
@@ -341,7 +338,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
    * changed on the server meanwhile is refused with `stale`. XML and JSON that is not well-formed
    * is refused with the problem, unless `force` saves it anyway.
    */
-  app.put('/api/files/content', allow('config', FILE_BODY), async (request): Promise<FileSaved & { ok: true }> => {
+  app.put('/api/files/content', allow('config', FILE_BODY), async (request): Promise<FileSaved> => {
     const { path: file, content, revision, force } = z
       .object({ path: z.string().min(1), content: z.string(), revision: z.string().min(1).nullable(), force: z.boolean().default(false) })
       .parse(request.body);
@@ -353,7 +350,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
     const saved = files.write(file, content, revision);
     restartNeeded();
     record('changed', `File ${revision === null ? 'created' : 'saved'}: ${file}`);
-    return { ok: true, revision: saved };
+    return { revision: saved };
   });
 
   app.delete('/api/files', allow('config'), async (request) => {
@@ -369,25 +366,26 @@ export function buildApp(options: AppOptions): FastifyInstance {
   const economyFile = z.object({ folder: z.string().min(1), name: z.string().min(1) });
   /** Where files go: a mod of the mod list by its id, or misc for null */
   const economyTarget = z.object({ modId: z.string().min(1).nullable() });
+  /** A new file with its content, or a file of the mod's Workshop download by its path there */
+  const economyFileInput = z.union([
+    economyTarget.extend({ name: z.string().min(1), content: z.string() }).strict(),
+    z.object({ modId: z.string().min(1), path: z.string().min(1) }).strict(),
+  ]);
 
-  app.get('/api/economy', allow('config'), async () => economy.overview());
+  app.get('/api/economy', allow('config'), async (): Promise<EconomyOverview> => economy.overview());
 
-  app.post('/api/economy/files', allow('config', FILE_BODY), async (request): Promise<EconomyFileAdded> => {
-    const { modId, name, content } = economyTarget.extend({ name: z.string().min(1), content: z.string() }).parse(request.body);
-    const { type, folder } = economy.addFile(modId, name, content);
+  /** Adds and registers a file in a mod's folder or in misc, or one from a mod's Workshop download. */
+  app.post('/api/economy/files', allow('config', FILE_BODY), async (request): Promise<EconomyOverview> => {
+    const input = economyFileInput.parse(request.body);
+    if ('path' in input) {
+      const { title } = economy.addShipped(input.modId, input.path);
+      record('changed', `Economy file added from ${title}: ${path.posix.basename(input.path)}`);
+    } else {
+      const { folder } = economy.addFile(input.modId, input.name, input.content);
+      record('changed', `Economy file added: ${folder}/${input.name}`);
+    }
     restartNeeded();
-    record('changed', `Economy file added: ${folder}/${name}`);
-    return { type };
-  });
-
-  /** Adds a file from a mod's Workshop download. */
-  app.post('/api/economy/mods/:id/files', allow('config'), async (request): Promise<EconomyFileAdded> => {
-    const { id } = z.object({ id: z.string() }).parse(request.params);
-    const { path: file } = pathQuery.parse(request.body);
-    const { type, title } = economy.addShipped(id, file);
-    restartNeeded();
-    record('changed', `Economy file added from ${title}: ${path.posix.basename(file)}`);
-    return { type };
+    return economy.overview();
   });
 
   app.delete('/api/economy/files', allow('config'), async (request) => {
@@ -399,30 +397,27 @@ export function buildApp(options: AppOptions): FastifyInstance {
   });
 
   /** Moves all files of a folder into a mod's folder or into misc. */
-  app.post('/api/economy/folders/move', allow('config'), async (request): Promise<EconomyFolderMoved> => {
+  app.post('/api/economy/folders/move', allow('config'), async (request): Promise<EconomyOverview> => {
     const { from, modId } = economyTarget.extend({ from: z.string().min(1) }).parse(request.body);
     const moved = economy.moveFolder(from, modId);
     restartNeeded();
     record('changed', `Economy folder ${from} moved to ${moved.folder}`);
-    return moved;
+    return economy.overview();
   });
 
-  app.post('/api/economy/vanilla', allow('config'), async (): Promise<VanillaAdded> => {
+  app.post('/api/economy/vanilla', allow('config'), async (): Promise<EconomyOverview> => {
     const added = economy.addMissingVanilla();
     restartNeeded();
     record('changed', `Vanilla types added: ${added.count} in ${added.file}`);
-    return added;
+    return economy.overview();
   });
 
   app.get('/api/checks', allow('view'), async (): Promise<ConfigCheck> => controller.configCheck());
 
   // --- Crash reports -------------------------------------------------------
 
+  /** A crash report as Markdown, for the UI to show and for a download link alike. */
   app.get('/api/crashes/:name', allow('data'), async (request, reply) =>
-    reply.type('text/markdown; charset=utf-8').send(crashes.read(nameParams.parse(request.params).name)),
-  );
-
-  app.get('/api/crashes/:name/download', allow('data'), async (request, reply) =>
     download(reply, crashes.fileOf(nameParams.parse(request.params).name), 'text/markdown; charset=utf-8'),
   );
 
@@ -451,17 +446,17 @@ export function buildApp(options: AppOptions): FastifyInstance {
   /** Stages an uploaded package (raw archive body). */
   app.post('/api/packages/staged', allow('data'), async (request): Promise<StagedPackage> => ({ preview: await packages.stageUpload(uploaded(request)) }));
 
-  /** Stages a package from the local history. */
+  /** Stages a package of the package list. */
   app.post('/api/packages/:name/stage', allow('data'), async (request): Promise<StagedPackage> => ({
     preview: await packages.stage(packages.fileOf(nameParams.parse(request.params).name)),
   }));
 
   app.get('/api/packages/staged/compare', allow('data'), async (request): Promise<FileComparison> => packages.compare(pathQuery.parse(request.query).path));
 
-  app.post('/api/packages/staged/apply', allow('data'), async (request, reply) => {
-    const selection = applyRequest.parse(request.body);
+  app.post('/api/packages/staged/import', allow('data'), async (request, reply) => {
+    const selection = importRequest.parse(request.body);
     packages.check(selection);
-    return detached(reply, maintenance.manual(() => packages.apply(selection, controller)));
+    return detached(reply, maintenance.manual(() => packages.import(selection, controller)));
   });
 
   app.delete('/api/packages/staged', allow('data'), async () => {

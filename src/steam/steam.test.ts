@@ -222,7 +222,7 @@ describe('SteamCmd', () => {
     expect(runs[0]).toEqual(['@NoPromptForPassword 1', 'login someone candidate', 'quit']);
     // The caller hears the step, and the log nothing: nothing would mask an account that is not saved.
     expect(steps).toEqual([{ kind: 'login' }]);
-    expect(log.history()).toEqual([]);
+    expect(log.retained()).toEqual([]);
 
     output = "Logging in user 'someone' to Steam Public...FAILED (Invalid Password)";
     await expect(cmd.checkLogin({ username: 'someone', password: 'x' })).rejects.toThrow('wrong account name or password');

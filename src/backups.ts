@@ -87,7 +87,7 @@ export class Backups extends ArchiveDir<BackupManifest> {
    */
   backUp(server: Downtime): Promise<void> {
     return server.whileStopped(CREATING, async () => {
-      if (!(await this.create('manual', server.cleanEnd, 'Backup failed'))) throw new HttpError(409, 'Nothing to back up yet');
+      if (!(await this.create('manual', server.cleanStop, 'Backup failed'))) throw new HttpError(409, 'Nothing to back up yet');
     });
   }
 
@@ -95,11 +95,11 @@ export class Backups extends ArchiveDir<BackupManifest> {
    * The backup of a planned restart, as work for the downtime of that restart. It never fails: a
    * backup that cannot be taken is recorded and must not keep the server down.
    */
-  duringRestart(server: Pick<Downtime, 'cleanEnd'>): StoppedWork {
+  duringRestart(server: Pick<Downtime, 'cleanStop'>): StoppedWork {
     return {
       operation: CREATING,
       task: async () => {
-        const backup = await this.create('restart', server.cleanEnd, 'Backup before the restart failed').catch(() => undefined);
+        const backup = await this.create('restart', server.cleanStop, 'Backup before the restart failed').catch(() => undefined);
         if (backup === null) this.options.log('Backup skipped: nothing to back up yet');
       },
     };
@@ -148,7 +148,7 @@ export class Backups extends ArchiveDir<BackupManifest> {
     return server.whileStopped('Restoring backup', (changing) =>
       this.failureRecorded('Restore', async () => {
         await this.check(name, parts);
-        const safety = await this.take('before-restore', server.cleanEnd);
+        const safety = await this.take('before-restore', server.cleanStop);
         const saved = safety ? ` The previous state is saved as ${safety.name}.` : '';
         try {
           await this.unpack(this.fileOf(name), parts, changing);
@@ -170,7 +170,7 @@ export class Backups extends ArchiveDir<BackupManifest> {
   wipe(scope: WipeScope, server: Downtime): Promise<void> {
     return server.whileStopped('Wiping', (changing) =>
       this.failureRecorded('Wipe', async () => {
-        const safety = await this.take('before-wipe', server.cleanEnd);
+        const safety = await this.take('before-wipe', server.cleanStop);
         await this.prune();
         const saved = safety ? ` The previous state is saved as ${safety.name}.` : '';
         changing();

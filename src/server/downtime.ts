@@ -24,5 +24,5 @@ export interface Downtime {
    * kill or a crash) or the server container lost it, so the world on disk may be half-written.
    * True when no end is known.
    */
-  readonly cleanEnd: boolean;
+  readonly cleanStop: boolean;
 }

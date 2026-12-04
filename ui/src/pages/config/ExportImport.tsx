@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { formatBytes } from '../../../../src/shared/format';
-import type { ApplyRequest, ModListChange, PackagePreview, SettingChange } from '../../../../src/shared/types';
+import type { ImportRequest, ModListChange, PackagePreview, SettingChange } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
 import { Badge, Button, ButtonLink, Card, Check, CompareView, Empty, FormSection, Help, isUp, Loaded, RetryBanner, StopNotice } from '../../components';
@@ -28,7 +28,7 @@ export function ExportImport() {
   const operation = useServerOperation(() => {
     void reloadPackages();
     void reloadStaged();
-    // An applied package changed the content.
+    // An imported package changed the content.
     void reloadConfig();
   });
   const confirm = useConfirm();
@@ -49,19 +49,19 @@ export function ExportImport() {
     if (await run(api.discardStaged)) setStaged({ preview: null });
   };
 
-  const apply = async (selection: ApplyRequest) => {
+  const importStaged = async (selection: ImportRequest) => {
     const confirmed = await confirm({
-      title: 'Apply this package?',
+      title: 'Import this package?',
       message: (
         <StopNotice online={online}>
-          {server.running ? 'The server stops, the changes listed are applied, and it starts again.' : 'The changes listed are applied.'} The
-          current config is kept in the history first.
+          {server.running ? 'The server stops, the changes listed are made, and it starts again.' : 'The changes listed are made.'} The
+          current config is kept as a package first.
         </StopNotice>
       ),
-      action: server.running ? 'Apply and restart' : 'Apply',
+      action: server.running ? 'Import and restart' : 'Import',
       danger: server.running,
     });
-    if (confirmed) void operation.start(() => api.applyStaged(selection), 'Package applied');
+    if (confirmed) void operation.start(() => api.importStaged(selection), 'Package imported');
   };
 
   const remove = async (name: string) => {
@@ -81,7 +81,7 @@ export function ExportImport() {
         actions={
           <>
             <Button icon={UploadIcon} disabled={busy} onClick={() => fileInput.current?.click()}>
-              Import
+              Upload
             </Button>
             <Button icon={DownloadIcon} disabled={busy} onClick={() => void exportNow()}>
               Export
@@ -108,7 +108,7 @@ export function ExportImport() {
             busy={busy}
             running={server.running}
             onDiscard={() => void discard()}
-            onApply={(selection) => void apply(selection)}
+            onImport={(selection) => void importStaged(selection)}
           />
         ) : (
           !stagedError && <Empty>No package staged</Empty>
@@ -116,7 +116,7 @@ export function ExportImport() {
       </Card>
 
       <Card
-        title="History"
+        title="Packages"
         icon={HistoryIcon}
         actions={
           <Button icon={PlusIcon} disabled={busy} onClick={() => void create()}>
@@ -185,11 +185,11 @@ interface PreviewProps {
   busy: boolean;
   running: boolean;
   onDiscard: () => void;
-  onApply: (selection: ApplyRequest) => void;
+  onImport: (selection: ImportRequest) => void;
 }
 
-/** What applying the staged package changes, with the choice of profiles/ files. */
-function Preview({ preview, busy, running, onDiscard, onApply }: PreviewProps) {
+/** What importing the staged package changes, with the choice of profiles/ files. */
+function Preview({ preview, busy, running, onDiscard, onImport }: PreviewProps) {
   const { manifest, mission, files, profiles, settings } = preview;
   // Added files are new configuration; changed ones may hold this instance's own data.
   const [selected, setSelected] = useState(() => new Set(profiles.added));
@@ -271,8 +271,8 @@ function Preview({ preview, busy, running, onDiscard, onApply }: PreviewProps) {
         <Button variant="ghost" disabled={busy} onClick={onDiscard}>
           Discard
         </Button>
-        <Button variant={running ? 'danger' : 'primary'} disabled={busy} onClick={() => onApply({ profiles: [...selected], keepWorld })}>
-          {running ? 'Apply and restart' : 'Apply'}
+        <Button variant={running ? 'danger' : 'primary'} disabled={busy} onClick={() => onImport({ profiles: [...selected], keepWorld })}>
+          {running ? 'Import and restart' : 'Import'}
         </Button>
       </div>
       {comparing && <PackageCompare path={comparing} onClose={() => setComparing(undefined)} />}

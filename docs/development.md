@@ -49,6 +49,7 @@ Output a test does not check is silenced. The UI's tests share `ui/src/testing.t
 | `src/server/` | Server controller, runner client, RCon, mod installation, `serverDZ.cfg`. `downtime.ts` is the contract for work that needs the game stopped, which the controller carries out and backups, config packages and restarts use. `layout.ts` is the one place that knows how the game lays out its server folder: mission and profile folders, which mission folders are world state (every `storage_*`), the player lists, and which files are logs, dumps or native code. |
 | `src/players/`, `src/hooks/`, `src/economy/`, `src/checks/`, `src/steam/` | Players and bans, outgoing hooks, economy files, config check, SteamCMD and Workshop API. |
 | `src/events.ts` | The one event source for history, log and hooks. |
+| `src/accounts.ts`, `src/users.ts`, `src/passwords.ts`, `src/secrets.ts` | The accounts in `secrets.json`, the users in `users.json`, the hashing of their passwords, and reading, writing and comparing secrets. |
 | `src/process.ts`, `src/every.ts`, `src/paths.ts`, `src/atomic.ts` | Helpers with one job each: running a command with everything it starts (SteamCMD and `tar`), a task every N ms that never overlaps itself and can be stopped, walking a folder and resolving a path inside it, atomic writes and the name of their temporary files. |
 | `src/logfiles.ts` | The game's logs and dumps: the list, reading the end of a file, and which were written during the current run (crash reports and the admin log reader ask here). |
 | `ui/` | React with Vite; pages in `ui/src/pages/`. `async.tsx` loads data and runs actions with toasts, `status.tsx` holds the polled server status, `session.tsx` the signed-in user and the shared config. |
@@ -95,11 +96,20 @@ A release:
 
 ## Glossary
 
-- **Instance**: one installation with its three volumes; `instance.yaml` holds what differs between instances.
-- **Content**: what the server is (mission, mods, `serverDZ.cfg` entries); a **config package** carries it to another instance.
+- **Instance**: one installation with its three volumes; `instance.yaml` holds what differs between instances, the **instance settings**.
+- **Content**: what the server is (mission, mods, `serverDZ.cfg` entries), kept in `content.yaml`; a **config package** carries it to another instance.
+- **`serverDZ.cfg` entries**: the `settings` of the content. **Game settings** is only the name of a Config card that shows parts of the instance settings and of the content.
+- **Package list**: the config packages an instance keeps. **Staging** a package shows what it would change; **importing** takes the staged package over (route `/api/packages/staged/import`, event `imported`).
+- **Secret**: a value that gives access (a password, key or token, a hook's signing secret); never in an API answer or the log. The **secrets volume** (`/secrets`) holds the manager's files of them.
+- **Accounts**: the Steam account, the Steam Web API key and the in-game admin password, kept in `secrets.json` by the `AccountStore`; not the users of the manager.
+- **Session**: a signed-in browser of a user, under `/api/session`, the own password included.
 - **Runner**: `runner/runner.mjs`, which owns the game process, and its client `src/server/runner.ts`.
 - **`server` container**: the compose service the runner runs in; **`manager` container**: the UI and API.
 - **Event**: something that happened; the **history** keeps them, the **Activity** card shows it. What runs right now is the `operation`, one sentence; the step it is at is its `progress`.
+- **Signal**: an event only hooks get (`SIGNAL_TYPES`). A **hook event** (`HookEvent`) is anything a hook sends: an event of the history, a signal or a test.
+- **`at`**: the time of anything that happened, in every type (events, log lines, deliveries, exits).
+- **Clean stop** (`cleanStop`): the game last ended on its own, with an exit code, not killed or crashed.
+- **Live log**: the manager's, SteamCMD's and the game's lines the manager keeps in memory (`LogBus.retained()`) and streams to Console → Live; not the history.
 
 ## Environment of the manager process
 

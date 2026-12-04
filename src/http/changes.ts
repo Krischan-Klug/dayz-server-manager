@@ -35,10 +35,10 @@ export function counted(before: string[], after: string[]): string {
   return parts.length > 0 ? `: ${parts.join(', ')}` : '';
 }
 
-/** "Server settings changed: restarts, join password", null when nothing changed. */
+/** "Instance settings changed: restarts, join password", null when nothing changed. */
 export function instanceChange(before: InstanceConfig, after: InstanceConfig): string | null {
   const keys = (Object.keys(INSTANCE_SETTINGS) as (keyof InstanceConfig)[]).filter((key) => !isDeepStrictEqual(before[key], after[key]));
-  return keys.length > 0 ? `Server settings changed: ${keys.map((key) => INSTANCE_SETTINGS[key]).join(', ')}` : null;
+  return keys.length > 0 ? `Instance settings changed: ${keys.map((key) => INSTANCE_SETTINGS[key]).join(', ')}` : null;
 }
 
 function modChanges(kind: 'mod' | 'server mod', before: ModRef[], after: ModRef[]): string[] {
@@ -58,7 +58,7 @@ export function contentChange(before: ContentConfig, after: ContentConfig): stri
     ...modChanges('mod', before.mods, after.mods),
     ...modChanges('server mod', before.serverMods, after.serverMods),
     ...(before.mission === after.mission ? [] : [`mission set to ${after.mission}`]),
-    ...(isDeepStrictEqual(before.settings, after.settings) ? [] : ['game settings changed']),
+    ...(isDeepStrictEqual(before.settings, after.settings) ? [] : ['serverDZ.cfg changed']),
   ];
   return parts.length > 0 ? capitalized(parts.join('; ')) : null;
 }

@@ -13,7 +13,20 @@ first-run setup is open, afterwards the `accounts` permission) and the
 role does not allow `403`. Errors are `{ error }`. Bodies are JSON, at most 1 MB (16 MB for file
 contents, 16 KB on routes open without a session); archive uploads are the raw
 `application/gzip` file. Routes answering `202` start a long operation whose outcome shows in
-`GET /api/status`.
+`GET /api/status`. `PUT` replaces a resource as a whole, `PATCH` changes the fields it is given.
+
+What a change answers:
+
+- **The thing it created or changed, as the API reads it elsewhere.** An item as its list shows it
+  (a user, a hook, a config package, an uploaded backup); a resource that is read as a whole as its
+  `GET` answers it (the session, the accounts, the config, the economy files, the whitelist, the
+  priority queue, the staged package). A saved file answers only its new `revision`, not the text
+  it was sent.
+- **`{ ok: true }`** for everything that leaves nothing to read back: a deletion, a password, a
+  message, kick or ban sent to the game, a check that passed, a restart planned or cancelled, and
+  an operation that answers `202`.
+- **What came back** for a request that asks the game or Steam: RCon, an update check, a hook
+  test.
 
 ### Session, setup, accounts and users
 
@@ -21,23 +34,21 @@ contents, 16 KB on routes open without a session); archive uploads are the raw
 | --- | --- | --- |
 | `GET /api/health` | public | `{ ok: true }`, for the container health check. |
 | `GET /api/session` | public | `{ user: { name, role, builtIn } \| null, setupRequired, builtInOwner, version }` |
-| `POST /api/login` | public | `{ name, password }`; sets the session cookie. |
-| `POST /api/logout` | session | Removes the session cookie from this browser. |
-| `POST /api/logout/all` | session | Ends all of the caller's sessions. |
-| `PUT /api/account/password` | session | `{ current, next }`; not for the built-in owner. |
+| `POST /api/session` | public | Sign in with `{ name, password }`: sets the session cookie. |
+| `DELETE /api/session` | session | Sign out: removes the session cookie from this browser. |
+| `DELETE /api/session/all` | session | Ends all of the caller's sessions. |
+| `PUT /api/session/password` | session | `{ current, next }`: the caller's own password; not for the built-in owner. |
 | `GET /api/setup` | setup | `codeRequired` and whether server and SteamCMD are installed. Prints the setup code to the log again while it is required. |
 | `POST /api/verify/steam` | setup | Signs in to Steam with `{ username, password, code? }`, nothing else. |
 | `GET /api/verify/steam` | setup | `{ progress }`: the step a running Steam check is at (downloading SteamCMD, SteamCMD updating itself, signing in), `null` without one. Never a line of SteamCMD's output. |
 | `POST /api/verify/api-key` | setup | `{ key, code? }`: one Workshop search with it. |
-| `POST /api/setup` | setup | Saves the wizard, `{ code?, owner?, steamUsername, steamPassword, steamApiKey }`, and signs in. Nothing is installed or started. `409` once set up. |
+| `POST /api/setup` | setup | Saves the wizard, `{ code?, owner?, steamUsername, steamPassword, steamApiKey }`, and signs in; answers the session. Nothing is installed or started. `409` once set up. |
 | `GET /api/accounts` | accounts | The Steam account name and which secrets are set, never their values. |
-| `PUT /api/accounts` | accounts | `{ steam?: { username, password }, steamApiKey?, adminPassword? }`, checked like in the wizard; an empty key or admin password removes it. Steam failures give `422` with Steam's reason. |
+| `PATCH /api/accounts` | accounts | `{ steam?: { username, password }, steamApiKey?, adminPassword? }`, checked like in the wizard; an empty key or admin password removes it. Steam failures give `422` with Steam's reason. |
 | `GET /api/users` | users | The users. |
 | `POST /api/users` | users | `{ name, role, password }`. |
-| `PUT /api/users/<name>` | users | `{ role }` and/or `{ password }`. |
+| `PATCH /api/users/<name>` | users | `{ role }` and/or `{ password }`. |
 | `DELETE /api/users/<name>` | users | Removes a user. |
-
-Each `/api/users` route answers with the whole list.
 
 ### Server and monitoring
 
@@ -53,13 +64,12 @@ Each `/api/users` route answers with the whole list.
 | `GET /api/events?limit=&group=` | view | The history, newest first, 50 by default, at most 2000, optionally of one [group](#events); a crash with `report` while the report is kept. |
 | `GET /api/checks` | view | The config check of the config files as they are now: `{ state: "checked", findings }`, or `{ state: "not-installed" }` or `{ state: "busy" }` while there is nothing at rest to check. |
 | `GET /api/metrics?range=1h\|24h\|7d` | view | Performance samples. |
-| `GET /api/logs/live` | view | Manager log and game output as Server-Sent Events: the retained lines first, then live. |
+| `GET /api/logs/live` | view | Manager log and game output as Server-Sent Events, each line `{ id, at, source, text }`: the retained lines first, then live. |
 | `GET /api/logs` | view | The log files. |
 | `GET /api/logs/<name>?before=&limit=` | view | Whole lines ending at byte `before` (the end without it), 256 KB by default, at most 1 MB. |
 | `GET /api/logs/<name>/search?q=` | view | First 500 matching lines. |
 | `GET /api/logs/<name>/download` | view | Download a log file. |
-| `GET /api/crashes/<name>` | data | A crash report as Markdown. |
-| `GET /api/crashes/<name>/download` | data | Download a crash report. |
+| `GET /api/crashes/<name>` | data | A crash report as Markdown, as a download. |
 
 A log file is named by its file name alone and accepted only while it is in the listing; links
 are never followed.
@@ -79,8 +89,7 @@ are never followed.
 | `PUT /api/files/content` | config | `{ path, content, revision, force? }`: `revision` is the one the editor loaded, `409` with `stale: true` when the file changed since; `null` creates a file, `409` when it exists. Answers the new `revision`. Malformed XML or JSON gives `422` with `line` unless `force`. |
 | `DELETE /api/files?path=` | config | Delete a file. |
 | `GET /api/economy` | config | `{ mods, misc, unsorted, vanilla }`: every mod in load order with `{ id, title, folder, files, shipped }`, `misc` and every other registered folder as `{ folder, files }`, and the vanilla check `{ references, missing }`. A file is `{ name, type, path, exists, entries }`; a shipped file `{ path }` with its `type` or the `mergeInto` file. |
-| `POST /api/economy/files` | config | `{ modId, name, content }`: add and register a file in the mod's folder, or in `misc/` for `modId: null`; answers its `type`. `409` when the folder has a file of that name. |
-| `POST /api/economy/mods/<id>/files` | config | `{ path }`: add a file from a mod's Workshop download; `409` as above. |
+| `POST /api/economy/files` | config | `{ modId, name, content }`: add and register a new file in the mod's folder, or in `misc/` for `modId: null`. `{ modId, path }`: add a file from the mod's Workshop download. `409` when the folder has a file of that name. |
 | `DELETE /api/economy/files?folder=&name=` | config | Delete a file and its registration. |
 | `POST /api/economy/folders/move` | config | `{ from, modId }`: move a folder's files into the mod's folder, or into `misc/` for `modId: null`. `409`, and nothing moved, when a name is taken there. |
 | `POST /api/economy/vanilla` | config | Add the missing vanilla types as a new file in `misc/`. |
@@ -93,7 +102,7 @@ A hook is returned with the host of its URL and `secretSet`, never with the URL 
 | --- | --- | --- |
 | `GET /api/hooks` | config | List hooks. |
 | `POST /api/hooks` | config | `{ name, kind, url, events, enabled, secret?, status? }`. |
-| `PUT /api/hooks/<id>` | config | Left-out fields stay; an empty `secret` removes it. |
+| `PATCH /api/hooks/<id>` | config | Left-out fields stay; an empty `secret` removes it. |
 | `DELETE /api/hooks/<id>` | config | Remove a hook. |
 | `POST /api/hooks/<id>/test` | config | Send a `test` event; answers with the delivery. |
 
@@ -132,15 +141,15 @@ as the last error.
 | `POST /api/backups/<name>/restore` | data | `{ parts }`: any of `world`, `profiles`, `access`. `202`; `404` for an unknown backup, `400` for an invalid one or a part it lacks, `409` for the world of another map. |
 | `DELETE /api/backups/<name>` | data | Delete a backup. |
 | `POST /api/world/wipe` | data | `{ scope }`: `players`, `world` or `all`. `202`. |
-| `GET /api/packages` | data | The history. |
+| `GET /api/packages` | data | The package list. |
 | `POST /api/packages` | data | `{ label? }` (at most 40 characters): create a package. |
 | `GET /api/packages/<name>/download` | data | Download a package. |
 | `DELETE /api/packages/<name>` | data | Delete a package. |
-| `POST /api/packages/<name>/stage` | data | Stage a package from the history; `409` while a staged package is being imported. |
+| `POST /api/packages/<name>/stage` | data | Stage a package of the package list; `409` while a staged package is being imported. |
 | `POST /api/packages/staged` | data | Stage an uploaded package; `409` likewise. |
 | `GET /api/packages/staged` | data | `{ preview }` of the staged package, `null` when none. |
 | `GET /api/packages/staged/compare?path=` | data | Current and staged version of a changed file. |
-| `POST /api/packages/staged/apply` | data | `{ profiles, keepWorld }`: `profiles` lists the files to take over. `202`; `409` when nothing is staged or the package is still being staged or imported, `400` for a file the package does not offer. |
+| `POST /api/packages/staged/import` | data | `{ profiles, keepWorld }`: `profiles` lists the files to take over. `202`; `409` when nothing is staged or the package is still being staged or imported, `400` for a file the package does not offer. |
 | `DELETE /api/packages/staged` | data | Discard the staged package; `409` likewise. |
 
 ## Events

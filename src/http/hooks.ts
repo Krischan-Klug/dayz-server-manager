@@ -70,7 +70,7 @@ export function hookRoutes(app: FastifyInstance, hooks: Hooks, record: RecordEve
   });
 
   /** Left-out fields stay as they are; an empty secret removes it. */
-  app.put('/api/hooks/:id', allow('config'), async (request): Promise<Hook> => {
+  app.patch('/api/hooks/:id', allow('config'), async (request): Promise<Hook> => {
     const { id } = idParams.parse(request.params);
     const before = nameOf(id);
     const changes = hookUpdate.parse(request.body);

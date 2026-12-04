@@ -136,10 +136,9 @@ export class Maintenance {
    * Plans a restart for every available update, whatever the settings say. Mod updates are
    * downloaded first; the plan follows once that is done.
    */
-  applyUpdates(): UpdateState {
+  applyUpdates(): void {
     if (!this.view().up) throw new HttpError(409, 'The server is not running');
     if (!this.planUpdates(true)) throw new HttpError(409, 'No updates available');
-    return this.updates();
   }
 
   updates(): UpdateState {

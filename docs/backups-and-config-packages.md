@@ -7,9 +7,9 @@ instance or go back to an earlier one. Their file layouts are in the
 
 ## One operation while stopped
 
-Creating a backup, restoring, wiping and applying a config package each run as one operation: a
+Creating a backup, restoring, wiping and importing a config package each run as one operation: a
 running game is [stopped cleanly](server.md#stopping), the work is done, and the game starts again
-if it was running, or about to be started again after a crash. Restore, wipe and apply first save
+if it was running, or about to be started again after a crash. Restore, wipe and import first save
 the current state ("Before restore", "Before wipe" backups, a `before-import` package), so a failure
 leaves a way back. A failure before anything on the server changed (the check, that safety backup,
 or any manual backup) starts the game again; one after the changes began leaves it stopped for
@@ -76,22 +76,22 @@ hand per mod where needed.
 
 A config package carries the mission name, the mod lists, the `serverDZ.cfg` entries, and a
 copy of the mission folder and the `profiles/` config files as they are on the server, without
-runtime data (`storage_*`, logs, dumps). The settings in it are the ones the manager runs with,
-written as a save writes them, not a copy of the file with its comments. It does not carry
+runtime data (`storage_*`, logs, dumps). Its `content.yaml` is the content the manager runs with,
+written as a save writes it, not a copy of the file with its comments. It does not carry
 instance settings, accounts, users or hooks. The typical flow: export on a test instance, import on production. A new instance can
 import before its server is installed: the first install then downloads the package's mods and
 keeps its mission.
 
-The history under Config → Export / Import holds the packages created there (Create package), the
-exports and the automatic `before-import` packages. Of the `before-import` packages the newest 30 are
+The package list (Config → Export / Import → Packages) holds the packages created there (Create
+package), the exports and the automatic `before-import` packages. Of the `before-import` packages the newest 30 are
 kept; the others stay until deleted.
 
 ### Import
 
-An imported or staged package shows a preview of everything applying it would change, including a
-different game build. Then:
+A package is imported in two steps. Staging it, by Upload or by Preview in the package list, shows
+everything importing it would change, including a different game build. Import then takes it over:
 
-- **Mission files and settings are applied as a whole**: afterwards the package's mission folder
+- **Mission files and content are taken over as a whole**: afterwards the package's mission folder
   holds exactly the package's files; files it does not contain are deleted, but only after all of
   the package's files are in place.
 - **`profiles/` mixes configuration with instance data** (player files, admin lists, mod
@@ -102,12 +102,12 @@ different game build. Then:
 - Uploads are checked like backups (512 MB uploaded, 2 GB unpacked). Unknown keys in
   `content.yaml` are ignored, so packages of older and newer versions stay importable; what a save
   would refuse (a mod twice, an entry the manager writes, a line break in a value) is refused.
-- The settings replace the current ones like a save does, whatever a Config page has open: that
-  page is told on its next save that the settings were changed elsewhere. The file is written the
+- The content replaces the current one like a save does, whatever a Config page has open: that
+  page is told on its next save that the content was changed elsewhere. The file is written the
   way every save writes it, with the keys this version knows.
 - An import also works while `content.yaml` is
   [invalid on disk](mods-and-config.md#game-settings), and repairs it: the preview compares with
   the last valid version, the one the manager goes on with, and that version is what the
   `before-import` package holds.
 - While an import runs, the staged package cannot be replaced or discarded (`409`), so what is
-  applied is what the preview showed.
+  imported is what the preview showed.
