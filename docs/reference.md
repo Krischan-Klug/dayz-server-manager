@@ -116,13 +116,20 @@ A hook is returned with the host of its URL and `secretSet`, never with the URL 
 
 ### Backups and config packages
 
+The routes that answer `202`, like `POST /api/server/<action>`, begin an operation and do not wait
+for it: its outcome shows in the status, the log and the events. They refuse before anything has
+changed, with the reason: `4xx` for a request that cannot work, then `409` while another operation
+runs. Only an accepted request drops a planned restart. What only the running operation finds out
+(nothing to back up yet, the server container does not answer) is its outcome: the status shows it
+as the last error.
+
 | Route | Access | Purpose |
 | --- | --- | --- |
 | `GET /api/backups` | data | List backups. |
 | `POST /api/backups` | data | Create a manual backup. `202`. |
 | `POST /api/backups/upload` | data | Upload a backup. |
 | `GET /api/backups/<name>/download` | data | Download a backup. |
-| `POST /api/backups/<name>/restore` | data | `{ parts }`: any of `world`, `profiles`, `access`. `202`. |
+| `POST /api/backups/<name>/restore` | data | `{ parts }`: any of `world`, `profiles`, `access`. `202`; `404` for an unknown backup, `400` for an invalid one or a part it lacks, `409` for the world of another map. |
 | `DELETE /api/backups/<name>` | data | Delete a backup. |
 | `POST /api/world/wipe` | data | `{ scope }`: `players`, `world` or `all`. `202`. |
 | `GET /api/packages` | data | The history. |
@@ -133,7 +140,7 @@ A hook is returned with the host of its URL and `secretSet`, never with the URL 
 | `POST /api/packages/staged` | data | Stage an uploaded package; `409` likewise. |
 | `GET /api/packages/staged` | data | `{ preview }` of the staged package, `null` when none. |
 | `GET /api/packages/staged/compare?path=` | data | Current and staged version of a changed file. |
-| `POST /api/packages/staged/apply` | data | `{ profiles, keepWorld }`: `profiles` lists the files to take over. `202`. |
+| `POST /api/packages/staged/apply` | data | `{ profiles, keepWorld }`: `profiles` lists the files to take over. `202`; `409` when nothing is staged or the package is still being staged or imported, `400` for a file the package does not offer. |
 | `DELETE /api/packages/staged` | data | Discard the staged package; `409` likewise. |
 
 ## Events
@@ -208,7 +215,7 @@ A config package:
 ```text
 manifest.json   first entry: format, createdAt, label, automatic, instance, managerVersion,
                 gameBuild, mission, mods
-content.yaml    mission, mods, server mods, serverDZ.cfg entries
+content.yaml    mission, mods, server mods, serverDZ.cfg entries, as the manager saves them
 files/…         laid out like the server folder: the mission folder and the profiles/ config
                 files, without runtime data
 ```

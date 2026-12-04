@@ -35,8 +35,14 @@ function parse<T>(file: string, text: string, schema: z.ZodType<T>): T {
   }
 }
 
-/** Reads a content.yaml, wherever it lies, as the live one is read: refused when a save would not accept it. */
+/**
+ * Reads a copy of content.yaml, wherever it lies, as the live one is read: refused when a save
+ * would not accept it. The live file is the store's alone.
+ */
 export const readContent = (file: string): ContentConfig => parse(file, fs.readFileSync(file, 'utf8'), storedContent);
+
+/** Writes a copy of content.yaml, wherever it goes, as the live one is saved. */
+export const writeContent = (file: string, content: ContentConfig): void => write(file, content);
 
 interface Loaded<T> {
   /** Inode, change and modification time and size of the file this was read from */

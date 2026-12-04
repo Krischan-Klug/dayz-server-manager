@@ -45,8 +45,10 @@ Without a key, add required mods by hand.
   one of the rules above) does not stop the server or the schedule: they go on with the file's last
   valid version, and the manager log says so once, naming the file, the key and the problem. The
   Config pages name the problem until the file is fixed, and a save based on the version they
-  showed before is refused. A manager that starts while a file is invalid has no valid version to
-  go on with: it answers with the problem instead of the settings until the file is fixed.
+  showed before is refused. Importing a [config package](backups-and-config-packages.md#import)
+  replaces an invalid `content.yaml` with the package's. A manager that starts while a file is
+  invalid has no valid version to go on with: it answers with the problem instead of the settings
+  until the file is fixed by hand.
 - Name, max players, join password and **Start automatically** (start the installed server when the
   manager comes up and finds it stopped) belong to the instance, not the content, see
   [Architecture](architecture.md#instance-and-content).

@@ -163,6 +163,19 @@ export function buildApp(options: AppOptions): FastifyInstance {
   /** Every write the next start applies goes through here. */
   const restartNeeded = () => controller.markRestartNeeded();
 
+  /**
+   * Answers a request for an operation by hand that has begun. Every such route has one shape: it
+   * checks the request first, which refuses with its 4xx while nothing has changed; only then the
+   * operation begins (`maintenance.manual`, with the last refusal: 409 while another one runs),
+   * and from there it runs on its own: 202 at once, the outcome shows in the status, the log and
+   * the history. What only the running operation finds out (nothing to back up yet, a server
+   * container that does not answer) is such an outcome, not a refusal.
+   */
+  const detached = (reply: FastifyReply, operation: Promise<void>) => {
+    operation.catch(() => {});
+    return reply.status(202).send({ ok: true });
+  };
+
   // --- Session, setup, accounts and users -----------------------------------
 
   sessionRoutes(app, {
@@ -189,9 +202,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   app.post('/api/server/:action', allow('server'), async (request, reply) => {
     const { action } = z.object({ action: z.enum(['start', 'stop', 'restart'] satisfies ServerAction[]) }).parse(request.params);
-    // Long-running: a refusal comes at once, the outcome shows up in the status and the log.
-    maintenance.act(action).catch(() => {});
-    return reply.status(202).send({ ok: true });
+    return detached(reply, maintenance.act(action));
   });
 
   app.post('/api/restart/plan', allow('server'), async (request): Promise<PlannedRestart> => {
@@ -447,11 +458,10 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   app.get('/api/packages/staged/compare', allow('data'), async (request): Promise<FileComparison> => packages.compare(pathQuery.parse(request.query).path));
 
-  /** Long-running when the game has to be restarted: the outcome shows up in the status. */
   app.post('/api/packages/staged/apply', allow('data'), async (request, reply) => {
     const selection = applyRequest.parse(request.body);
-    maintenance.manual(() => packages.apply(selection, controller)).catch(() => {});
-    return reply.status(202).send({ ok: true });
+    packages.check(selection);
+    return detached(reply, maintenance.manual(() => packages.apply(selection, controller)));
   });
 
   app.delete('/api/packages/staged', allow('data'), async () => {
@@ -463,11 +473,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   app.get('/api/backups', allow('data'), async (): Promise<Backup[]> => backups.list());
 
-  /** Long-running: the outcome shows up in the status. */
-  app.post('/api/backups', allow('data'), async (_request, reply) => {
-    maintenance.manual(() => backups.backUp(controller)).catch(() => {});
-    return reply.status(202).send({ ok: true });
-  });
+  app.post('/api/backups', allow('data'), async (_request, reply) => detached(reply, maintenance.manual(() => backups.backUp(controller))));
 
   app.post('/api/backups/upload', allow('data'), async (request): Promise<Backup> => {
     const backup = await backups.upload(uploaded(request));
@@ -477,13 +483,11 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   app.get('/api/backups/:name/download', allow('data'), async (request, reply) => download(reply, backups.fileOf(nameParams.parse(request.params).name)));
 
-  /** Long-running: the outcome shows up in the status. */
   app.post('/api/backups/:name/restore', allow('data'), async (request, reply) => {
     const { name } = nameParams.parse(request.params);
     const { parts } = restoreRequest.parse(request.body);
     await backups.check(name, parts);
-    maintenance.manual(() => backups.restore(name, parts, controller)).catch(() => {});
-    return reply.status(202).send({ ok: true });
+    return detached(reply, maintenance.manual(() => backups.restore(name, parts, controller)));
   });
 
   app.delete('/api/backups/:name', allow('data'), async (request) => {
@@ -493,11 +497,9 @@ export function buildApp(options: AppOptions): FastifyInstance {
     return { ok: true };
   });
 
-  /** Long-running: the outcome shows up in the status. */
   app.post('/api/world/wipe', allow('data'), async (request, reply) => {
     const { scope } = z.object({ scope: z.enum(WIPE_SCOPES) }).parse(request.body);
-    maintenance.manual(() => backups.wipe(scope, controller)).catch(() => {});
-    return reply.status(202).send({ ok: true });
+    return detached(reply, maintenance.manual(() => backups.wipe(scope, controller)));
   });
 
   // --- UI ------------------------------------------------------------------

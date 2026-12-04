@@ -287,7 +287,6 @@ describe('ServerController', () => {
       runner,
       store,
       steam,
-      backups: { create: async () => Promise.reject(new Error('no backups in these tests')) },
       crashes: { record: (startedAt, exit) => `crash-${crashes.push({ startedAt, exit })}.md` },
       log,
       record: (type, text, data) => events.push(`${type}: ${text}${data?.report ? ` (${data.report})` : ''}${actor() ? ` (by ${actor()})` : ''}`),
@@ -335,7 +334,7 @@ describe('ServerController', () => {
     expect(cfg()).toContain('passwordAdmin = "admin-one";');
 
     setAdminPassword('admin-two');
-    await controller.restart({ backup: false });
+    await controller.restart();
     expect(cfg()).toContain('passwordAdmin = "admin-two";');
     await controller.stop();
   });
@@ -349,7 +348,7 @@ describe('ServerController', () => {
     await controller.start();
     controller.markRestartNeeded();
     expect(controller.status().restartNeeded).toBe(true);
-    await controller.restart({ backup: false });
+    await controller.restart();
     expect(controller.status().restartNeeded).toBe(false);
 
     controller.markRestartNeeded();
@@ -378,11 +377,11 @@ describe('ServerController', () => {
     await controller.start();
     expect(updates).toEqual([{ game: false, modIds: ['2'] }]);
 
-    await controller.restart({ backup: false });
+    await controller.restart();
     expect(updates).toHaveLength(1); // nothing to do: settings off, every mod downloaded
 
     rmMod();
-    await controller.restart({ backup: false, update: { game: true, mods: true } });
+    await controller.restart({ update: { game: true, mods: true } });
     expect(updates[1]).toEqual({ game: true, modIds: ['1', '2'] });
     await controller.stop();
 
@@ -431,11 +430,11 @@ describe('ServerController', () => {
     runner.game = { pid: 42, startedAt: new Date(Date.now() - 5000).toISOString() };
     runner.connect();
     download('1');
-    await controller.restart({ backup: false });
+    await controller.restart();
     expect(events).toEqual(['updated: Mod updated: here']);
 
     // Loaded now: the next start has nothing new.
-    await controller.restart({ backup: false });
+    await controller.restart();
     expect(events).toEqual(['updated: Mod updated: here']);
     await controller.stop();
   });
@@ -447,7 +446,7 @@ describe('ServerController', () => {
     download('1');
     // The launch fails twice, each time after the mods were mirrored again.
     runner.failStarts = 2;
-    await expect(controller.restart({ backup: false })).rejects.toThrow('Could not start the server');
+    await expect(controller.restart()).rejects.toThrow('Could not start the server');
     await vi.waitFor(() => expect(events.at(-1)).toBe('started: Server started'));
     expect(runner.starts).toHaveLength(4);
     expect(events.filter((event) => event.startsWith('updated'))).toEqual(['updated: Mod updated: here']);
@@ -487,7 +486,7 @@ describe('ServerController', () => {
     mods.push({ id: '3', name: 'added' });
     expect(await shown()).toMatchObject([{ available: true, downloaded: true }, { id: '3', available: false, downloaded: false }]);
 
-    await controller.restart({ backup: false });
+    await controller.restart();
     expect(await shown()).toMatchObject([{ available: false, downloaded: false }, { available: false, downloaded: false }]);
     await controller.stop();
   });
@@ -585,7 +584,7 @@ describe('ServerController', () => {
     await controller.start();
     // From here the clock stands still: the exit of the stopped run has the time of the next start.
     vi.setSystemTime(Date.now() + 1000);
-    await controller.restart({ backup: false });
+    await controller.restart();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(controller.state).toBe('starting');
     expect(events).toEqual(['started: Server started']);
@@ -681,7 +680,7 @@ describe('ServerController', () => {
     launching.runner.connect();
     launching.runner.failStarts = 2;
     await expect(launching.controller.start()).rejects.toThrow('Could not start the server');
-    await expect(launching.controller.restart({ backup: false })).rejects.toThrow('Could not start the server');
+    await expect(launching.controller.restart()).rejects.toThrow('Could not start the server');
     await launching.controller.whileStopped('Creating backup', async () => {});
     expect(launching.runner.starts).toHaveLength(2);
     expect(launching.controller.state).toBe('stopped');
@@ -748,7 +747,7 @@ describe('ServerController', () => {
     runner.connect();
     await controller.start();
     runner.failStarts = 1;
-    await expect(controller.restart({ backup: false })).rejects.toThrow('Could not start the server');
+    await expect(controller.restart()).rejects.toThrow('Could not start the server');
     await vi.waitFor(() => expect(events.at(-1)).toBe('started: Server started'));
     expect(events).toEqual(['started: Server started', 'start-failed: Start failed: Server container: Could not start the server. Starting again in 0.01 s', 'started: Server started']);
     await controller.stop();
@@ -790,7 +789,7 @@ describe('ServerController', () => {
     runner.disconnect();
     runner.connect();
     await controller.start();
-    const restarting = expect(controller.restart({ backup: false })).rejects.toThrow('The server container is shutting down');
+    const restarting = expect(controller.restart()).rejects.toThrow('The server container is shutting down');
     runner.listener!.stopping();
     await muchLater();
     await restarting;
@@ -890,6 +889,25 @@ describe('ServerController', () => {
     await expect(controller.whileStopped('Creating backup', async () => Promise.reject(new Error('no space')))).rejects.toThrow('no space');
     expect(runner.starts).toHaveLength(2);
     expect(events).toEqual(['started: Server started']);
+  });
+
+  it('restarts through the same downtime: the work of a restart runs with the game stopped, and a server that was down is started', async () => {
+    const { controller, runner, updates } = setup();
+    runner.connect();
+    const seen: string[] = [];
+    const work = { operation: 'Creating backup', task: async () => void seen.push(`${controller.state} ${controller.status().operation} game=${Boolean(runner.game)}`) };
+    // A server that is down: the work runs, then it is started, with the updates this restart names.
+    await controller.restart({ work, update: { game: true, mods: false } });
+    expect(seen).toEqual(['stopped Creating backup game=false']);
+    expect(runner.starts).toHaveLength(1);
+    expect(updates).toEqual([{ game: true, modIds: ['2'] }]);
+
+    await controller.restart({ work });
+    expect(seen).toHaveLength(2);
+    expect(runner.signals).toEqual(['SIGTERM']);
+    expect(runner.starts).toHaveLength(2);
+    expect(controller.state).toBe('starting');
+    await controller.stop();
   });
 
   it('counts a server about to be started again after a crash as running', async () => {

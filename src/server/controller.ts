@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { unattended } from '../actor.js';
-import type { Backups } from '../backups.js';
 import type { ModRef } from '../config/schema.js';
 import type { ConfigStore } from '../config/store.js';
 import type { CrashReports } from '../crashes.js';
@@ -17,6 +16,7 @@ import type { ConfigCheck, EventData, Finding, Progress, ServerState, Status } f
 import { steamProgress } from '../steam/progress.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 import { launchArgs, writeBattlEyeCfg, writeServerCfg } from './cfg.js';
+import type { Downtime, StoppedTask, StoppedWork } from './downtime.js';
 import { GAME_BINARY } from './layout.js';
 import type { GameExit, Runner, RunnerStatus, StopSignal } from './runner.js';
 import { installMods, mirrorOf } from './mods.js';
@@ -60,10 +60,18 @@ export interface UpdatePolicy {
 }
 
 export interface RestartOptions {
-  backup: boolean;
+  /**
+   * Done while the game is stopped, a backup for instance. Work that fails ends the restart as it
+   * ends any `whileStopped`, so work that must not keep the server down never fails (see
+   * `Backups.duringRestart`).
+   */
+  work?: StoppedWork;
   /** Overrides the update settings for this one restart */
   update?: UpdatePolicy;
 }
+
+/** A restart without work of its own. */
+const NO_WORK: StoppedWork = { operation: 'Restarting', task: async () => {} };
 
 /** The state of the game process, without what costs a look at the disk. */
 export interface RunStatus extends Pick<Status, 'state' | 'startedAt' | 'rconConnected' | 'players'> {
@@ -72,29 +80,6 @@ export interface RunStatus extends Pick<Status, 'state' | 'startedAt' | 'rconCon
 }
 
 export type ServerSteam = Pick<SteamCmd, 'configured' | 'modDir' | 'update' | 'installedBuild'>;
-
-/**
- * Work that needs the game stopped. It calls `changing` right before it changes anything on the
- * server; work that changes nothing, like a backup, never calls it.
- */
-export type StoppedTask = (changing: () => void) => Promise<void>;
-
-/** Runs work that needs the game stopped. */
-export interface Downtime {
-  /**
-   * One exclusive operation: stops the game cleanly when it runs (or is about to be started again
-   * after a crash), runs `task`, and starts the game again when it ran, unless `task` failed after
-   * it began to change the server: then it stays stopped for someone to look. A failure of `task`
-   * is the outcome either way.
-   */
-  whileStopped(operation: string, task: StoppedTask): Promise<void>;
-  /**
-   * Whether the game last ended on its own, with an exit code; false when a signal ended it (a
-   * kill or a crash) or the server container lost it, so the world on disk may be half-written.
-   * True when no end is known.
-   */
-  readonly cleanEnd: boolean;
-}
 
 interface ControllerOptions {
   serverDir: string;
@@ -108,7 +93,6 @@ interface ControllerOptions {
   runner: Runner;
   store: ConfigStore;
   steam: ServerSteam;
-  backups: Pick<Backups, 'create'>;
   /** Writes a report when the game exits unexpectedly */
   crashes: Pick<CrashReports, 'record'>;
   log: LogBus;
@@ -320,24 +304,17 @@ export class ServerController implements Downtime {
     });
   }
 
-  restart(options: RestartOptions): Promise<void> {
-    return this.exclusive(async () => {
-      const wasUp = this.up;
-      await this.doStop();
-      if (options.backup) {
-        this.setOperation('Creating backup');
-        // A failed backup must not keep the server down.
-        await this.options.backups.create('restart', this.cleanEnd).then(
-          (backup) => backup ?? this.log('Backup skipped: nothing to back up yet'),
-          (error) => this.options.record('backup-failed', `Backup before the restart failed: ${messageOf(error)}`),
-        );
-      }
-      // A server that was down is started as by Start: when that fails, nobody tries again.
-      await (wasUp ? this.startAgain(options.update) : this.doStart(options.update));
-    });
+  /** Stops the game and starts it again, also when it was down, with `work` in between. */
+  restart({ work = NO_WORK, update }: RestartOptions = {}): Promise<void> {
+    return this.whileStopped(work.operation, work.task, { update });
   }
 
-  whileStopped(operation: string, task: StoppedTask): Promise<void> {
+  /**
+   * The one way the game is stopped for something and started again, see `Downtime`. With
+   * `restart` the game is started afterwards also when it was down, as by Start: when that fails,
+   * nobody tries again. Its `update` overrides the update settings for the start.
+   */
+  whileStopped(operation: string, task: StoppedTask, restart?: Pick<RestartOptions, 'update'>): Promise<void> {
     return this.exclusive(async () => {
       const wasUp = this.up;
       await this.doStop();
@@ -347,10 +324,11 @@ export class ServerController implements Downtime {
         await task(() => (changing = true));
       } catch (error) {
         // The task's error stays the outcome; a failed start is retried and recorded by startAgain.
-        if (wasUp && !changing) await this.startAgain().catch(() => {});
+        if (wasUp && !changing) await this.startAgain(restart?.update).catch(() => {});
         throw error;
       }
-      if (wasUp) await this.startAgain();
+      if (wasUp) await this.startAgain(restart?.update);
+      else if (restart) await this.doStart(restart.update);
     });
   }
 

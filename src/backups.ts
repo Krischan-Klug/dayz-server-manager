@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { ArchiveDir, extract, originFields, receive, tar } from './archives.js';
 import { HttpError } from './errors.js';
 import type { RecordEvent } from './events.js';
-import type { Downtime } from './server/controller.js';
+import type { Downtime, StoppedWork } from './server/downtime.js';
 import { ACCESS_FILES, BATTLEYE, isNativeCode, isRuntimeFile, isWorldFolder, missionDir, missionPath, MISSIONS, PROFILES, profilesDir, worldFolders } from './server/layout.js';
 import { messageOf } from './shared/format.js';
 import { mapOf } from './shared/missions.js';
@@ -26,6 +26,8 @@ const MANIFEST = 'backup.json';
 const ACCESS: string[] = Object.values(ACCESS_FILES);
 /** Only these count against `backup.keep`; manual and uploaded backups stay until deleted. */
 const AUTOMATIC: BackupReason[] = ['restart', 'before-restore', 'before-wipe'];
+/** What the status says while a backup is taken, by hand or for a planned restart */
+const CREATING = 'Creating backup';
 const WIPED: Record<WipeScope, string> = { all: 'world and players', world: 'world, players kept', players: 'players, world kept' };
 const MAX_UPLOAD_BYTES = 8 * 1024 ** 3;
 const MAX_UNPACKED_BYTES = 32 * 1024 ** 3;
@@ -60,6 +62,7 @@ interface BackupsOptions {
   /** Automatic backups to keep */
   keep: () => number;
   record: RecordEvent;
+  log: (text: string) => void;
 }
 
 /**
@@ -78,30 +81,28 @@ export class Backups extends ArchiveDir<BackupManifest> {
   }
 
   /**
-   * Takes a backup and records it; null when there is nothing to back up yet. The game must be
-   * stopped; `cleanStop` says whether it last ended cleanly. After an unclean end the backup is
-   * still taken: it may be the only copy.
-   */
-  async create(reason: BackupReason, cleanStop: boolean): Promise<Backup | null> {
-    const backup = await this.take(reason, cleanStop);
-    await this.prune();
-    if (backup) this.options.record('backup', `Backup created: ${backup.name}${cleanStop ? '' : ' (after an unclean stop)'}`, { backup: backup.name });
-    return backup;
-  }
-
-  /**
    * A manual backup as one operation, like a restore: the game is stopped when it runs, the
    * backup is taken, and the game starts again when it ran. A backup changes nothing on the
    * server, so the game starts again also when it fails.
    */
   backUp(server: Downtime): Promise<void> {
-    return server.whileStopped('Creating backup', async () => {
-      const backup = await this.create('manual', server.cleanEnd).catch((error: unknown) => {
-        this.options.record('backup-failed', `Backup failed: ${messageOf(error)}`);
-        throw error;
-      });
-      if (!backup) throw new HttpError(409, 'Nothing to back up yet');
+    return server.whileStopped(CREATING, async () => {
+      if (!(await this.create('manual', server.cleanEnd, 'Backup failed'))) throw new HttpError(409, 'Nothing to back up yet');
     });
+  }
+
+  /**
+   * The backup of a planned restart, as work for the downtime of that restart. It never fails: a
+   * backup that cannot be taken is recorded and must not keep the server down.
+   */
+  duringRestart(server: Pick<Downtime, 'cleanEnd'>): StoppedWork {
+    return {
+      operation: CREATING,
+      task: async () => {
+        const backup = await this.create('restart', server.cleanEnd, 'Backup before the restart failed').catch(() => undefined);
+        if (backup === null) this.options.log('Backup skipped: nothing to back up yet');
+      },
+    };
   }
 
   /** Takes over an uploaded backup after checking every entry. It is listed as `upload`. */
@@ -186,6 +187,24 @@ export class Backups extends ArchiveDir<BackupManifest> {
     } catch (error) {
       const reason = messageOf(error);
       this.options.record('operation-failed', reason.startsWith(`${what} failed`) ? reason : `${what} failed: ${reason}`);
+      throw error;
+    }
+  }
+
+  /**
+   * Takes a backup and records it; null when there is nothing to back up yet. The game must be
+   * stopped; `cleanStop` says whether it last ended cleanly. After an unclean end the backup is
+   * still taken: it may be the only copy. A failure is recorded as `backup-failed`, beginning
+   * with `failed`, and stays the outcome.
+   */
+  private async create(reason: 'manual' | 'restart', cleanStop: boolean, failed: string): Promise<Backup | null> {
+    try {
+      const backup = await this.take(reason, cleanStop);
+      await this.prune();
+      if (backup) this.options.record('backup', `Backup created: ${backup.name}${cleanStop ? '' : ' (after an unclean stop)'}`, { backup: backup.name });
+      return backup;
+    } catch (error) {
+      this.options.record('backup-failed', `${failed}: ${messageOf(error)}`);
       throw error;
     }
   }

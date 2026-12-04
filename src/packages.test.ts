@@ -6,23 +6,23 @@ import { DEFAULT_CONTENT } from './config/defaults.js';
 import { ConfigFiles } from './config/files.js';
 import { ConfigStore } from './config/store.js';
 import { Packages } from './packages.js';
-import type { Downtime } from './server/controller.js';
+import type { Downtime } from './server/downtime.js';
 import { entriesOf, StoppedGame, testFolder } from './testing.js';
 
 const { at, put, text } = testFolder();
 
 describe('Packages', () => {
   const store = () => new ConfigStore(at('instance.yaml'), at('content/content.yaml'), () => {});
-  const files = () => new ConfigFiles(at('install'), () => store().load().content.mission);
+  const files = (using = store()) => new ConfigFiles(at('install'), () => using.load().content.mission);
   let events: string[];
-  const packages = () =>
+  const packages = (using = store()) =>
     new Packages({
-      contentDir: at('content'),
+      store: using,
       serverDir: at('install'),
-      files: files(),
+      files: files(using),
       dir: at('packages'),
       stagingDir: at('staging'),
-      origin: () => ({ instance: 'Dev', mission: store().load().content.mission, gameBuild: '100', mods: [{ id: '1', name: 'cf', title: 'CF' }] }),
+      origin: () => ({ instance: 'Dev', mission: using.load().content.mission, gameBuild: '100', mods: [{ id: '1', name: 'cf', title: 'CF' }] }),
       managerVersion: '1.2.3',
       record: (type, line) => events.push(`${type}: ${line}`),
     });
@@ -90,9 +90,11 @@ describe('Packages', () => {
     expect(packages().compare('profiles/Mod/roles.json')).toEqual({ current: 'v2', package: 'v1' });
     expect(() => packages().compare('../instance.yaml')).toThrow('not a config file');
     const game = new StoppedGame();
-    // Refused before the operation begins.
-    expect(() => packages().apply({ profiles: ['profiles/server.log'], keepWorld: false }, game)).toThrow('not a profiles/ file');
+    // Refused by the check, before anything begins; an import nobody checked refuses the same way.
+    expect(() => packages().check({ profiles: ['profiles/server.log'], keepWorld: false })).toThrow('not a profiles/ file');
+    await expect(packages().apply({ profiles: ['profiles/server.log'], keepWorld: false }, game)).rejects.toThrow('not a profiles/ file');
     expect(game.ran).toEqual([]);
+    expect(packages().check({ profiles: ['profiles/Mod/kept.json'], keepWorld: false })).toEqual(preview);
 
     await packages().apply({ profiles: ['profiles/Mod/kept.json'], keepWorld: false }, game);
     expect(game.ran).toEqual([{ operation: 'Applying config package', changing: true }]);
@@ -187,11 +189,58 @@ describe('Packages', () => {
     await expect(one.stage(one.fileOf(name))).rejects.toThrow('being imported');
     await expect(one.stageUpload(Readable.from([Buffer.alloc(1)]))).rejects.toThrow('being imported');
     expect(() => one.discard()).toThrow('being imported');
-    expect(() => one.apply({ profiles: [], keepWorld: false }, server)).toThrow('being imported');
+    expect(() => one.check({ profiles: [], keepWorld: false })).toThrow('being imported');
+    await expect(one.apply({ profiles: [], keepWorld: false }, server)).rejects.toThrow('being imported');
     stopped();
     await applying;
-    await one.stage(one.fileOf(name));
+    // Nothing is staged after the import, and a package that is still being staged is not at rest.
+    expect(() => one.check({ profiles: [], keepWorld: false })).toThrow('No package is staged');
+    const staging = one.stage(one.fileOf(name));
+    expect(() => one.check({ profiles: [], keepWorld: false })).toThrow('being staged');
+    await staging;
     one.discard();
+  });
+
+  it('carries the content as the store saves it, and takes the imported content to the store', async () => {
+    // Written by hand: a comment, a key this version does not know, keys left out.
+    put('content/content.yaml', '# by hand\nmission: m\nfuture: 1\nmods: [{ id: "1", name: a }]');
+    const { name } = await packages().create('export');
+    fs.mkdirSync(at('unpacked'));
+    await tar('-xzf', packages().fileOf(name), ['-C', at('unpacked')]);
+    const packed = text('unpacked/content.yaml');
+    store().saveContent(store().load().content);
+    expect(packed).toBe(text('content/content.yaml'));
+
+    // An import replaces the content whatever revision anyone holds; a save based on that revision is refused afterwards.
+    store().saveContent({ ...DEFAULT_CONTENT, mission: 'm', mods: [] });
+    const { revisions } = store().load();
+    await stageLatest();
+    await packages().apply({ profiles: [], keepWorld: false }, new StoppedGame());
+    expect(text('content/content.yaml')).toBe(packed);
+    expect(() => store().saveContent({ ...DEFAULT_CONTENT, mission: 'm' }, revisions.content)).toThrow('changed elsewhere');
+  });
+
+  it('imports over a content.yaml that is invalid on disk: the preview compares with the last valid version, the import repairs the file', async () => {
+    const one = store();
+    one.saveContent({ ...DEFAULT_CONTENT, mission: 'm', mods: [{ id: '1', name: 'a' }] });
+    put(`${mission}/a.xml`, 'v1');
+    const { name } = await packages(one).create('export');
+    one.saveContent({ ...DEFAULT_CONTENT, mission: 'm', mods: [{ id: '2', name: 'b' }] });
+    // The manager runs with this version, then the file breaks.
+    expect(one.load().content.mods).toEqual([{ id: '2', name: 'b' }]);
+    put('content/content.yaml', 'mission: [broken');
+    expect(() => one.loadExact()).toThrow('content.yaml is not valid');
+
+    const all = packages(one);
+    const preview = await all.stage(all.fileOf(name));
+    expect(preview.mods).toEqual({ added: [{ id: '1', name: 'a', title: 'a' }], removed: [{ id: '2', name: 'b', title: 'b' }], reordered: false });
+    expect(all.preview()).toEqual(preview);
+    await all.apply({ profiles: [], keepWorld: false }, new StoppedGame());
+    expect(one.loadExact().content.mods).toEqual([{ id: '1', name: 'a' }]);
+    // What was saved before the import is what the manager ran with, not the broken file: it can be staged again.
+    const [saved] = await all.list();
+    expect(saved!.manifest).toMatchObject({ label: 'before-import', automatic: true });
+    expect((await all.stage(all.fileOf(saved!.name))).mods.added).toEqual([{ id: '2', name: 'b', title: 'b' }]);
   });
 
   it('records an import that fails after it declared the change, and deletes nothing before the new files are in place', async () => {

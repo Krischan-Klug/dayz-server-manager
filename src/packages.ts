@@ -4,12 +4,11 @@ import type { Readable } from 'node:stream';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { ArchiveDir, extract, originFields, receive, tar } from './archives.js';
-import { writeAtomic } from './atomic.js';
 import type { ConfigFiles } from './config/files.js';
-import { readContent } from './config/store.js';
+import { readContent, writeContent, type ConfigStore } from './config/store.js';
 import { HttpError } from './errors.js';
 import type { RecordEvent } from './events.js';
-import type { Downtime } from './server/controller.js';
+import type { Downtime } from './server/downtime.js';
 import { isNativeCode, MISSIONS, PROFILES } from './server/layout.js';
 import { messageOf } from './shared/format.js';
 import { mapOf } from './shared/missions.js';
@@ -54,6 +53,7 @@ function allows(entry: string, type: 'file' | 'directory'): boolean {
   return area === MISSIONS && (parts.length > 3 || type === 'directory');
 }
 
+/** The content a package carries, once it is unpacked into `dir`. */
 const readSettings = (dir: string) => readContent(path.join(dir, SETTINGS));
 
 function settingChanges(current: Record<string, SettingChange['to']>, next: Record<string, SettingChange['to']>): SettingChange[] {
@@ -64,8 +64,8 @@ function settingChanges(current: Record<string, SettingChange['to']>, next: Reco
 }
 
 interface PackagesOptions {
-  /** content.yaml and files/ of this instance */
-  contentDir: string;
+  /** Owns the live content.yaml: asked for the current content, handed the imported one */
+  store: Pick<ConfigStore, 'load' | 'saveContent'>;
   serverDir: string;
   files: ConfigFiles;
   dir: string;
@@ -112,8 +112,7 @@ export class Packages extends ArchiveDir<PackageManifest> {
         ...this.options.origin(),
       };
       fs.writeFileSync(path.join(work, MANIFEST), JSON.stringify(manifest, null, 2));
-      const settings = path.join(this.options.contentDir, SETTINGS);
-      if (fs.existsSync(settings)) fs.copyFileSync(settings, path.join(work, SETTINGS));
+      writeContent(path.join(work, SETTINGS), this.options.store.load().content);
       this.options.files.copyInto(path.join(work, FILES));
       const entries = [MANIFEST, SETTINGS, FILES].filter((entry) => fs.existsSync(path.join(work, entry)));
       const created = await this.addArchive(label, (file) => tar('-czf', file, ['-C', work, ...entries]));
@@ -161,11 +160,15 @@ export class Packages extends ArchiveDir<PackageManifest> {
     }
   }
 
-  /** What applying the staged package would change, or null when nothing is staged. */
+  /**
+   * What applying the staged package would change, or null when nothing is staged. The settings
+   * are compared with what the manager runs with: the last valid version while the live
+   * content.yaml is invalid, which an import repairs.
+   */
   preview(): PackagePreview | null {
-    const { stagingDir, contentDir, files, origin } = this.options;
+    const { stagingDir, store, files, origin } = this.options;
     if (!this.staged()) return null;
-    const [current, next] = [readSettings(contentDir), readSettings(stagingDir)];
+    const [current, next] = [store.load().content, readSettings(stagingDir)];
     return {
       manifest: manifestSchema.parse(JSON.parse(fs.readFileSync(path.join(stagingDir, MANIFEST), 'utf8'))),
       installedBuild: origin().gameBuild,
@@ -185,46 +188,51 @@ export class Packages extends ArchiveDir<PackageManifest> {
   }
 
   /**
+   * Checks an import before anything happens: a package is staged, at rest, and offers every
+   * chosen profiles/ file. Answers with what applying it changes.
+   */
+  check({ profiles }: ApplyRequest): PackagePreview {
+    this.ensureIdle();
+    const preview = this.preview();
+    if (!preview) throw new HttpError(409, 'No package is staged');
+    const offered = new Set([...preview.profiles.added, ...preview.profiles.changed]);
+    const unknown = profiles.find((file) => !offered.has(file));
+    if (unknown) throw new HttpError(400, `${unknown}: not a profiles/ file of this package`);
+    return preview;
+  }
+
+  /**
    * Takes over the staged package as one operation: the game is stopped when it runs, the current
    * configuration is saved to the history, the package applied and the game started again. Mission
-   * files and settings are taken as a whole, of profiles/ only the chosen files. Throws at once
-   * when the selection does not fit the package. Until it is done, the staged package cannot be
+   * files and settings are taken as a whole, of profiles/ only the chosen files. The content
+   * replaces the live one whatever anyone has open. Until it is done, the staged package cannot be
    * replaced or discarded, so what is applied is what this preview showed.
    */
-  apply({ profiles, keepWorld }: ApplyRequest, server: Downtime): Promise<void> {
-    this.ensureIdle();
+  async apply(selection: ApplyRequest, server: Downtime): Promise<void> {
+    const preview = this.check(selection);
     this.busy = 'importing';
-    let started = false;
     try {
-      const preview = this.preview();
-      if (!preview) throw new HttpError(409, 'No package is staged');
-      const offered = new Set([...preview.profiles.added, ...preview.profiles.changed]);
-      const unknown = profiles.find((file) => !offered.has(file));
-      if (unknown) throw new HttpError(400, `${unknown}: not a profiles/ file of this package`);
+      await server.whileStopped('Applying config package', async (changing) => {
+        const { stagingDir, store, serverDir, files } = this.options;
+        try {
+          await this.save('before-import', true);
+          const content = readSettings(stagingDir);
+          changing();
+          files.restore(path.join(stagingDir, FILES), content.mission, selection.profiles);
+          store.saveContent(content);
+        } catch (error) {
+          this.options.record('operation-failed', `Config package import failed: ${messageOf(error)}`);
+          throw error;
+        }
+        const moved = selection.keepWorld && preview.mission?.sameMap === true && moveWorld(serverDir, preview.mission.from, preview.mission.to);
+        this.clear();
 
-      started = true;
-      return server
-        .whileStopped('Applying config package', async (changing) => {
-          const { stagingDir, contentDir, serverDir, files } = this.options;
-          try {
-            await this.save('before-import', true);
-            changing();
-            files.restore(path.join(stagingDir, FILES), readSettings(stagingDir).mission, profiles);
-            writeAtomic(path.join(contentDir, SETTINGS), fs.readFileSync(path.join(stagingDir, SETTINGS), 'utf8'));
-          } catch (error) {
-            this.options.record('operation-failed', `Config package import failed: ${messageOf(error)}`);
-            throw error;
-          }
-          const moved = keepWorld && preview.mission?.sameMap === true && moveWorld(serverDir, preview.mission.from, preview.mission.to);
-          this.clear();
-
-          const { manifest } = preview;
-          const label = manifest.label ? ` "${manifest.label}"` : '';
-          this.options.record('imported', `Config package${label} from ${manifest.instance} imported${moved ? `, world moved to ${preview.mission!.to}` : ''}`);
-        })
-        .finally(() => (this.busy = null));
+        const { manifest } = preview;
+        const label = manifest.label ? ` "${manifest.label}"` : '';
+        this.options.record('imported', `Config package${label} from ${manifest.instance} imported${moved ? `, world moved to ${preview.mission!.to}` : ''}`);
+      });
     } finally {
-      if (!started) this.busy = null;
+      this.busy = null;
     }
   }
 

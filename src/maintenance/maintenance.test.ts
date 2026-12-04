@@ -108,6 +108,8 @@ describe('RestartPlanner', () => {
 
 let now: Date;
 const clock = () => now;
+/** The backup work the coordinator is given for its restarts */
+const BACKUP = { operation: 'Creating backup', task: async () => {} };
 
 class FakeServer implements MaintainedServer {
   busy = false;
@@ -129,7 +131,7 @@ class FakeServer implements MaintainedServer {
   }
   async start() {}
   async stop() {}
-  async restart(options: RestartOptions) {
+  async restart(options: RestartOptions = {}) {
     this.restarts.push(options);
     this.onRestart();
     this.startedAt = now.toISOString();
@@ -199,6 +201,7 @@ function setup(settings: Partial<InstanceConfig> = {}, mods: ModRef[] = [{ id: '
   });
   const maintenance = new Maintenance({
     server,
+    backup: () => BACKUP,
     announcer: server,
     watcher,
     steam,
@@ -294,7 +297,7 @@ describe('Maintenance', () => {
 
     server.onRestart = steam.install;
     await advance(5);
-    expect(server.restarts).toEqual([{ backup: true, update: { game: false, mods: true } }]);
+    expect(server.restarts).toEqual([{ work: BACKUP, update: { game: false, mods: true } }]);
     expect(events).toEqual(['restarted: Restarted: mod update (Sahrani)']);
     expect(maintenance.status().restart).toBeNull();
   });
@@ -326,7 +329,7 @@ describe('Maintenance', () => {
     steam.latest = '101';
     const restart = server.restart.bind(server);
     // The stop fails: the server keeps running as it was.
-    server.restart = async (options) => {
+    server.restart = async (options = {}) => {
       server.restarts.push(options);
       throw new Error('The server did not stop');
     };
@@ -382,6 +385,13 @@ describe('Maintenance', () => {
     await settle();
     expect(maintenance.status().restart).not.toBeNull();
     expect(steam.downloads).toEqual([['2'], ['2']]);
+  });
+
+  it('gives a planned restart the backup as its work only when the settings ask for one', async () => {
+    const { server, maintenance, advance } = setup({ backup: { ...DEFAULT_INSTANCE.backup, onRestart: false } });
+    maintenance.planManual(1);
+    await advance(1);
+    expect(server.restarts).toEqual([{ work: undefined, update: { game: true, mods: true } }]);
   });
 
   it('plans manual restarts only for a running server, and manual actions drop the plan', async () => {
@@ -465,7 +475,8 @@ describe('Mod updates downloaded ahead', () => {
 
     // The restart does not wait for SteamCMD with the game down, and the plan is dropped as always.
     await maintenance.act('restart');
-    expect(server.restarts).toEqual([{ backup: false }]);
+    // The Restart button takes no backup.
+    expect(server.restarts).toEqual([{}]);
     expect(maintenance.updates().downloading).toBe(false);
     await settle();
     expect(logs).toContain('Mod update download ended for a manual operation: Sahrani');
@@ -493,9 +504,11 @@ describe('Mod updates downloaded ahead', () => {
 
     await maintenance.checkUpdates();
     expect(maintenance.updates().downloading).toBe(true);
+    const plan = maintenance.planManual(10);
     server.busy = true;
     expect(() => maintenance.manual(async () => {})).toThrow('Another operation is in progress');
     expect(maintenance.updates().downloading).toBe(true);
+    expect(maintenance.status().restart).toEqual(plan);
   });
 
   it('downloads the updates that turn up during a download before the restart as well', async () => {

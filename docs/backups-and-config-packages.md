@@ -14,8 +14,13 @@ the current state ("Before restore", "Before wipe" backups, a `before-import` pa
 leaves a way back. A failure before anything on the server changed (the check, that safety backup,
 or any manual backup) starts the game again; one after the changes began leaves it stopped for
 someone to look. Every failure is recorded: `backup-failed` for a manual backup or one before a
-planned restart, `operation-failed` for a restore, wipe or import. While mod updates are being
-downloaded ahead of a planned restart, these operations are refused until the download is done.
+planned restart, `operation-failed` for a restore, wipe or import.
+
+A request is checked before any of this begins, and one that cannot work is refused at once with
+the reason, while nothing has changed: a restore of a backup that is invalid, lacks a chosen part
+or holds the world of another map, an import with nothing staged or with a file the package does
+not offer, and any of them while another operation runs. Only a request that is accepted drops a
+[planned restart](server.md#planned-restarts) and ends a mod download ahead of it.
 
 Each new archive is checked like an upload before it gets its name, so one that could not be
 restored fails at once, loudly. Archives never contain links or native code (`.so`, `.dll`, `.exe`
@@ -71,8 +76,9 @@ hand per mod where needed.
 
 A config package carries the mission name, the mod lists, the `serverDZ.cfg` entries, and a
 copy of the mission folder and the `profiles/` config files as they are on the server, without
-runtime data (`storage_*`, logs, dumps). It does not carry instance settings, accounts, users or
-hooks. The typical flow: export on a test instance, import on production. A new instance can
+runtime data (`storage_*`, logs, dumps). The settings in it are the ones the manager runs with,
+written as a save writes them, not a copy of the file with its comments. It does not carry
+instance settings, accounts, users or hooks. The typical flow: export on a test instance, import on production. A new instance can
 import before its server is installed: the first install then downloads the package's mods and
 keeps its mission.
 
@@ -96,5 +102,12 @@ different game build. Then:
 - Uploads are checked like backups (512 MB uploaded, 2 GB unpacked). Unknown keys in
   `content.yaml` are ignored, so packages of older and newer versions stay importable; what a save
   would refuse (a mod twice, an entry the manager writes, a line break in a value) is refused.
+- The settings replace the current ones like a save does, whatever a Config page has open: that
+  page is told on its next save that the settings were changed elsewhere. The file is written the
+  way every save writes it, with the keys this version knows.
+- An import also works while `content.yaml` is
+  [invalid on disk](mods-and-config.md#game-settings), and repairs it: the preview compares with
+  the last valid version, the one the manager goes on with, and that version is what the
+  `before-import` package holds.
 - While an import runs, the staged package cannot be replaced or discarded (`409`), so what is
   applied is what the preview showed.

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterAll, beforeEach } from 'vitest';
 import { scanTar } from './archives.js';
 import { HttpError } from './errors.js';
-import type { Downtime, StoppedTask } from './server/controller.js';
+import type { Downtime, StoppedTask } from './server/downtime.js';
 import type { GameExit, Runner, RunnerListener, RunnerStats, RunnerStatus, StopSignal } from './server/runner.js';
 
 const created: string[] = [];

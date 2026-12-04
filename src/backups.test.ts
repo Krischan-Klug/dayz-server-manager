@@ -11,10 +11,24 @@ import { entriesOf, StoppedGame, testFolder } from './testing.js';
 const { at, put, text, exists } = testFolder();
 let origin: Origin;
 let events: string[];
+let logs: string[];
 const world = (mission = 'empty.sahrani') => `server/mpmissions/${mission}/storage_1`;
 
-const backups = (keep = 5) =>
-  new Backups({ dir: at('backups'), serverDir: at('server'), origin: () => origin, keep: () => keep, record: (type, line) => events.push(`${type}: ${line}`) });
+const backups = (keep = 5, from = () => origin) =>
+  new Backups({
+    dir: at('backups'),
+    serverDir: at('server'),
+    origin: from,
+    keep: () => keep,
+    record: (type, line) => events.push(`${type}: ${line}`),
+    log: (line) => logs.push(line),
+  });
+/** Takes a backup by hand, or as a planned restart does, of a game that ended cleanly or not; answers with it. */
+async function take(reason: 'manual' | 'restart' = 'manual', clean = true, keep?: number) {
+  const game = new StoppedGame(clean);
+  await (reason === 'manual' ? backups(keep).backUp(game) : backups(keep).duringRestart(game).task(() => {}));
+  return (await backups().list())[0]!;
+}
 
 /** A hand-made .tar.gz, for archives `tar` would not write. */
 function tarGz(entries: { name: string; type?: string; content?: string; link?: string; mode?: string }[]): Buffer {
@@ -49,6 +63,7 @@ const safetyBackups = (reason: 'before-restore' | 'before-wipe') => fs.readdirSy
 
 beforeEach(() => {
   events = [];
+  logs = [];
   origin = { instance: 'Test', mission: 'empty.sahrani', gameBuild: '100', mods: [{ id: '1', name: 'cf', title: 'CF' }] };
   put(`${world()}/data/events.bin`, 'world v1');
   put(`${world()}/players.db`, 'players v1');
@@ -72,7 +87,7 @@ describe('Backups', () => {
 
   it('marks every backup taken after an unclean end of the game, and an upload keeps the mark', async () => {
     await backups().backUp(new StoppedGame(false));
-    await backups().create('restart', false);
+    await take('restart', false);
     const [restart, manual] = await backups().list();
     expect([manual!.manifest, restart!.manifest]).toMatchObject([
       { reason: 'manual', cleanStop: false },
@@ -95,16 +110,44 @@ describe('Backups', () => {
     await expect(backups().backUp(game)).rejects.toThrow('Nothing to back up yet');
     expect(events).toEqual([]);
 
-    const failing = new Backups({ dir: at('backups'), serverDir: at('server'), origin: () => { throw new Error('no space'); }, keep: () => 5, record: (type, line) => events.push(`${type}: ${line}`) });
+    const failing = backups(5, () => {
+      throw new Error('no space');
+    });
     await expect(failing.backUp(game)).rejects.toThrow('no space');
     expect(events).toEqual(['backup-failed: Backup failed: no space']);
     expect(game.ran.map((run) => run.changing)).toEqual([false, false]);
   });
 
+  it('takes the backup of a planned restart as work that never fails: a backup that cannot be taken is recorded, and the restart goes on', async () => {
+    const game = new StoppedGame();
+    const { operation, task } = backups().duringRestart(game);
+    expect(operation).toBe('Creating backup');
+    let changing = false;
+    await task(() => (changing = true));
+    const [backup] = await backups().list();
+    expect(backup!.manifest).toMatchObject({ reason: 'restart', cleanStop: true });
+    expect(events).toEqual([`backup: Backup created: ${backup!.name}`]);
+
+    const failing = backups(5, () => {
+      throw new Error('no space');
+    });
+    await failing.duringRestart(game).task(() => (changing = true));
+    expect(events.slice(1)).toEqual(['backup-failed: Backup before the restart failed: no space']);
+    expect(logs).toEqual([]);
+
+    // Nothing to back up yet is neither a backup nor a failure.
+    fs.rmSync(at('server'), { recursive: true });
+    await backups().duringRestart(game).task(() => (changing = true));
+    expect(events).toHaveLength(2);
+    expect(logs).toEqual(['Backup skipped: nothing to back up yet']);
+    expect(changing).toBe(false);
+    expect(await backups().list()).toHaveLength(1);
+  });
+
   it.skipIf(process.platform === 'win32')('takes no links into a backup: symbolic links stay out, hard links go in as copies', async () => {
     fs.symlinkSync('/etc/passwd', at('server/profiles/Mod/planted'));
     fs.linkSync(at('server/profiles/Mod/config.json'), at('server/profiles/Mod/config-copy.json'));
-    const backup = (await backups().create('manual', true))!;
+    const backup = await take();
     const entries = await entriesOf(backups().fileOf(backup.name));
     expect(entries).toEqual(expect.arrayContaining(['profiles/Mod/config.json', 'profiles/Mod/config-copy.json']));
     expect(entries).not.toContain('profiles/Mod/planted');
@@ -114,7 +157,7 @@ describe('Backups', () => {
   });
 
   it('writes the manifest first and the world, profiles/ without logs and the access lists', async () => {
-    const backup = (await backups().create('manual', true))!;
+    const backup = await take();
     expect(backup.manifest).toMatchObject({ format: 1, reason: 'manual', ...origin, parts: ['world', 'profiles', 'access'] });
     const entries = await entriesOf(backups().fileOf(backup.name));
     expect(entries[0]).toBe('backup.json');
@@ -134,14 +177,14 @@ describe('Backups', () => {
   it('leaves out of profiles/ exactly what an archive refuses or never needs: native code under any ending, logs and dumps', async () => {
     for (const name of ['x.dll.1', 'libmod.so.1.2', 'Mod/tool.EXE', 'Mod/crash.mdmp', 'server.ADM']) put(`server/profiles/${name}`, 'x');
     put('server/profiles/Mod/also.json', 'kept');
-    const backup = (await backups().create('manual', true))!;
+    const backup = await take();
     const entries = (await entriesOf(backups().fileOf(backup.name))).filter((entry) => entry.startsWith('profiles/'));
     expect(entries.filter((entry) => !entry.endsWith('/')).sort()).toEqual(['profiles/Mod/also.json', 'profiles/Mod/config.json']);
   });
 
   it('counts every storage_* folder of the mission as world: backed up, wiped and replaced by a restore', async () => {
     put('server/mpmissions/empty.sahrani/storage_old/data/events.bin', 'old world');
-    const backup = (await backups().create('manual', true))!;
+    const backup = await take();
     expect(await entriesOf(backups().fileOf(backup.name))).toEqual(expect.arrayContaining(['world/storage_1/players.db', 'world/storage_old/data/events.bin']));
     await backups().wipe('all', new StoppedGame());
     expect(exists('server/mpmissions/empty.sahrani/storage_old')).toBe(false);
@@ -151,7 +194,7 @@ describe('Backups', () => {
   });
 
   it('lists archives without a valid manifest as invalid', async () => {
-    await backups().create('manual', true);
+    await take();
     put('backups/2020-01-01_00-00-00.tar.gz', 'not an archive');
     fs.utimesSync(at('backups/2020-01-01_00-00-00.tar.gz'), 1_577_836_800, 1_577_836_800);
     const list = await backups().list();
@@ -186,17 +229,17 @@ describe('Backups', () => {
   });
 
   it('keeps only the newest automatic backups; manual and uploaded ones stay', async () => {
-    await backups(1).create('manual', true);
-    await backups(1).create('restart', true);
-    await backups(1).create('restart', true);
-    await backups(1).create('manual', true);
+    await take('manual', true, 1);
+    await take('restart', true, 1);
+    await take('restart', true, 1);
+    await take('manual', true, 1);
     await upload(fs.readFileSync(backups().fileOf((await backups().list())[0]!.name)));
     expect((await backups(1).list()).map((backup) => backup.manifest!.reason).sort()).toEqual(['manual', 'manual', 'restart', 'upload']);
   });
 
   it('never counts unclean automatic backups toward the limit, and deletes all older than the oldest clean one kept', async () => {
-    for (const clean of [true, false, true, false, true, false]) await backups(2).create('restart', clean);
-    await backups(2).create('manual', false);
+    for (const clean of [true, false, true, false, true, false]) await take('restart', clean, 2);
+    await take('manual', false, 2);
     const list = await backups(2).list();
     expect(list.map((backup) => `${backup.manifest!.reason} ${backup.manifest!.cleanStop}`)).toEqual([
       'manual false',
@@ -252,7 +295,7 @@ describe('Backups', () => {
     const native = tarGz([{ name: 'backup.json', content: manifest({ parts: ['profiles'] }) }, { name: 'profiles/Mod/loader.so', content: 'x' }]);
     await expect(upload(native)).rejects.toThrow('profiles/Mod/loader.so: not expected here');
     put('server/profiles/Mod/helper.dll', 'native');
-    const backup = (await backups().create('manual', true))!;
+    const backup = await take();
     expect((await entriesOf(backups().fileOf(backup.name))).filter((entry) => entry.endsWith('.dll'))).toEqual([]);
   });
 
@@ -272,7 +315,7 @@ describe('Backups', () => {
   });
 
   it('restores each part: the world, profiles/ entry by entry and the access lists', async () => {
-    const backup = (await backups().create('manual', true))!;
+    const backup = await take();
     put(`${world()}/players.db`, 'players v2');
     fs.rmSync(at(`${world()}/data`), { recursive: true });
     put('server/mpmissions/empty.sahrani/storage_2/players.db', 'another instance id');
@@ -301,7 +344,7 @@ describe('Backups', () => {
   });
 
   it('restores the world into another mission on the same map, but refuses another map', async () => {
-    const backup = (await backups().create('manual', true))!;
+    const backup = await take();
     origin = { ...origin, mission: 'custom.sahrani' };
     await backups().restore(backup.name, ['world'], new StoppedGame());
     expect(text(`${world('custom.sahrani')}/players.db`)).toBe('players v1');
@@ -313,7 +356,7 @@ describe('Backups', () => {
   });
 
   it('saves the current state as a safety backup before it declares the first change of a restore', async () => {
-    const backup = (await backups().create('manual', true))!;
+    const backup = await take();
     put(`${world()}/players.db`, 'players v2');
     const whenChanging: string[] = [];
     const game = new StoppedGame(true, () => whenChanging.push(`${safetyBackups('before-restore')} safety backup, ${text(`${world()}/players.db`)}`));
@@ -370,7 +413,7 @@ describe('Backups', () => {
 
   it('declares no change when a restore fails before it changed anything, and records the failure', async () => {
     put(`${world()}/data/big.bin`, randomBytes(400_000));
-    const backup = (await backups().create('manual', true))!;
+    const backup = await take();
     const file = backups().fileOf(backup.name);
     // Damaged after the manifest: the check passes, unpacking fails.
     fs.truncateSync(file, Math.floor(fs.statSync(file).size * 0.6));
@@ -384,7 +427,7 @@ describe('Backups', () => {
   });
 
   it('puts everything back when a restore fails halfway, after it declared the change', async () => {
-    const backup = (await backups().create('manual', true))!;
+    const backup = await take();
     put(`${world()}/players.db`, 'players v2');
     put('server/ban.txt', 'bans v2');
     // battleye/ is now a file: the last access list cannot be put in place.

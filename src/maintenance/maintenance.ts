@@ -4,6 +4,7 @@ import { every } from '../every.js';
 import type { RecordEvent } from '../events.js';
 import type { Announcer } from '../players/announcer.js';
 import type { RestartOptions, RunStatus } from '../server/controller.js';
+import type { StoppedWork } from '../server/downtime.js';
 import { clock, messageOf } from '../shared/format.js';
 import { reasonText } from '../shared/restart.js';
 import type { ModUpdate, RestartPlan, RestartReason, ServerAction, Status, UpdateState } from '../shared/types.js';
@@ -20,11 +21,13 @@ export interface MaintainedServer {
   runStatus(): RunStatus;
   start(): Promise<void>;
   stop(): Promise<void>;
-  restart(options: RestartOptions): Promise<void>;
+  restart(options?: RestartOptions): Promise<void>;
 }
 
 interface MaintenanceOptions {
   server: MaintainedServer;
+  /** The world backup a planned restart takes while the game is stopped, when the settings ask for one */
+  backup: () => StoppedWork;
   /** Sends the in-game warnings */
   announcer: Pick<Announcer, 'broadcast'>;
   watcher: UpdateWatcher;
@@ -82,19 +85,21 @@ export class Maintenance {
     }
   }
 
-  /** Start, stop or restart right away. Whatever was planned is dropped. Throws at once like `manual`. */
+  /** Start, stop or restart right away, as an operation by hand: see `manual`. */
   act(action: ServerAction): Promise<void> {
     return this.manual(async () => {
       if (action !== 'restart') return this.options.server[action]();
-      await this.options.server.restart({ backup: false });
+      await this.options.server.restart();
       this.options.record('restarted', 'Restarted: manual restart');
     });
   }
 
   /**
-   * Starts a manual server operation, such as a restore; whatever was planned is dropped, and so is
-   * a mod download ahead of a planned restart. Throws at once when the server is busy or the
-   * operation refuses to start.
+   * Begins an operation by hand, such as a restore, which becomes the one running operation; the
+   * promise is its outcome. Whoever calls has checked the request before: whatever is to refuse it
+   * has done so by now, while nothing has changed. Throws at once while another operation runs,
+   * the last refusal there is. Only an operation that begins drops whatever was planned and ends a
+   * mod download ahead of a planned restart.
    */
   manual(operation: () => Promise<void>): Promise<void> {
     if (this.options.server.busy) throw new HttpError(409, 'Another operation is in progress');
@@ -290,7 +295,7 @@ export class Maintenance {
     const { startedAt } = this.options.server.runStatus();
     this.pending = this.targets(reasons);
     try {
-      await this.options.server.restart({ backup: settings.backup.onRestart, update });
+      await this.options.server.restart({ work: settings.backup.onRestart ? this.options.backup() : undefined, update });
       this.options.record('restarted', `Restarted: ${text}`);
     } catch {
       // The controller reports its own errors.

@@ -81,10 +81,17 @@ One coordinator owns every planned restart, so restarts never overlap or loop:
 - **Start, Stop, Restart** and every operation that stops the game (backup, restore, wipe, config
   package import) act at once and drop the plan; only one of them runs at a time. A mod download
   ahead of a planned restart (see below) is ended for them, so that they begin at once instead of
-  waiting for SteamCMD. While the server is stopped, nothing is planned.
+  waiting for SteamCMD. A request that is refused changes nothing: one that cannot work (a restore
+  of a backup without the chosen parts, an import with nothing staged) or that arrives while
+  another operation runs leaves the plan and the download as they were. While the server is
+  stopped, nothing is planned.
 - **Backups**: a planned restart takes a world backup while the game is stopped, when **Back up on
   every planned restart** is on. The Restart button takes none. A failed backup does not keep the
   server down; it is recorded as `backup-failed`.
+- **One way down and up again.** A restart and every operation that needs the game stopped go
+  through the same steps: stop the game cleanly, do the work (for a planned restart its backup, if
+  any), start the game. They differ only in the work and in one rule: a restart starts the game
+  also when it was down, the others only when it ran.
 
 A restart planned with a countdown is carried out by the coordinator; planning and cancelling it
 are recorded with the user, the restart itself names nobody.

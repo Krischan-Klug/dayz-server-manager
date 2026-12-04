@@ -70,7 +70,7 @@ const origin = (): Origin => {
 };
 const { version } = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
 const packages = new Packages({
-  contentDir: env.contentDir,
+  store,
   serverDir: env.serverDir,
   files,
   dir: env.packagesDir,
@@ -85,6 +85,7 @@ const backups = new Backups({
   origin,
   keep: () => instance().backup.keep,
   record: events.record,
+  log: logManager,
 });
 const crashes = new CrashReports({ dir: env.crashesDir, serverDir: env.serverDir, origin, log: logManager });
 const workshop = new Workshop(() => secrets.values.steamApiKey);
@@ -103,7 +104,6 @@ const controller = new ServerController({
   runner,
   store,
   steam,
-  backups,
   crashes,
   log,
   record: events.record,
@@ -137,6 +137,7 @@ const announcer = new Announcer({
 });
 const maintenance = new Maintenance({
   server: controller,
+  backup: () => backups.duringRestart(controller),
   announcer,
   watcher,
   steam,

@@ -31,9 +31,9 @@ see the HTTP answer, the files on disk, the recorded events and whether the game
 Shared helpers are in `src/testing.ts` (not part of the build): temp folders that are removed
 after the test file, file helpers, the in-memory runner (`FakeRunner`) and `StoppedGame`, a
 stand-in for the stopped game that has no rule of its own. The rule of `whileStopped` (when the
-game is started again after the work) is tested once, with the controller in
-`src/server/server.test.ts`; the backup and config package tests check what the work itself does
-and when it declares its first change. Tests wait for what they expect, never for a fixed time:
+game is started again after the work, for a restart also when it was down) is tested once, with
+the controller in `src/server/server.test.ts`; the backup and config package tests check what the
+work itself does and when it declares its first change. Tests wait for what they expect, never for a fixed time:
 they inject clocks and timings, use Vitest's fake timers, or count what the code under test did.
 Output a test does not check is silenced. The UI's tests share `ui/src/testing.ts`.
 
@@ -46,7 +46,7 @@ Output a test does not check is silenced. The UI's tests share `ui/src/testing.t
 | `src/shared/` | Shared by backend and UI: the API types (`types.ts`), events (`events.ts`), hooks (`hooks.ts`), roles (`roles.ts`), text formatting (`format.ts`), the bounds of numbers the API and the UI's inputs share (`limits.ts`), the mod title, load order rule and mod list comparison (`mods.ts`), the patterns of player ids (`players.ts`), message and `serverDZ.cfg` helpers. |
 | `src/config/` | Config schema (`schema.ts`), defaults, the store for `instance.yaml` and `content.yaml`, the config files. |
 | `src/maintenance/` | The restart coordinator: schedule, update checks and the plan. |
-| `src/server/` | Server controller, runner client, RCon, mod installation, `serverDZ.cfg`. `layout.ts` is the one place that knows how the game lays out its server folder: mission and profile folders, which mission folders are world state (every `storage_*`), the player lists, and which files are logs, dumps or native code. |
+| `src/server/` | Server controller, runner client, RCon, mod installation, `serverDZ.cfg`. `downtime.ts` is the contract for work that needs the game stopped, which the controller carries out and backups, config packages and restarts use. `layout.ts` is the one place that knows how the game lays out its server folder: mission and profile folders, which mission folders are world state (every `storage_*`), the player lists, and which files are logs, dumps or native code. |
 | `src/players/`, `src/hooks/`, `src/economy/`, `src/checks/`, `src/steam/` | Players and bans, outgoing hooks, economy files, config check, SteamCMD and Workshop API. |
 | `src/events.ts` | The one event source for history, log and hooks. |
 | `src/process.ts`, `src/every.ts`, `src/paths.ts`, `src/atomic.ts` | Helpers with one job each: running a command with everything it starts (SteamCMD and `tar`), a task every N ms that never overlaps itself and can be stopped, walking a folder and resolving a path inside it, atomic writes and the name of their temporary files. |
@@ -60,6 +60,12 @@ Output a test does not check is silenced. The UI's tests share `ui/src/testing.t
 
 - Every planned restart goes through `src/maintenance/`; every event through `src/events.ts`;
   every text into the game through the announcer (`src/players/announcer.ts`).
+- An operation by hand is checked by its route first and refused while nothing has changed; only
+  then it begins through `maintenance.manual` and is answered with `202` by the one helper for
+  that in `src/http/app.ts`. What only the
+  running operation finds out (nothing to back up yet, a server container that does not answer)
+  is its outcome, not a refusal.
+- `content.yaml` and `instance.yaml` are read and written by the config store only.
 - Every `/api` route declares its access level with `allow(...)` from `src/http/access.ts`; the
   manager refuses to start otherwise.
 - The mission folder and `profiles/` on the server are the only truth; the manager keeps no copy.

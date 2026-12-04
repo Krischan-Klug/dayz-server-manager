@@ -29,7 +29,7 @@ import { PlayerTracker } from '../players/tracker.js';
 import { SecretStore } from '../secrets.js';
 import { ServerController } from '../server/controller.js';
 import type { Role } from '../shared/roles.js';
-import type { Backup, ConfigPackage, Origin, ServerAction, SetupRequest, Status } from '../shared/types.js';
+import type { Backup, ConfigPackage, ConfigState, Origin, ServerAction, SetupRequest, Status } from '../shared/types.js';
 import type { Fetch, Workshop } from '../steam/workshop.js';
 import { ECONOMY_CORE as CORE, entriesOf, FakeRunner, tempDir, typesXml } from '../testing.js';
 import { UserStore } from '../users.js';
@@ -77,9 +77,16 @@ function foundation(envPassword: string) {
     gameBuild: '100',
     mods: [{ id: '1559212036', name: 'cf', title: 'CF' }],
   });
-  const backups = new Backups({ dir: path.join(dir, 'backups'), serverDir, origin, keep: () => store.load().instance.backup.keep, record: eventLog.record });
+  const backups = new Backups({
+    dir: path.join(dir, 'backups'),
+    serverDir,
+    origin,
+    keep: () => store.load().instance.backup.keep,
+    record: eventLog.record,
+    log: (text) => logs.push('manager', text),
+  });
   const packages = new Packages({
-    contentDir: path.join(dir, 'content'),
+    store,
     serverDir,
     files,
     dir: path.join(dir, 'packages'),
@@ -166,21 +173,24 @@ function runnerGame({ dir, serverDir, store, secrets, logs, eventLog, backups, c
     runner,
     store,
     steam,
-    backups,
     crashes,
     log: logs,
     record: eventLog.record,
     tracker: new PlayerTracker(),
     checkContent: () => [],
   });
+  /** How far the coordinator's clock is ahead */
+  let ahead = 0;
   const maintenance = new Maintenance({
     server: controller,
+    backup: () => backups.duringRestart(controller),
     announcer: { broadcast: async () => {} },
     watcher: new UpdateWatcher({ steam, workshop: { details: async () => new Map() }, mods: () => [], downloadedAhead: () => false, busy: () => controller.busy, log: () => {} }),
     steam,
     settings: () => store.load().instance,
     log: () => {},
     record: eventLog.record,
+    now: () => new Date(Date.now() + ahead),
   });
   controller.attach();
   attached.push(controller);
@@ -188,6 +198,11 @@ function runnerGame({ dir, serverDir, store, secrets, logs, eventLog, backups, c
     runner,
     controller,
     maintenance,
+    /** Lets the coordinator look at its plan as it will `minutes` from now, and do what is due by then. */
+    planDue: (minutes: number) => {
+      ahead += minutes * 60_000;
+      return maintenance.tick();
+    },
     /** Holds every SteamCMD run from now on until the returned function is called. */
     holdUpdates: () => {
       let release!: () => void;
@@ -368,8 +383,6 @@ async function liveSetUp() {
   const { store, serverDir, call, cookie, events, runner } = instance;
   // No start on boot and no schedule: the game runs and restarts only when a test asks.
   store.saveInstance({ ...store.load().instance, autoStart: false, restart: { ...store.load().instance.restart, times: [] } });
-  // On disk, as on every instance that was saved once: a config package carries it.
-  store.saveContent(store.load().content);
   const at = (file: string) => path.join(serverDir, file);
   const put = (file: string, content: string | Buffer) => {
     fs.mkdirSync(path.dirname(at(file)), { recursive: true });
@@ -1290,7 +1303,7 @@ const BUSY = { status: 409, body: { error: 'Another operation is in progress' } 
 
 describe('server actions', () => {
   it('starts, restarts and stops the game for whoever asks, each as one operation that shows in the status', async () => {
-    const { call, cookie, runner, events, run, status, idle, holdUpdates, signedIn } = await liveSetUp();
+    const { call, cookie, runner, events, run, status, idle, holdUpdates, signedIn, backupList } = await liveSetUp();
     expect((await call('POST', '/api/server/explode', undefined, cookie)).status).toBe(400);
     expect(await status()).toMatchObject({ state: 'stopped', busy: false, installed: true, runnerConnected: true });
 
@@ -1306,6 +1319,8 @@ describe('server actions', () => {
     expect(await run('/api/server/restart', undefined, admin)).toMatchObject({ state: 'starting' });
     expect(runner.signals).toEqual(['SIGTERM']);
     expect(runner.starts).toHaveLength(2);
+    // A restart by hand takes no backup, whatever the settings say about planned restarts.
+    expect(await backupList()).toEqual([]);
 
     expect(await run('/api/server/stop')).toMatchObject({ state: 'stopped', startedAt: null });
     expect(runner.game).toBeUndefined();
@@ -1337,6 +1352,54 @@ describe('server actions', () => {
         (event) => `${event} (by boss)`,
       ),
     );
+  });
+
+  it('leaves a planned restart as it was when a request by hand is refused by its route, whatever refuses it; only one that begins drops the plan', async () => {
+    const { call, cookie, dir, serverDir, store, runner, events, run, start, status, backupList } = await liveSetUp();
+    await start();
+    // What the refusals need: a backup without the access lists, a file that is no backup, a config package.
+    fs.rmSync(path.join(serverDir, 'ban.txt'));
+    await run('/api/backups');
+    const [backup] = await backupList();
+    expect(backup!.manifest!.parts).toEqual(['world', 'profiles']);
+    const invalid = '2020-01-01_00-00-00_manual.tar.gz';
+    fs.writeFileSync(path.join(dir, 'backups', invalid), 'not an archive');
+    const { name: exported } = (await call('POST', '/api/packages', { label: 'export' }, cookie)).body as ConfigPackage;
+
+    const { restart: plan } = (await call('POST', '/api/restart/plan', { minutes: 5 }, cookie)).body as { restart: Status['restart'] };
+    expect(plan).toMatchObject({ reasons: [{ kind: 'manual' }] });
+    events.length = 0;
+    const refused = async (url: string, payload: object | undefined, status: number, error?: string) => {
+      const answer = await call('POST', url, payload, cookie);
+      expect(answer, url).toMatchObject({ status, body: { error: error === undefined ? expect.any(String) : expect.stringContaining(error) } });
+    };
+    const restore = `/api/backups/${backup!.name}/restore`;
+    const apply = '/api/packages/staged/apply';
+
+    await refused('/api/server/explode', undefined, 400);
+    await refused('/api/world/wipe', { scope: 'everything' }, 400);
+    await refused('/api/backups/2019-01-01_00-00-00_manual.tar.gz/restore', { parts: ['world'] }, 404, 'Backup not found');
+    await refused(`/api/backups/${invalid}/restore`, { parts: ['world'] }, 400, 'This backup is invalid');
+    await refused(restore, undefined, 400);
+    await refused(restore, { parts: [] }, 400);
+    await refused(restore, { parts: ['access'] }, 400, 'The backup does not contain: access');
+    const { content } = store.load();
+    store.saveContent({ ...content, mission: 'dayzOffline.enoch' });
+    await refused(restore, { parts: ['world'] }, 409, 'The world is from the map chernarusplus');
+    store.saveContent(content);
+    await refused(apply, { profiles: [], keepWorld: false }, 409, 'No package is staged');
+    expect((await call('POST', `/api/packages/${exported}/stage`, undefined, cookie)).status).toBe(200);
+    await refused(apply, undefined, 400);
+    await refused(apply, { profiles: ['profiles/Mod/other.json'], keepWorld: false }, 400, 'not a profiles/ file of this package');
+
+    // Nothing of all that touched the plan, the game or the history.
+    expect((await status()).restart).toEqual(plan);
+    expect(runner.signals).toEqual(['SIGTERM']);
+    expect(events).toEqual([]);
+
+    // The import that begins drops it.
+    expect((await run(apply, { profiles: [], keepWorld: false })).restart).toBeNull();
+    expect(events).toEqual(['imported: Config package "export" from Test Server imported (by boss)']);
   });
 });
 
@@ -1377,6 +1440,42 @@ describe('world backups', () => {
     expect((await call('DELETE', '/api/backups/..%2Fsecrets.json', undefined, cookie)).status).toBe(404);
     expect(fs.existsSync(path.join(dir, 'secrets.json'))).toBe(true);
     expect(events).toHaveLength(1);
+  });
+
+  it('takes the backup of a planned restart while the game is stopped for it; a backup that fails is recorded and the restart goes on', async () => {
+    const { call, cookie, dir, store, runner, events, start, status, planDue, backupList } = await liveSetUp();
+    await start();
+    /** Plans a restart by hand and lets the coordinator carry it out. */
+    const restartAsPlanned = async () => {
+      expect((await call('POST', '/api/restart/plan', { minutes: 1 }, cookie)).status).toBe(200);
+      events.length = 0;
+      await planDue(1);
+      expect(await status()).toMatchObject({ state: 'starting', busy: false, restart: null, lastError: null });
+    };
+
+    await restartAsPlanned();
+    const [backup, ...others] = await backupList();
+    expect(others).toEqual([]);
+    expect(backup!.manifest).toMatchObject({ reason: 'restart', cleanStop: true, parts: ['world', 'profiles', 'access'] });
+    // The coordinator carries the plan out: neither event names the user who planned it.
+    expect(events).toEqual([`backup: Backup created: ${backup!.name}`, 'restarted: Restarted: manual restart']);
+    expect(runner.signals).toEqual(['SIGTERM']);
+    expect(runner.starts).toHaveLength(2);
+
+    // A file where the backups go: no archive can be written.
+    fs.rmSync(path.join(dir, 'backups'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'backups'), 'in the way');
+    await restartAsPlanned();
+    expect(events).toEqual([expect.stringMatching(/^backup-failed: Backup before the restart failed: .+$/), 'restarted: Restarted: manual restart']);
+    expect(runner.starts).toHaveLength(3);
+    expect(runner.game).toBeDefined();
+
+    // Without "Back up on every planned restart", none is tried.
+    const { instance } = store.load();
+    store.saveInstance({ ...instance, backup: { ...instance.backup, onRestart: false } });
+    await restartAsPlanned();
+    expect(events).toEqual(['restarted: Restarted: manual restart']);
+    expect(runner.starts).toHaveLength(4);
   });
 
   it('refuses every operation while another one runs, and none of them leaves a trace', async () => {
@@ -1722,6 +1821,37 @@ describe('config packages', () => {
     expect(events).toEqual(['imported: Config package "export" from Test Server imported (by boss)']);
     expect((await call('GET', '/api/packages/staged', undefined, cookie)).body).toEqual({ preview: null });
     expect(await apply({ profiles: [], keepWorld: false })).toMatchObject({ status: 409 });
+  });
+
+  it('imports over a content.yaml that is broken on disk, and over whatever a config page has open', async () => {
+    const { call, cookie, dir, events, run, packageList } = await liveSetUp();
+    const config = () => call('GET', '/api/config', undefined, cookie);
+    const exported = (await config()).body as ConfigState;
+    const { name } = (await call('POST', '/api/packages', { label: 'export' }, cookie)).body as ConfigPackage;
+    // The content moves on, and a config page loads it.
+    const changed = { ...exported.content, settings: { ...exported.content.settings, disableVoN: 1 } };
+    const open = (await call('PUT', '/api/config/content', { revision: exported.revisions.content, content: changed }, cookie)).body as ConfigState;
+    fs.writeFileSync(path.join(dir, 'content/content.yaml'), 'mission: [broken');
+    expect((await config()).status).toBe(422);
+    events.length = 0;
+
+    // The preview compares with what the manager runs with: the last valid version.
+    const staged = await call('POST', `/api/packages/${name}/stage`, undefined, cookie);
+    expect(staged).toMatchObject({ status: 200, body: { preview: { mission: null, settings: [{ key: 'disableVoN', from: 1, to: exported.content.settings.disableVoN }] } } });
+    expect((await call('GET', '/api/packages/staged', undefined, cookie)).body).toEqual(staged.body);
+
+    expect(await run('/api/packages/staged/apply', { profiles: [], keepWorld: false })).toMatchObject({ state: 'stopped', lastError: null });
+    expect(events).toEqual(['imported: Config package "export" from Test Server imported (by boss)']);
+    // The file is whole again and holds the package's content; the page that was open saves over nothing.
+    const repaired = await config();
+    expect(repaired).toMatchObject({ status: 200, body: { content: exported.content } });
+    expect(await call('PUT', '/api/config/content', { revision: open.revisions.content, content: changed }, cookie)).toMatchObject({ status: 409, body: { stale: true } });
+    expect((await config()).body).toEqual(repaired.body);
+    // What the import saved first is the version the manager ran with, a package that can be imported again.
+    const before = (await packageList()).find((item) => item.manifest!.automatic)!;
+    expect((await call('POST', `/api/packages/${before.name}/stage`, undefined, cookie)).body).toMatchObject({
+      preview: { settings: [{ key: 'disableVoN', from: exported.content.settings.disableVoN, to: 1 }] },
+    });
   });
 
   it('records an import that failed while it changed the server, and leaves the game stopped', async () => {

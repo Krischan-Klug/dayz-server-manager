@@ -103,6 +103,11 @@ The settings are split on purpose:
   packages carry it, together with the mission folder and the `profiles/` config files, to another
   instance, see [Backups and config packages](backups-and-config-packages.md#config-packages).
 
+Both files have one reader and writer in the manager, the config store (`src/config/store.ts`):
+it holds a file to what a save accepts, goes on with the last valid version while a file is
+invalid, and tells versions apart for the saves of the Config pages. A config package gets the
+content from it and hands the imported content to it.
+
 ### `instance.yaml`
 
 Defaults are in `src/config/defaults.ts`.
@@ -134,6 +139,20 @@ atomically with only the kept entries once it has grown to twice that. When it c
 it lives on in memory, the hooks still get every event, and the failure is logged once. The event
 types are listed in the [reference](reference.md#events). Planned restarts likewise have one
 owner, the coordinator in `src/maintenance/`, see [Running the server](server.md#planned-restarts).
+
+## Operations
+
+Only one operation runs at a time: a start, a stop, or work that needs the game stopped. For
+that work the controller has one primitive, `whileStopped` (`src/server/downtime.ts`): stop the
+game cleanly, run a task, start the game again. Backups, restores, wipes and config package
+imports are tasks for it, and so is a restart, whose task is the backup of a planned restart or
+nothing. The controller knows nothing about backups: the coordinator hands a planned restart its
+backup task, which `Backups` makes.
+
+An operation by hand has one shape on its way in: the route checks the request and refuses what
+cannot work while nothing has changed; then the coordinator lets it begin (`manual`), refusing
+with `409` while another operation runs, and only then drops the plan and ends a mod download
+ahead; the answer is `202`, and the operation runs on by itself.
 
 ## SteamCMD
 
