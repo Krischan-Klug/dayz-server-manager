@@ -37,6 +37,11 @@ export const BeansIcon = icon(
 
 // --- Navigation ------------------------------------------------------------
 
+/** Three lines, for the button that opens the menu of a narrow window. */
+export const MenuIcon = icon(<path d="M4 6h16M4 12h16M4 18h16" />);
+
+export const CloseIcon = icon(<path d="M6 6l12 12M18 6L6 18" />);
+
 export const OverviewIcon = icon(
   <>
     <rect x="3" y="3" width="7" height="7" rx="1" />

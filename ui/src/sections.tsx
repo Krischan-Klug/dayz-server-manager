@@ -1,4 +1,4 @@
-import type { ComponentType } from 'react';
+import { useEffect, useRef, type ComponentType } from 'react';
 import { can, type Permission } from '../../src/shared/roles';
 import { NotAllowed } from './components';
 import type { Icon } from './icons';
@@ -30,8 +30,8 @@ interface SectionsProps {
 }
 
 /**
- * A page of sections: their navigation on the left, a select on narrow screens, and the section of
- * the route. Sections the user's role does not allow are left out.
+ * A page of sections: their navigation on the left, as a row of tabs above in a narrow window, and
+ * the section of the route. Sections the user's role does not allow are left out.
  */
 export function Sections({ page, name, groups: allGroups }: SectionsProps) {
   const [, id] = useRoute();
@@ -42,10 +42,16 @@ export function Sections({ page, name, groups: allGroups }: SectionsProps) {
   const section = all.find((candidate) => candidate.id === id) ?? all[0]!;
   const forbidden = allGroups.some((group) => group.sections.some((candidate) => candidate.id === id && !allowed(candidate)));
   const Section = forbidden ? NotAllowed : section.component;
+  const nav = useRef<HTMLElement>(null);
+
+  // The row of tabs scrolls sideways: the current one stays in sight.
+  useEffect(() => {
+    nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [section.id]);
 
   return (
     <div className="sectioned">
-      <nav className="subnav" aria-label={`${name} sections`}>
+      <nav className="subnav" aria-label={`${name} sections`} ref={nav}>
         {groups.map((group, index) => (
           <div key={group.label ?? index} className="stack hairline">
             {group.label && <span className="subnav-label group-label">{group.label}</span>}
@@ -63,32 +69,6 @@ export function Sections({ page, name, groups: allGroups }: SectionsProps) {
           </div>
         ))}
       </nav>
-
-      {/* Takes the place of the navigation on narrow screens. */}
-      <select
-        className="subnav-select"
-        aria-label={`${name} section`}
-        value={section.id}
-        onChange={(event) => (window.location.hash = `#/${page}/${event.target.value}`)}
-      >
-        {groups.map((group, index) =>
-          group.label ? (
-            <optgroup key={group.label} label={group.label}>
-              {group.sections.map((candidate) => (
-                <option key={candidate.id} value={candidate.id}>
-                  {candidate.label}
-                </option>
-              ))}
-            </optgroup>
-          ) : (
-            group.sections.map((candidate) => (
-              <option key={`${index}-${candidate.id}`} value={candidate.id}>
-                {candidate.label}
-              </option>
-            ))
-          ),
-        )}
-      </select>
 
       <Section key={forbidden ? id : section.id} />
     </div>

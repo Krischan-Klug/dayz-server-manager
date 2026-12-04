@@ -160,3 +160,11 @@ fieldset.checks.hook-event-list {
 .strip .button:not(.ghost) {
   background: var(--panel);
 }
+
+@media (max-width: 600px) {
+  /* The line about a row wraps, at a width that still reads well. */
+  .row-title {
+    min-width: 11em;
+    white-space: normal;
+  }
+}

@@ -372,11 +372,11 @@ function Done({ serverInstalled, onDone }: { serverInstalled: boolean; onDone: (
           <span className="hint">
             {serverInstalled ? (
               <>
-                <b>Start</b> at the top right starts the server.
+                <b>Start</b> next to the server's state starts the server.
               </>
             ) : (
               <>
-                Opens the Overview. <b>Install and start</b> at the top right downloads the server (several gigabytes) and the mods.
+                Opens the Overview. <b>Install and start</b> next to the server's state downloads the server (several gigabytes) and the mods.
               </>
             )}
           </span>

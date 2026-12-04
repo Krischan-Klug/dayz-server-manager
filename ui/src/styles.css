@@ -39,6 +39,8 @@
   /* The least height of an editor or a log, so a few lines show even on a short screen */
   --pane-min-h: 320px;
   --icon: 16px;
+  /* In the button that opens the menu of a narrow window */
+  --icon-menu: 20px;
   /* The logo, as tall as the letters of the two lines of the manager's name beside it */
   --icon-brand: 30px;
   /* Beside a label, a step smaller than the label's own icons */
@@ -288,6 +290,134 @@ code,
 .menu button:hover,
 .menu button:focus-visible {
   background: var(--line);
+}
+
+/* --- The menu of a narrow window (MainMenu.tsx) --------------------------- */
+
+/* Opens the menu. It also shows the server, whose controls are in the menu: a ring that turns while
+   an operation runs, a dot for any other state that is not "running". */
+.menu-button {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--control-h);
+  height: var(--control-h);
+  color: var(--text);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  cursor: pointer;
+}
+
+.menu-button:hover {
+  background: var(--panel-raised);
+}
+
+.menu-button .icon {
+  font-size: var(--icon-menu);
+}
+
+.menu-button .dot {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+}
+
+.spinner {
+  width: var(--icon-menu);
+  height: var(--icon-menu);
+  border: 2px solid color-mix(in srgb, var(--tone, var(--muted)) 25%, transparent);
+  border-top-color: var(--tone, var(--muted));
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+/* The state in a word, at the right end of the narrow header. */
+.server-brief {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--fs-label);
+}
+
+/* The sidebar as a panel over the left side of the page. */
+.drawer {
+  inset: 0 auto 0 0;
+  width: min(300px, 86vw);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  color: var(--text);
+  background: none;
+  border: 0;
+}
+
+.drawer[open] {
+  animation: drawer-in 180ms ease-out;
+}
+
+@keyframes drawer-in {
+  from {
+    translate: -100%;
+  }
+}
+
+.drawer::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+.drawer .sidebar {
+  position: relative;
+  width: 100%;
+  overflow-y: auto;
+  box-shadow: var(--shadow-dialog);
+}
+
+.drawer-close {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+}
+
+/* The server's state above its actions, each over the whole width. */
+.drawer .server-controls {
+  flex-direction: column;
+  align-items: stretch;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.drawer .server-controls .server-status {
+  flex-wrap: wrap;
+  max-width: none;
+}
+
+.drawer .server-status-detail {
+  white-space: normal;
+}
+
+.drawer .server-status .progress-bar {
+  flex-basis: 100%;
+}
+
+.drawer .server-controls .button {
+  flex: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner,
+  .drawer[open] {
+    animation: none;
+  }
 }
 
 main {
@@ -1300,10 +1430,6 @@ summary {
   padding: 0 var(--space-2) var(--space-1);
 }
 
-.subnav-select {
-  display: none;
-}
-
 /* An editor in a form; where it fills a card (.files), it takes the card's height instead. */
 .editor {
   height: max(var(--pane-min-h), 60dvh);
@@ -1438,50 +1564,16 @@ summary {
 }
 
 @media (max-width: 900px) {
-  /* The sidebar is a bar above the page, which takes the rest of the height. */
+  /* The sidebar is a menu behind a button (see MainMenu.tsx); the page has the whole width. */
   .shell {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
   }
 
-  .sidebar {
-    position: static;
-    flex-flow: row wrap;
-    align-items: center;
-    gap: var(--space-2) var(--space-4);
-    height: auto;
-    padding: var(--space-3) var(--space-4);
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .sidebar nav {
-    flex-flow: row wrap;
-    order: 3;
-    flex-basis: 100%;
-  }
-
-  .sidebar nav a.active {
-    box-shadow: inset 0 -2px 0 var(--accent);
-  }
-
-  /* The sidebar is a bar at the top: the user sits on its right, the menu opens below. */
-  .sidebar-foot {
-    flex-direction: row-reverse;
-    align-items: center;
-    margin-left: auto;
-  }
-
-  .menu {
-    top: calc(100% + var(--space-1));
-    right: 0;
-    bottom: auto;
-    left: auto;
-  }
-
-  /* Still the frame of its progress bar. */
+  /* One line: the menu button, the page's title and a word about the server. */
   .app-header {
-    position: relative;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
   }
 
@@ -1489,7 +1581,7 @@ summary {
     padding: var(--space-4) var(--space-4) var(--space-6);
   }
 
-  /* The select above the section; the section takes the rest of the height. */
+  /* The sections of a page are a row of tabs under the header: it scrolls sideways and stays in sight. */
   .sectioned {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto 1fr;
@@ -1497,12 +1589,41 @@ summary {
   }
 
   .subnav {
+    top: var(--header-h);
+    z-index: 5;
+    flex-direction: row;
+    gap: var(--space-2);
+    margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) 0;
+    padding: var(--space-2) var(--space-4);
+    overflow-x: auto;
+    scrollbar-width: none;
+    background: var(--bg);
+    border-bottom: 1px solid var(--line);
+  }
+
+  .subnav > .stack {
+    flex: none;
+    flex-direction: row;
+    gap: var(--space-1);
+  }
+
+  /* A line where the next group begins, in place of the groups' labels. */
+  .subnav > .stack + .stack {
+    padding-left: var(--space-2);
+    border-left: 1px solid var(--line);
+  }
+
+  .subnav-label {
     display: none;
   }
 
-  .subnav-select {
-    display: block;
-    width: 100%;
+  .subnav a {
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .subnav a.active {
+    box-shadow: inset 0 -2px 0 var(--accent);
   }
 }
 
@@ -1511,7 +1632,9 @@ summary {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .server-controls {
-    justify-content: flex-start;
+  /* A table keeps its columns and scrolls sideways, instead of breaking every cell into lines. */
+  .table-scroll th,
+  .table-scroll td {
+    white-space: nowrap;
   }
 }

@@ -6,6 +6,7 @@ import { useAction } from './async';
 import { Banner, Button, ErrorBoundary, Field, NotAllowed } from './components';
 import { Dialog, useConfirmDiscard } from './dialog';
 import { BackupsIcon, BeansIcon, ConfigIcon, ConsoleIcon, ModsIcon, OverviewIcon, UsersIcon, type Icon } from './icons';
+import { Drawer, MenuButton } from './MainMenu';
 import { guardLeaving, hasUnsaved, useRoute } from './navigation';
 import { Backups } from './pages/Backups';
 import { Config } from './pages/Config';
@@ -13,11 +14,12 @@ import { Console } from './pages/Console';
 import { Mods } from './pages/Mods';
 import { Overview } from './pages/Overview';
 import { Players } from './pages/Players';
-import { ServerControls, StatusAnnouncer } from './ServerControls';
+import { ServerBrief, ServerControls, StatusAnnouncer } from './ServerControls';
 import { ConfigProvider, UserContext, useUser } from './session';
 import { Setup } from './Setup';
 import { StatusContext, StatusStore, useStatusOf } from './status';
 import { UserMenu } from './UserMenu';
+import { useNarrow } from './viewport';
 
 interface Page {
   id: string;
@@ -201,51 +203,76 @@ function Shell({ version, signedOut, onLogin, onLogout }: ShellProps) {
   );
 }
 
+/**
+ * The frame of every page: the sidebar and a header with the server's controls. In a narrow window
+ * the sidebar is a menu behind a button in the header, and the controls are in that menu.
+ */
 function ShellLayout({ version, onSignOut, onSignedOut }: { version: string; onSignOut: () => void; onSignedOut: () => void }) {
   const route = useRoute();
   const { role } = useUser();
+  const narrow = useNarrow();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
   const pages = PAGES.filter((candidate) => can(role, candidate.permission));
   const requested = PAGES.find((candidate) => candidate.id === route[0]);
   const page = requested ?? PAGES[0]!;
   const allowed = pages.includes(page);
   const serverName = useStatusOf(({ status }) => status?.name);
 
+  // A menu left open does not come back when the window gets narrow again.
+  useEffect(() => {
+    if (!narrow) closeMenu();
+  }, [narrow, closeMenu]);
+
+  const sidebar = (
+    <>
+      <div className="brand">
+        <div className="brand-mark">
+          <BeansIcon />
+          <strong>
+            DayZ
+            <br />
+            Server Manager
+          </strong>
+        </div>
+        <span className="brand-server">{serverName ?? ' '}</span>
+      </div>
+      {narrow && <ServerControls />}
+      <nav aria-label="Main">
+        {pages.map((candidate) => (
+          <a
+            key={candidate.id}
+            href={`#/${candidate.id}`}
+            className={candidate === page ? 'active' : ''}
+            aria-current={candidate === page ? 'page' : undefined}
+            onClick={closeMenu}
+          >
+            <candidate.icon />
+            {candidate.label}
+          </a>
+        ))}
+      </nav>
+      <div className="sidebar-foot">
+        <UserMenu onSignOut={onSignOut} onSignedOut={onSignedOut} />
+        <span className="app-version">Version {version}</span>
+      </div>
+    </>
+  );
+
   return (
     <div className="shell">
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-mark">
-            <BeansIcon />
-            <strong>
-              DayZ
-              <br />
-              Server Manager
-            </strong>
-          </div>
-          <span className="brand-server">{serverName ?? ' '}</span>
-        </div>
-        <nav aria-label="Main">
-          {pages.map((candidate) => (
-            <a
-              key={candidate.id}
-              href={`#/${candidate.id}`}
-              className={candidate === page ? 'active' : ''}
-              aria-current={candidate === page ? 'page' : undefined}
-            >
-              <candidate.icon />
-              {candidate.label}
-            </a>
-          ))}
-        </nav>
-        <div className="sidebar-foot">
-          <UserMenu onSignOut={onSignOut} onSignedOut={onSignedOut} />
-          <span className="app-version">Version {version}</span>
-        </div>
-      </aside>
+      {narrow ? (
+        <Drawer open={menuOpen} onClose={closeMenu}>
+          {sidebar}
+        </Drawer>
+      ) : (
+        <aside className="sidebar">{sidebar}</aside>
+      )}
       <main>
         <header className="app-header">
+          {narrow && <MenuButton open={menuOpen} onOpen={() => setMenuOpen(true)} />}
           <h1>{page.label}</h1>
-          <ServerControls />
+          {narrow ? <ServerBrief /> : <ServerControls />}
         </header>
         <StatusAnnouncer />
         <div className={`page ${page.full ? 'full' : ''}`}>

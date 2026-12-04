@@ -1,7 +1,7 @@
 import type { ServerAction, Status } from '../../src/shared/types';
 import { api } from './api';
 import { useAction } from './async';
-import { Badge, Button } from './components';
+import { Badge, Button, ProgressBar } from './components';
 import { useConfirm } from './dialog';
 import { RestartIcon, StartIcon, StopIcon } from './icons';
 import { ServerStatus, viewOf } from './ServerStatus';
@@ -31,7 +31,7 @@ function useServerAction() {
   return { act, pending };
 }
 
-/** The server state and its actions, in the header of every page. Locked while the manager or the server container does not answer. */
+/** The server state and its actions: in the header of every page, in the menu of a narrow window. Locked while the manager or the server container does not answer. */
 export function ServerControls() {
   const status = useStatus();
   const reachable = useReachable();
@@ -72,6 +72,22 @@ export function ServerControls() {
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * The server state in the header of a narrow window, whose controls are in the menu: a word unless
+ * the server just runs, and the bar of a running operation along the header's edge.
+ */
+export function ServerBrief() {
+  const status = useStatus();
+  const reachable = useReachable();
+  const { tone, label, busy } = viewOf(status, reachable);
+  return (
+    <>
+      {tone !== 'ok' && <span className="server-brief ellipsis">{label}</span>}
+      {busy && <ProgressBar progress={status?.progress ?? null} label={status?.operation ?? label} />}
+    </>
   );
 }
 

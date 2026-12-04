@@ -70,7 +70,7 @@ are not listed.
 | `src/process.ts`, `src/every.ts`, `src/paths.ts`, `src/atomic.ts` | Helpers with one job each: running a command with everything it starts (SteamCMD and `tar`), a task every N ms that never overlaps itself and can be stopped, walking a folder and resolving a path inside it, atomic writes and the name of their temporary files. |
 | `src/testing.ts` | Helpers of the backend's tests, not part of the build. |
 | `src/imports.test.ts` | Holds the import rule of `src/shared/` and the UI, see below. |
-| `ui/src/main.tsx`, `ui/src/App.tsx` | Entry point of the UI and its frame: sidebar, header and the page of the route. |
+| `ui/src/main.tsx`, `ui/src/App.tsx` | Entry point of the UI and its frame: sidebar, header and the page of the route. In a narrow window (`viewport.ts`, up to 900 px) the sidebar is a menu behind a button that also shows the server's state (`MainMenu.tsx`), the server's controls are in that menu, and the sections of a page are a row of tabs. |
 | `ui/src/pages/` | One file per page, its cards and dialogs in a folder of the same name, and the page's own stylesheet next to it (`Mods.css`). Config has one file per section, named like its entry in the navigation (`Access.tsx` shows the cards of `Users.tsx` and `Accounts.tsx`, `BackupsAndLogs.tsx` the log sections of `Logging.tsx`); the config forms share `config/form.ts`, `config/SettingsForm.tsx` and `config/EditorConflict.tsx`. |
 | `ui/src/api.ts` | The client of the API: one function per request. |
 | `ui/src/async.tsx` | Loading data and running actions, with toasts. |

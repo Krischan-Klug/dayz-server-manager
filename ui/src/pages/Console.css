@@ -86,3 +86,22 @@
   bottom: var(--space-3);
   box-shadow: var(--shadow-pop);
 }
+
+@media (max-width: 600px) {
+  /* Time and source in a line of their own, the text below it over the whole width. */
+  .log-line {
+    grid-template-columns: auto 1fr;
+    gap: 0 var(--space-2);
+    padding-bottom: var(--space-1);
+    contain-intrinsic-size: auto 40px;
+  }
+
+  .log-line > :last-child {
+    grid-column: 1 / -1;
+  }
+
+  .log-line time,
+  .log-source {
+    font-size: var(--fs-small);
+  }
+}

@@ -50,7 +50,7 @@ function InstallHint() {
   if (!control) return null;
   return (
     <p className="hint">
-      <strong>Install and start</strong> at the top right downloads the server (several gigabytes) and the mods.
+      <strong>Install and start</strong> next to the server's state downloads the server (several gigabytes) and the mods.
       {data && (
         <>
           {' '}
