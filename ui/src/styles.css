@@ -39,8 +39,8 @@
   /* The least height of an editor or a log, so a few lines show even on a short screen */
   --pane-min-h: 320px;
   --icon: 16px;
-  /* The logo beside the manager's name */
-  --icon-brand: 28px;
+  /* The logo, as tall as the letters of the two lines of the manager's name beside it */
+  --icon-brand: 30px;
   /* Beside a label, a step smaller than the label's own icons */
   --icon-small: 15px;
   --radius: 8px;
@@ -142,26 +142,28 @@ code,
   border-right: 1px solid var(--line);
 }
 
+/* The logo with the manager's name in two lines beside it, the server's name below. */
 .brand {
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
+  flex-direction: column;
+  gap: var(--space-1);
   padding: var(--space-1) var(--space-2) 0;
 }
 
-.brand .icon {
+.brand-mark {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  line-height: 1.25;
+}
+
+.brand-mark .icon {
   flex: none;
   font-size: var(--icon-brand);
   color: var(--accent);
 }
 
-.brand-name {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.brand span {
+.brand-server {
   min-height: 1.45em;
   color: var(--muted);
   font-size: var(--fs-label);

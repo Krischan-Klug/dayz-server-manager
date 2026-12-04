@@ -3,13 +3,14 @@ import type { ReactNode } from 'react';
 /** Line icons on a 24 × 24 grid. They take the text colour and are 1em large unless CSS says otherwise. */
 export type Icon = () => ReactNode;
 
-const icon = (shape: ReactNode): Icon =>
+/** `box` crops the grid to the drawing (x, y, width, height), for an icon that lines up with text by its outline; it stays 1em high. */
+const icon = (shape: ReactNode, [x, y, width, height] = [0, 0, 24, 24]): Icon =>
   function Svg() {
     return (
       <svg
         className="icon"
-        viewBox="0 0 24 24"
-        width="1em"
+        viewBox={`${x} ${y} ${width} ${height}`}
+        width={`${width / height}em`}
         height="1em"
         fill="none"
         stroke="currentColor"
@@ -24,13 +25,14 @@ const icon = (shape: ReactNode): Icon =>
     );
   };
 
-/** The logo: a can with a bean on it. */
+/** The logo: a can with a bean on it, cropped to its outline. */
 export const BeansIcon = icon(
   <>
     <ellipse cx="12" cy="5.5" rx="6.5" ry="2.5" />
     <path d="M5.5 5.5v13c0 1.4 2.9 2.5 6.5 2.5s6.5-1.1 6.5-2.5v-13" />
     <ellipse cx="12" cy="14" rx="2.6" ry="1.6" transform="rotate(-30 12 14)" />
   </>,
+  [4.5, 2, 15, 20],
 );
 
 // --- Navigation ------------------------------------------------------------

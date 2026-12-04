@@ -214,11 +214,15 @@ function ShellLayout({ version, onSignOut, onSignedOut }: { version: string; onS
     <div className="shell">
       <aside className="sidebar">
         <div className="brand">
-          <BeansIcon />
-          <div className="brand-name">
-            <strong className="ellipsis">DayZ Server Manager</strong>
-            <span>{serverName ?? ' '}</span>
+          <div className="brand-mark">
+            <BeansIcon />
+            <strong>
+              DayZ
+              <br />
+              Server Manager
+            </strong>
           </div>
+          <span className="brand-server">{serverName ?? ' '}</span>
         </div>
         <nav aria-label="Main">
           {pages.map((candidate) => (
