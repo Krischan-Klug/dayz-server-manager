@@ -51,6 +51,10 @@ address of the machine: its address in your network, or `0.0.0.0` for all of its
 3. Give the `manager` service a domain on port `8080`.
 4. Open the game ports in the firewall as above.
 
+A deployment recreates only the manager while `runner/` is unchanged, so the game keeps running.
+This relies on the fixed image name of the `server` service in `compose.yaml`: for a service built
+without one, Coolify tags the image with the commit, and each deployment would restart the game.
+
 ## Reverse proxy
 
 - **`TRUST_PROXY`**: the reverse proxies whose `X-Forwarded-For` gives the client's address, which

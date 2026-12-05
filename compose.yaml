@@ -56,6 +56,9 @@ services:
 
   server:
     build: runner
+    # A fixed name, so an unchanged runner builds to the same image and the container stays up.
+    # Without it, Coolify tags the image with each commit, and every deployment restarts the game.
+    image: dayz-server-manager-runner
     init: true
     restart: unless-stopped
     # Longer than the whole shutdown of the runner: a minute for the manager's clean shutdown
