@@ -128,6 +128,22 @@ a new file in `misc/`, named by the date (`vanilla_types_<date>.xml`, a second o
 `vanilla_types_<date>_2.xml`). The stock tables contain entries the game itself ignores; comment
 those out, and the comparison treats them as left out on purpose.
 
+### Loot editor
+
+Config → Loot edits the loot types (`<type name="...">`) of `db/types.xml` and of every `types` file
+`cfgeconomycore.xml` registers: nominal, minimum, lifetime, restock, quantity, cost, the six flags,
+category, usage, value and tag. Pick a file, search, filter by category or usage, change numbers
+in the table and open a row for the rest; **Save** writes all pending changes at once. The names
+offered for category, usage, value and tag are those `cfglimitsdefinition.xml` defines.
+
+A save changes only the types that were edited, added or removed. Comments, the order, the
+indentation and every other type stay as they are; inside an edited type, elements the editor does
+not know (for example `<usage user="…"/>`) are kept. A number left empty is left out of the file,
+and the game then uses its default. When two types of a file have one name, the game uses the last
+one, and so does the editor; it warns about the names. A file that changed on the server since it
+was opened is not overwritten: reload it and make the change again. Like every file change, a save
+marks the server as needing a restart.
+
 ## Config check
 
 The config check reads the config files as the server will run with them and reports; it never

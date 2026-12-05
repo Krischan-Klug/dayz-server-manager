@@ -93,6 +93,9 @@ are never followed.
 | `DELETE /api/economy/files?folder=&name=` | config | Delete a file and its registration. |
 | `POST /api/economy/folders/move` | config | `{ from, modId }`: move a folder's files into the mod's folder, or into `misc/` for `modId: null`. `409`, and nothing moved, when a name is taken there. |
 | `POST /api/economy/vanilla` | config | Add the missing vanilla types as a new file in `misc/`. |
+| `GET /api/loot` | config | `{ files, lists }`: the types files of the mission that exist (`db/types.xml`, then the registered ones) as `{ path, name, entries }`, and the names `cfglimitsdefinition.xml` defines (`categories`, `usages`, `values`, `tags`). |
+| `GET /api/loot/types?path=` | config | `{ revision, types, duplicates }` of one file of `GET /api/loot`; `404` for any other path. A type is `{ name, nominal, lifetime, restock, min, quantmin, quantmax, cost, flags, category, usage, value, tag }`, a number or `flags` null when the file does not set it. |
+| `PATCH /api/loot/types` | config | `{ path, revision, set, remove }`: `set` replaces the type of that name (the last one) or adds it, `remove` deletes types by name; nothing else in the file changes. Answers like `GET`. `409` with `stale` when the file changed since `revision`, `400` for a name with `"`, `<`, `>` or `&` or a name in both lists. |
 
 ### Mod modules
 

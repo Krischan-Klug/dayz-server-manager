@@ -57,4 +57,40 @@ describe('economy', () => {
     expect(server.restartNotes).toBe(5);
     expect((await call('GET', '/api/economy', undefined, await signedIn('mona', 'moderator'))).status).toBe(403);
   });
+
+  it('reads and edits the loot types of the types files, refusing a stale save and any other file', async () => {
+    const { call, cookie, dir, store, server, events } = await setUp();
+    const mission = path.join(dir, 'server/mpmissions', store.load().content.mission);
+    fs.mkdirSync(path.join(mission, 'db'), { recursive: true });
+    fs.writeFileSync(path.join(mission, 'cfgeconomycore.xml'), CORE);
+    fs.writeFileSync(path.join(mission, 'db/types.xml'), '<types>\n\t<type name="Rifle"><nominal>1</nominal></type>\n</types>\n');
+    fs.writeFileSync(path.join(mission, 'cfglimitsdefinition.xml'), '<lists><categories><category name="weapons"/></categories></lists>');
+    events.length = 0;
+    server.restartNotes = 0;
+    const file = `mpmissions/${store.load().content.mission}/db/types.xml`;
+    const rifle = (nominal: number) => ({
+      name: 'Rifle', nominal, lifetime: null, restock: null, min: null, quantmin: null, quantmax: null, cost: null, flags: null, category: 'weapons', usage: [], value: [], tag: [],
+    });
+
+    expect((await call('GET', '/api/loot', undefined, cookie)).body).toEqual({
+      files: [{ path: file, name: 'db/types.xml', entries: 1 }],
+      lists: { categories: ['weapons'], usages: [], values: [], tags: [] },
+    });
+    const read = (await call('GET', `/api/loot/types?path=${encodeURIComponent(file)}`, undefined, cookie)).body;
+    expect(read.types).toEqual([expect.objectContaining({ name: 'Rifle', nominal: 1 })]);
+
+    const saved = await call('PATCH', '/api/loot/types', { path: file, revision: read.revision, set: [rifle(7), { ...rifle(3), name: 'Pistol' }], remove: [] }, cookie);
+    expect(saved.body.types.map((type: { name: string; nominal: number }) => [type.name, type.nominal])).toEqual([['Rifle', 7], ['Pistol', 3]]);
+    expect(fs.readFileSync(path.join(mission, 'db/types.xml'), 'utf8')).toContain('<category name="weapons"/>');
+    expect(events).toEqual(['changed: Loot types saved in db/types.xml: 1 changed, 1 added (by boss)']);
+    expect(server.restartNotes).toBe(1);
+
+    // The same revision again is stale; nothing is written.
+    const stale = await call('PATCH', '/api/loot/types', { path: file, revision: read.revision, set: [rifle(9)], remove: [] }, cookie);
+    expect(stale).toMatchObject({ status: 409, body: { stale: true } });
+    expect((await call('PATCH', '/api/loot/types', { path: file, revision: saved.body.revision, set: [{ ...rifle(1), name: 'A"B' }], remove: [] }, cookie)).status).toBe(400);
+    expect((await call('PATCH', '/api/loot/types', { path: file, revision: saved.body.revision, set: [rifle(1)], remove: ['Rifle'] }, cookie)).status).toBe(400);
+    expect((await call('GET', '/api/loot/types?path=server.cfg', undefined, cookie)).status).toBe(404);
+    expect((await call('GET', '/api/loot', undefined)).status).toBe(401);
+  });
 });
