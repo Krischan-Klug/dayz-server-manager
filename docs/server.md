@@ -164,7 +164,8 @@ When the game exits unexpectedly, the manager writes a Markdown crash report to 
 newest 10 kept. It collects facts without interpreting them: time, uptime, exit code or signal,
 game build, mission, mods with Workshop IDs, the last 300 lines of that run's `.RPT`, its crash log
 if the game wrote one, and the names of dump files written during the run. The `crashed` event in
-the Activity card offers the report while it is kept. The manager does not analyse game logs.
+the Activity card offers the report while it is kept. The manager does not analyse game logs,
+with two exceptions, see [Game logs](architecture.md#game-logs).
 
 ## Logging
 
@@ -172,7 +173,8 @@ the Activity card offers the report while it is kept. The manager does not analy
 launch option it takes effect at the next start (the server shows Restart needed).
 
 - **Write the admin log** (launch argument `-adminlog`, on by default): the `.ADM` file with
-  connections, hits and kills; the [kill feed](hooks.md#kill-feed) needs it. Its details are
+  connections, hits and kills; the [kill feed](hooks.md#kill-feed) and the [chat](players.md#chat)
+  need it. Its details are
   `serverDZ.cfg` entries, written as `1` when on and left out when off: **Player hits only**
   (`adminLogPlayerHitsOnly`, no hits on infected and animals), **Placed items**
   (`adminLogPlacement`), **Base building** (`adminLogBuildActions`: build, dismantle, destroy),

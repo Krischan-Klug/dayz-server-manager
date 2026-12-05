@@ -82,7 +82,7 @@ export function Online() {
 }
 
 /** A message to everyone in game. */
-function Broadcast() {
+export function Broadcast() {
   const [message, setMessage] = useState('');
   const { run, pending } = useAction();
 

@@ -15,6 +15,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
+import { MODULES, type ModuleId } from '../../src/shared/modules';
 import { ROLE_LABELS, type Role } from '../../src/shared/roles';
 import { fractionOf } from '../../src/shared/progress';
 import type { Progress } from '../../src/shared/types';
@@ -430,6 +431,16 @@ export function Badge({ tone, title, children }: { tone: Tone; title?: string; c
 /** A user's role; colour stays for states. */
 export function RoleBadge({ role }: { role: Role }) {
   return <Badge tone="muted">{ROLE_LABELS[role]}</Badge>;
+}
+
+/** Marks what a mod module adds, such as a card in its header, with the title of its mod. */
+export function ModTag({ module }: { module: ModuleId }) {
+  const { title } = MODULES[module];
+  return (
+    <span className="tag mod-tag" title={`Comes with the mod ${title}`}>
+      {title}
+    </span>
+  );
 }
 
 // --- Failures ----------------------------------------------------------------

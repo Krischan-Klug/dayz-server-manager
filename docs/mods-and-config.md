@@ -3,7 +3,8 @@
 What the server runs: Workshop mods, game settings, the config files of the mission and
 `profiles/`, per-mod economy files, and the config check. All of it is content of the instance
 and travels in [config packages](backups-and-config-packages.md#config-packages); changes take
-effect with the [next start](server.md#what-a-start-does).
+effect with the [next start](server.md#what-a-start-does). Features for particular mods, such as
+the settings of BaseBuildingPlus, are [mod modules](mod-modules.md).
 
 ## Mods
 

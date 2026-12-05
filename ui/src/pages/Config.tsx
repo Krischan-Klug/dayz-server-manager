@@ -1,8 +1,11 @@
-import { BackupsIcon, ChestIcon, DownloadIcon, FileTreeIcon, GamepadIcon, HookIcon, KeyIcon, MessageIcon, RestartIcon, TransferIcon } from '../icons';
+import { BackupsIcon, ChestIcon, DownloadIcon, FileTreeIcon, GamepadIcon, HookIcon, KeyIcon, MessageIcon, ModsIcon, RestartIcon, ShieldIcon, TransferIcon } from '../icons';
 import { Sections, type SectionGroup } from '../sections';
 import { Access } from './config/Access';
+import { BaseBuildingPlus } from './config/BaseBuildingPlus';
 import { BackupsAndLogs } from './config/BackupsAndLogs';
+import { CommunityOnlineTools } from './config/CommunityOnlineTools';
 import { Economy } from './config/Economy';
+import { Expansion } from './config/Expansion';
 import { ExportImport } from './config/ExportImport';
 import { Files } from './config/Files';
 import { GameSettings } from './config/GameSettings';
@@ -12,7 +15,10 @@ import { Restarts } from './config/Restarts';
 import { Updates } from './config/Updates';
 import './Config.css';
 
-/** How the server runs first, then the content: its files, and the config packages that carry it between instances. */
+/**
+ * How the server runs first, then the content: its files, and the config packages that carry it between
+ * instances; last the mod modules, each only while its mod is in the mod list.
+ */
 const GROUPS: SectionGroup[] = [
   {
     label: 'Server',
@@ -32,6 +38,14 @@ const GROUPS: SectionGroup[] = [
       { id: 'files', label: 'Files', icon: FileTreeIcon, component: Files },
       { id: 'economy', label: 'Economy', icon: ChestIcon, component: Economy },
       { id: 'export-import', label: 'Export / Import', icon: TransferIcon, component: ExportImport, permission: 'data' },
+    ],
+  },
+  {
+    label: 'Mods',
+    sections: [
+      { id: 'expansion', label: 'Expansion', icon: ModsIcon, component: Expansion, module: 'expansion' },
+      { id: 'cot', label: 'Community Online Tools', icon: ShieldIcon, component: CommunityOnlineTools, module: 'cot' },
+      { id: 'bbp', label: 'BaseBuildingPlus', icon: ModsIcon, component: BaseBuildingPlus, module: 'bbp' },
     ],
   },
 ];

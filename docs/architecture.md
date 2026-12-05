@@ -141,6 +141,14 @@ it lives on in memory, the hooks still get every event, and the failure is logge
 types are listed in the [reference](reference.md#events). Planned restarts likewise have one
 owner, the coordinator in `src/maintenance/`, see [Running the server](server.md#planned-restarts).
 
+## Game logs
+
+The manager shows the game's logs (Console → Log files) and writes a crash report when the game
+exits unexpectedly; it does not analyse them, that is left to the user's own tools. Two exceptions
+read the admin log of a run (`profiles/*.ADM`): player deaths for the
+[kill feed](hooks.md#kill-feed) (`src/players/adminlog.ts`) and the [chat](players.md#chat)
+(`src/players/chat.ts`). Neither keeps player IDs or positions.
+
 ## Operations
 
 Only one operation runs at a time: a start, a stop, or work that needs the game stopped. For

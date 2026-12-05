@@ -244,7 +244,7 @@ export class ServerController implements Downtime {
   }
 
   /** Everything the Overview shows of the server. */
-  status(): Omit<Status, 'name' | 'maxPlayers' | 'mission' | 'timeZone' | 'restart' | 'updates'> {
+  status(): Omit<Status, 'name' | 'maxPlayers' | 'mission' | 'timeZone' | 'modules' | 'restart' | 'updates'> {
     const { state, startedAt, rconConnected, players } = this.runStatus();
     return {
       state,

@@ -4,8 +4,10 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { ZodError } from 'zod';
 import { HttpError } from '../errors.js';
+import { MODULE_ROUTES } from '../modules/routes.js';
 import { messageOf } from '../shared/format.js';
 import { accessControl } from './access.js';
+import { chatRoutes } from './chat.js';
 import { configRoutes } from './config.js';
 import { dataRoutes } from './data.js';
 import { economyRoutes } from './economy.js';
@@ -36,10 +38,12 @@ const ROUTES: Routes[] = [
   monitoringRoutes,
   hookRoutes,
   playerRoutes,
+  chatRoutes,
   configRoutes,
   fileRoutes,
   economyRoutes,
   dataRoutes,
+  ...MODULE_ROUTES,
 ];
 
 /** The app: security headers, access control, error answers, the routes and the UI. */

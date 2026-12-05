@@ -55,20 +55,21 @@ are not listed.
 | Path | Contents |
 | --- | --- |
 | `src/main.ts` | Entry point of the manager: builds every part and starts the HTTP server and the loops. |
-| `src/http/` | The API on Fastify. `app.ts` only assembles: security headers (`security.ts`), access control (`access.ts`, sessions and logins in `auth.ts`), error answers, the route modules and the UI. Each route module holds the routes of one subject (`session.ts`, `users.ts`, `server.ts`, `monitoring.ts`, `hooks.ts`, `players.ts`, `config.ts`, `files.ts`, `economy.ts`, `data.ts`) and has the one signature of `routes.ts`, which also holds what more than one of them uses; `changes.ts` writes the `changed` sentences. |
+| `src/http/` | The API on Fastify. `app.ts` only assembles: security headers (`security.ts`), access control (`access.ts`, sessions and logins in `auth.ts`), error answers, the route modules and the UI. Each route module holds the routes of one subject (`session.ts`, `users.ts`, `server.ts`, `monitoring.ts`, `hooks.ts`, `players.ts`, `chat.ts`, `config.ts`, `files.ts`, `economy.ts`, `data.ts`) and has the one signature of `routes.ts`, which also holds what more than one of them uses; `changes.ts` writes the `changed` sentences. |
 | `src/shared/` | Shared by backend and UI, and the only part of the manager the UI imports: the API types and the plain config types (`types.ts`), the config defaults (`defaults.ts`), events (`events.ts`), hooks (`hooks.ts`), roles (`roles.ts`), text formatting (`format.ts`), the bounds of numbers the API and the UI's inputs share (`limits.ts`), the mod title, load order rule and mod list comparison (`mods.ts`), the patterns of player ids (`players.ts`), message, restart, mission, progress and `serverDZ.cfg` helpers. |
 | `src/config/` | The zod schemas of the config (`schema.ts`), the store for `instance.yaml` and `content.yaml`, and the config files of the mission folder and `profiles/` (`files.ts`). |
 | `src/data/` | The data area: the archive folder (`archives.ts`) with GNU tar and a reader that checks every entry before tar unpacks (`tar.ts`), world backups (`backups.ts`), config packages (`packages.ts`) and the world state of a mission (`world.ts`). |
 | `src/server/` | Server controller, runner client, RCon, mod installation, `serverDZ.cfg`. `downtime.ts` is the contract for work that needs the game stopped, which the controller carries out and backups, config packages and restarts use. `layout.ts` is the one place that knows how the game lays out its server folder: mission and profile folders, which mission folders are world state (every `storage_*`), the stock missions, the player lists, and which files are logs, dumps, native code or the game's own in `profiles/`. |
 | `src/maintenance/` | The restart coordinator: schedule, update checks and the plan. |
-| `src/players/` | Players: who is online, known players, bans, whitelist and priority queue, the announcer, scheduled messages and the admin log reader. |
+| `src/players/` | Players: who is online, known players, bans, whitelist and priority queue, the announcer, scheduled messages and the two readers of the admin log: kills and chat. |
 | `src/hooks/` | Outgoing hooks: their store, the dispatcher, a queue per hook and what they send. |
 | `src/economy/` | The economy files `cfgeconomycore.xml` registers. |
+| `src/modules/` | The [mod modules](mod-modules.md), one folder each (`expansion/`, `cot/`, `bbp/`), and what they share: the refusal while a module's mod is not in the mod list and the one way to change a mod's files (`module.ts`), settings cards over a mod's JSON files (`settings.ts`) with in-place edits that keep every other byte (`jsonedit.ts`), and the list of their routes (`routes.ts`), which `src/http/app.ts` registers. |
 | `src/checks/` | The config check and the syntax check of XML and JSON files. |
 | `src/steam/` | SteamCMD, its progress lines and manifests, and the Workshop API. |
 | `src/events.ts` | The one event source for history, log and hooks. |
 | `src/logs.ts` | The live log: the manager's, SteamCMD's and the game's lines in memory, with subscribers. |
-| `src/logfiles.ts` | The game's logs and dumps: the list, reading the end of a file, and which were written during the current run (crash reports and the admin log reader ask here). |
+| `src/logfiles.ts` | The game's logs and dumps: the list, reading the end of a file, and which were written during the current run (crash reports and the admin log readers ask here). |
 | `src/crashes.ts` | Crash reports, one Markdown file per unexpected exit of the game. |
 | `src/metrics.ts` | The server's load over time and the disk space of the data volume. |
 | `src/env.ts` | The environment of the manager process: ports, folders, switches and the secrets it shares with the runner. |
@@ -81,7 +82,7 @@ are not listed.
 | `src/testing.ts` | Helpers of the backend's tests, not part of the build. |
 | `src/imports.test.ts` | Holds the import rule of `src/shared/` and the UI, see below. |
 | `ui/src/main.tsx`, `ui/src/App.tsx` | Entry point of the UI and its frame: sidebar, header and the page of the route. In a narrow window (`viewport.ts`, up to 900 px) the sidebar is a menu behind a button that also shows the server's state (`MainMenu.tsx`), the server's controls are in that menu, and the sections of a page are a row of tabs. |
-| `ui/src/pages/` | One file per page, its cards and dialogs in a folder of the same name, and the page's own stylesheet next to it (`Mods.css`). Config has one file per section, named like its entry in the navigation (`Access.tsx` shows the cards of `Users.tsx` and `Accounts.tsx`, `BackupsAndLogs.tsx` the log sections of `Logging.tsx`); the config forms share `config/form.ts`, `config/SettingsForm.tsx` and `config/EditorConflict.tsx`; `config/packageChanges.ts` groups the files of an import preview. |
+| `ui/src/pages/` | One file per page, its cards and dialogs in a folder of the same name, and the page's own stylesheet next to it (`Mods.css`). Config has one file per section, named like its entry in the navigation (`Access.tsx` shows the cards of `Users.tsx` and `Accounts.tsx`, `BackupsAndLogs.tsx` the log sections of `Logging.tsx`); the config forms share `config/form.ts`, `config/SettingsForm.tsx` and `config/EditorConflict.tsx`; the sections of the mod modules (`Expansion.tsx`, `CommunityOnlineTools.tsx`, `BaseBuildingPlus.tsx`) show only while their module is active, and their settings cards are a `config/ModSettingsCard.tsx`; `config/packageChanges.ts` groups the files of an import preview. |
 | `ui/src/api.ts` | The client of the API: one function per request. |
 | `ui/src/async.tsx` | Loading data and running actions, with toasts. |
 | `ui/src/status.tsx`, `ui/src/ServerStatus.tsx` | The polled server status, and the operations that need the server stopped; the state in words, as the header and the Overview show it. |
@@ -174,6 +175,7 @@ A release:
 - **Signal**: an event only hooks get (`SIGNAL_TYPES`). A **hook event** (`HookEvent`) is anything a hook sends: an event of the history, a signal or a test.
 - **`at`**: the time of anything that happened, in every type (events, log lines, deliveries, exits).
 - **Clean stop** (`cleanStop`): the game last ended on its own, with an exit code, not killed or crashed.
+- **Mod module**: what the manager offers for one particular mod, active only while that mod is in the mod list (`src/shared/modules.ts`, `src/modules/`); its UI carries the mod's title as a tag (`ModTag`).
 - **Live log**: the manager's, SteamCMD's and the game's lines the manager keeps in memory (`LogBus.retained()`) and streams to Console → Live; not the history.
 
 ## Environment of the manager process

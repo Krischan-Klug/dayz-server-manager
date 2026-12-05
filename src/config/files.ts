@@ -175,6 +175,17 @@ export class ConfigFiles {
     return readText(resolveWithoutLinks(this.serverDir, this.allowed(relative, true).clean));
   }
 
+  /** The names of the files right in a folder of profiles/ or the current mission, sorted; null when there is no such folder. */
+  namesIn(relative: string): string[] | null {
+    const dir = resolveWithoutLinks(this.serverDir, this.allowed(`${relative}/`, false).clean);
+    if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return null;
+    return fs
+      .readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && !isLeftover(entry.name))
+      .map((entry) => entry.name)
+      .sort();
+  }
+
   /** Mission folders below mpmissions/. */
   missions(): string[] {
     const dir = path.join(this.serverDir, MISSIONS);

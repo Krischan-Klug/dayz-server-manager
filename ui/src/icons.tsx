@@ -129,6 +129,9 @@ export const MessageIcon = icon(<path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H
 
 // --- Players sections ------------------------------------------------------
 
+/** Two speech bubbles: the chat of players. */
+export const ChatIcon = icon(<path d="M4 4h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H8l-4 3V5a1 1 0 0 1 1-1zM16 8h3a1 1 0 0 1 1 1v10l-3-2.5h-7a1 1 0 0 1-1-1V13" />);
+
 /** A dot with waves, for who is online now. */
 export const OnlineIcon = icon(
   <>

@@ -39,7 +39,8 @@ What it deliberately is not:
   order.
 
 **Players**
-- Online list, known players, kick, ban (BattlEye), whitelist and priority queue.
+- Online list, chat from the admin log, known players, kick, ban (BattlEye), whitelist and priority
+  queue.
 - Welcome, recurring and direct in-game messages.
 
 **Data**
@@ -104,7 +105,8 @@ can neither read the secrets nor replace a program the manager runs. See
 | [Getting started](docs/getting-started.md) | Start here: requirements, `.env`, setup wizard, joining. |
 | [Running the server](docs/server.md) | Starts, stops, planned restarts, updates, crashes, logs and monitoring. |
 | [Mods and config](docs/mods-and-config.md) | Mods, game settings, config files, economy files, config check. |
-| [Players](docs/players.md) | Online and known players, bans, whitelist, priority queue, in-game messages. |
+| [Mod modules](docs/mod-modules.md) | Features for particular mods: Expansion chat, COT admins, BaseBuildingPlus settings. |
+| [Players](docs/players.md) | Online and known players, chat, bans, whitelist, priority queue, in-game messages. |
 | [Backups and config packages](docs/backups-and-config-packages.md) | Backups, restores, wipes, moving a setup between instances. |
 | [Hooks](docs/hooks.md) | Discord and webhooks, live status message, kill feed. |
 | [Users and roles](docs/users-and-roles.md) | Roles, the first owner, sessions, audit. |

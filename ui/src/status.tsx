@@ -154,16 +154,21 @@ export function useServerOperation(done: () => void) {
     doneRef.current();
   }, [running, server, notify]);
 
-  const start = async (action: () => Promise<unknown>, success: string) => {
-    if (!(await run(action))) return;
+  /** Follows an operation a request of the page's own has begun, such as a dialog's: its outcome shows once the server is idle. */
+  const follow = async (success: string) => {
     // The operation has started once the request returns; the next status shows it busy or done.
     await refresh();
     setRunning(success);
   };
 
+  const start = async (action: () => Promise<unknown>, success: string) => {
+    if (await run(action)) await follow(success);
+  };
+
   return {
     run,
     start,
+    follow,
     /** An action or operation of the page runs, or the server is busy with another: everything waits */
     locked: pending || running !== undefined || (server?.busy ?? false),
     /** The game runs or is on its way up, so an operation stops it first */

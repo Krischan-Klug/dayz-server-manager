@@ -1254,6 +1254,12 @@ fieldset:disabled .toggle,
   padding: 1px var(--space-2);
 }
 
+/* The mod a feature of a mod module comes with, e.g. next to a card title. */
+.mod-tag {
+  font-weight: normal;
+  white-space: nowrap;
+}
+
 .chip {
   display: inline-flex;
   align-items: center;

@@ -1,5 +1,6 @@
 // API contract shared between the manager backend and the UI.
 import type { EventType } from './events.js';
+import type { ModuleId } from './modules.js';
 import type { Role } from './roles.js';
 import type { CfgValue } from './settings.js';
 
@@ -323,6 +324,35 @@ export interface LogSearch {
   truncated: boolean;
 }
 
+/** One run of the game in Players → Chat: its admin log. */
+export interface ChatRun {
+  /** The admin log, `*.ADM` in profiles/ */
+  name: string;
+  /** When the run started, in the game's local time (`YYYY-MM-DDTHH:MM:SS`), from the log's first line; null without it */
+  started: string | null;
+  /** Written by the run of the server that is up now */
+  current: boolean;
+}
+
+/** A chat message from the admin log, without the player's ID. */
+export interface ChatMessage {
+  /** The game's local time: `YYYY-MM-DDTHH:MM:SS`, or `HH:MM:SS` in a log that names no date */
+  at: string;
+  /** The channel, for messages a module reads (e.g. Expansion's "Global"); the game's own chat has none */
+  channel?: string;
+  /** The module whose format the line has */
+  module?: ModuleId;
+  name: string;
+  text: string;
+}
+
+/** The chat of one run, oldest first. */
+export interface ChatLog {
+  messages: ChatMessage[];
+  /** There were more messages than are listed: the earliest are left out */
+  truncated: boolean;
+}
+
 export const METRIC_RANGES = ['1h', '24h', '7d'] as const;
 export type MetricRange = (typeof METRIC_RANGES)[number];
 
@@ -427,6 +457,8 @@ export interface Status {
   mission: string;
   /** The manager's time zone (IANA name, e.g. "Europe/Berlin"), in which messages to players give times */
   timeZone: string;
+  /** The mod modules whose mod is in the mod list, see `src/shared/modules.ts` */
+  modules: ModuleId[];
   state: ServerState;
   /** What runs while busy or starting, in one sentence, null when idle */
   operation: string | null;
@@ -723,4 +755,65 @@ export interface VanillaReport {
   references: string[];
   /** Their loot types that the mission does not define */
   missing: string[];
+}
+
+// --- Mod modules (see docs/mod-modules.md) ----------------------------------
+
+/** How a setting of a mod's file is edited: a 0/1 switch, a number, or a list of names. */
+export type ModSettingKind = 'switch' | 'number' | 'list';
+
+/** A setting a mod module shows: a top-level key of a JSON file the mod writes. */
+export interface ModSettingField {
+  /** The file, relative to the server folder */
+  file: string;
+  /** The key in the file, unique in its card */
+  key: string;
+  label: string;
+  kind: ModSettingKind;
+  help?: string;
+  /** Bounds of a number; whole numbers unless `step` is a fraction */
+  min?: number;
+  max?: number;
+  step?: number;
+  /** Shown after a number, e.g. "s" */
+  unit?: string;
+}
+
+/** A number, also a switch (0 or 1), or a list of names. */
+export type ModSettingValue = number | string[];
+
+/** A card of mod settings as loaded: its fields in groups with their values, and what a save is based on. */
+export interface ModSettings {
+  /** Fields the file lacks, or holds in another form, are left out */
+  groups: { title: string; fields: (ModSettingField & { value: ModSettingValue })[] }[];
+  /** The revision of each file, by its path */
+  revisions: Record<string, string>;
+}
+
+/** A save of a card of mod settings: the changed values by key and the revisions they are based on. */
+export interface ModSettingsSave {
+  values: Record<string, ModSettingValue>;
+  revisions: Record<string, string>;
+}
+
+/** A player with a role of Community Online Tools beyond `everyone`. */
+export interface CotAdmin {
+  /** The name of the player's file: the Steam64 ID, or the game's player ID when COT made the file */
+  id: string;
+  steam64: string | null;
+  /** From the known players, null when not seen */
+  name: string | null;
+  /** Without `everyone` */
+  roles: string[];
+}
+
+export interface CotAdmins {
+  admins: CotAdmin[];
+  /** The roles there are, without `everyone` */
+  roles: string[];
+}
+
+export interface CotAdminInput {
+  steam64: string;
+  roles: string[];
 }

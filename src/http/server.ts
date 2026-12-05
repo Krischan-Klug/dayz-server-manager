@@ -4,6 +4,7 @@ import { HttpError } from '../errors.js';
 import type { ServerController } from '../server/controller.js';
 import { plural } from '../shared/format.js';
 import { RESTART_PLAN_MINUTES } from '../shared/limits.js';
+import { activeModules } from '../shared/modules.js';
 import { SERVER_ACTIONS, type RconAnswer, type RestartPlan, type ServerAction, type Status } from '../shared/types.js';
 import { allow } from './access.js';
 import { rconText } from './changes.js';
@@ -29,7 +30,7 @@ export function serverRoutes(app: FastifyInstance, { store, controller, maintena
 
   app.get('/api/status', allow('view'), async (): Promise<Status> => {
     const { instance, content } = store.load();
-    return { name: instance.name, maxPlayers: instance.maxPlayers, mission: content.mission, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...controller.status(), ...maintenance.status() };
+    return { name: instance.name, maxPlayers: instance.maxPlayers, mission: content.mission, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, modules: activeModules(content), ...controller.status(), ...maintenance.status() };
   });
 
   app.post('/api/server/:action', allow('server'), async (request, reply) => {

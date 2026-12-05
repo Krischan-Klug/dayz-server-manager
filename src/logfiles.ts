@@ -214,9 +214,9 @@ export class LogFiles {
     return { hits, truncated };
   }
 
-  /** The whole file. */
-  async stream(name: string): Promise<Readable> {
-    return (await this.open(name)).createReadStream();
+  /** The file from byte `start` to its end. */
+  async stream(name: string, start = 0): Promise<Readable> {
+    return (await this.open(name)).createReadStream({ start });
   }
 
   private fileOf(name: string): string {
