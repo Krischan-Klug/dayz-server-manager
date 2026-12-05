@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { formatBytes } from '../../../../src/shared/format';
 import type { FileChange, ImportRequest, ModListChange, PackagePreview, SettingChange, StagedPackage } from '../../../../src/shared/types';
+import { PACKAGE_LABEL_MAX } from '../../../../src/shared/limits';
 import { api } from '../../api';
-import { useLoad } from '../../async';
-import { Badge, Button, ButtonLink, Card, Check, CompareView, Empty, FormSection, Help, Loaded, UploadButton, type Tone } from '../../components';
-import { CompareDialog, useConfirm } from '../../dialog';
+import { useAction, useLoad } from '../../async';
+import { Badge, Button, ButtonLink, Card, Check, CompareView, Empty, Field, FormSection, Help, Loaded, UploadButton, type Tone } from '../../components';
+import { CompareDialog, FormDialog, useConfirm } from '../../dialog';
 import { formatDateTime } from '../../format';
 import { DownloadIcon, HistoryIcon, PlusIcon, TransferIcon } from '../../icons';
 import { useConfig } from '../../session';
@@ -67,9 +68,7 @@ export function ExportImport() {
     if (confirmed && (await run(() => api.deletePackage(name), 'Package deleted'))) await reloadPackages();
   };
 
-  const create = async () => {
-    if (await run(() => api.createPackage(), 'Package created')) await reloadPackages();
-  };
+  const [creating, setCreating] = useState(false);
 
   return (
     <div className="stack">
@@ -110,7 +109,7 @@ export function ExportImport() {
         title="Packages"
         icon={HistoryIcon}
         actions={
-          <Button variant="primary" icon={PlusIcon} disabled={busy} onClick={() => void create()}>
+          <Button variant="primary" icon={PlusIcon} disabled={busy} onClick={() => setCreating(true)}>
             Create package
           </Button>
         }
@@ -167,7 +166,30 @@ export function ExportImport() {
           )}
         </Loaded>
       </Card>
+      {creating && <CreateDialog onClose={() => setCreating(false)} onCreated={() => void reloadPackages()} />}
     </div>
+  );
+}
+
+/** Creates a package of the config as it is, with a name to find it by, which may stay empty. */
+function CreateDialog({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+  const [name, setName] = useState('');
+  const { run, pending, error } = useAction({ inline: true });
+  const label = name.trim();
+
+  const submit = async () => {
+    if (await run(() => api.createPackage(label || undefined), 'Package created')) {
+      onClose();
+      onCreated();
+    }
+  };
+
+  return (
+    <FormDialog title="Create package" action="Create package" valid={label.length <= PACKAGE_LABEL_MAX} pending={pending} error={error} onSubmit={() => void submit()} onClose={onClose}>
+      <Field label="Name" help="Optional. Shown in the list and part of the file name, e.g. Before wipe.">
+        <input data-autofocus maxLength={PACKAGE_LABEL_MAX} autoComplete="off" value={name} onChange={(event) => setName(event.target.value)} />
+      </Field>
+    </FormDialog>
   );
 }
 

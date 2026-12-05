@@ -2,6 +2,7 @@ import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { HttpError } from '../errors.js';
+import { PACKAGE_LABEL_MAX } from '../shared/limits.js';
 import {
   BACKUP_PARTS,
   WIPE_SCOPES,
@@ -40,7 +41,7 @@ export function dataRoutes(app: FastifyInstance, { packages, backups, controller
   app.get('/api/packages', allow('data'), async (): Promise<ConfigPackage[]> => packages.list());
 
   app.post('/api/packages', allow('data'), async (request): Promise<ConfigPackage> => {
-    const { label } = z.object({ label: z.string().max(40).optional() }).parse(request.body ?? {});
+    const { label } = z.object({ label: z.string().trim().max(PACKAGE_LABEL_MAX).optional() }).parse(request.body ?? {});
     ensureIdle();
     const created = await packages.create(label);
     record('changed', `Config package created: ${created.name}`);

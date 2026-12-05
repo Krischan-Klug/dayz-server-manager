@@ -1,10 +1,11 @@
-// The mod modules over HTTP: the settings files of BaseBuildingPlus and Expansion, the admins of COT.
+// The mod modules over HTTP: the settings of BaseBuildingPlus and Expansion, the admins of COT.
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { liveSetUp, setUp, STEAM_ID } from '../http/testing.js';
 import { playerId } from '../players/ids.js';
 import { MODULES, type ModuleId } from '../shared/modules.js';
+import { settingLeaves } from '../shared/modSettings.js';
 import type { CotAdmins, ModSettings } from '../shared/types.js';
 
 const BBP_FILE = 'profiles/BaseBuildingPlus/BBP_Settings.json';
@@ -66,104 +67,124 @@ describe('mod modules', () => {
     const instance = await setUp();
     const { call, cookie } = instance;
     for (const [url, title] of [
-      ['/api/modules/bbp/settings/settings', 'BaseBuildingPlus'],
-      ['/api/modules/expansion/settings/chat', 'Expansion'],
+      ['/api/modules/bbp/settings', 'BaseBuildingPlus'],
+      ['/api/modules/expansion/settings', 'Expansion'],
       ['/api/modules/cot/admins', 'Community Online Tools'],
     ]) {
       expect(await call('GET', url!, undefined, cookie)).toEqual(expect.objectContaining({ status: 409, body: { error: `${title} is not in the mod list` } }));
     }
+    expect(await call('PUT', '/api/modules/bbp/settings', { changes: [], revisions: {} }, cookie)).toMatchObject({ status: 409 });
   });
 
-  it('know only the settings cards the modules declare', async () => {
+  it('know only the settings the modules declare', async () => {
     const instance = await setUp();
-    withMods(instance, 'bbp');
-    expect(await instance.call('GET', '/api/modules/bbp/settings/other', undefined, instance.cookie)).toMatchObject({ status: 404 });
-    expect(await instance.call('GET', '/api/modules/cf/settings/settings', undefined, instance.cookie)).toMatchObject({ status: 404 });
+    withMods(instance, 'cot');
+    expect(await instance.call('GET', '/api/modules/cot/settings', undefined, instance.cookie)).toMatchObject({ status: 404 });
+    expect(await instance.call('GET', '/api/modules/cf/settings', undefined, instance.cookie)).toMatchObject({ status: 404 });
   });
 
   it('need the config permission', async () => {
     const instance = await setUp();
     withMods(instance, 'bbp', 'cot');
     const moderator = await instance.signedIn('mona', 'moderator');
-    expect((await instance.call('GET', '/api/modules/bbp/settings/settings', undefined, moderator)).status).toBe(403);
+    expect((await instance.call('GET', '/api/modules/bbp/settings', undefined, moderator)).status).toBe(403);
+    expect((await instance.call('PUT', '/api/modules/bbp/settings', { changes: [], revisions: {} }, moderator)).status).toBe(403);
     expect((await instance.call('POST', '/api/modules/cot/admins', { steam64: STEAM_ID, roles: ['admin'] }, moderator)).status).toBe(403);
   });
 });
+
+const BBP_URL = '/api/modules/bbp/settings';
+const revisionsOf = (settings: ModSettings) => Object.fromEntries(settings.files.map((file) => [file.id, file.revision ?? '']));
 
 describe('mod settings files', () => {
   it('say when the mod has not written its file yet', async () => {
     const instance = await setUp();
     withMods(instance, 'bbp');
-    expect(await instance.call('GET', '/api/modules/bbp/settings/settings', undefined, instance.cookie)).toMatchObject({
-      status: 409,
-      body: { error: 'BaseBuildingPlus has not written BBP_Settings.json yet: start the server once' },
-    });
+    const { status, body } = await instance.call('GET', BBP_URL, undefined, instance.cookie);
+    expect(status).toBe(200);
+    expect((body as ModSettings).files).toEqual([{ id: 'settings', path: BBP_FILE, state: 'missing' }]);
+    // Every page says so.
+    expect((body as ModSettings).pages.map((page) => page.sections.length)).toEqual([0, 0, 0, 0]);
   });
 
-  it('show the declared keys the file has, and change only the saved ones in place while the server is down', async () => {
+  it('show the values the file has, and change only the saved ones in place while the server is down', async () => {
     const instance = await setUp();
     const { call, cookie, events } = instance;
     const files = serverFiles(instance);
     withMods(instance, 'bbp');
     files.put(BBP_FILE, BBP);
-    const url = '/api/modules/bbp/settings/settings';
-    const loaded = (await call('GET', url, undefined, cookie)).body as ModSettings;
-    const fields = loaded.groups.flatMap((group) => group.fields);
-    // Keys the file lacks are left out, so are the mixer positions.
-    expect(fields.map((field) => [field.key, field.value])).toEqual([
-      ['BBP_BaseBuildAnywhere', 1],
-      ['BBP_BuildTime', 1],
-      ['BBP_DisableDestroy', 0],
-      ['BBP_BuildTools', ['Hammer', 'Hatchet']],
-    ]);
+    const loaded = (await call('GET', BBP_URL, undefined, cookie)).body as ModSettings;
+    // Keys the file lacks are left out.
+    expect(settingLeaves(loaded.pages).map((leaf) => leaf.path.join('.'))).toEqual(['BBP_BaseBuildAnywhere', 'BBP_BuildTime', 'BBP_BuildTools', 'BBP_DisableDestroy', 'BBP_CementMixerLocations']);
+    expect(loaded.files[0]).toMatchObject({ state: 'ok', data: JSON.parse(BBP) });
 
-    const saved = await call('PUT', url, { revisions: loaded.revisions, values: { BBP_DisableDestroy: 1, BBP_BuildTools: ['Hammer'], BBP_BuildTime: 1 } }, cookie);
+    const changes = [
+      { file: 'settings', path: ['BBP_DisableDestroy'], value: 1 },
+      { file: 'settings', path: ['BBP_BuildTools'], value: ['Hammer'] },
+      { file: 'settings', path: ['BBP_BuildTime'], value: 1 },
+      { file: 'settings', path: ['BBP_CementMixerLocations'], value: [{ position: [1, 2, 3] }] },
+    ];
+    const saved = await call('PUT', BBP_URL, { revisions: revisionsOf(loaded), changes }, cookie);
     expect(saved.status).toBe(200);
-    expect(files.text(BBP_FILE)).toBe(BBP.replace('"BBP_DisableDestroy": 0', '"BBP_DisableDestroy": 1').replace('"Hammer",\n        "Hatchet"', '"Hammer"'));
-    expect((saved.body as ModSettings).revisions[BBP_FILE]).not.toBe(loaded.revisions[BBP_FILE]);
+    expect(files.text(BBP_FILE)).toBe(
+      BBP.replace('"BBP_DisableDestroy": 0', '"BBP_DisableDestroy": 1')
+        .replace('"Hammer",\n        "Hatchet"', '"Hammer"')
+        .replace('1200.125,\n                3.96,\n                3400.875', '1,\n                2,\n                3'),
+    );
+    expect((saved.body as ModSettings).files[0]!.revision).not.toBe(loaded.files[0]!.revision);
     expect(events).toEqual([`changed: BaseBuildingPlus settings saved: ${BBP_FILE} (by boss)`]);
   });
 
-  it('check every value by its kind, and save only over the version loaded', async () => {
+  it('check every value by its field, and save only over the version loaded', async () => {
     const instance = await setUp();
     const { call, cookie } = instance;
     const files = serverFiles(instance);
     withMods(instance, 'bbp');
     files.put(BBP_FILE, BBP);
-    const url = '/api/modules/bbp/settings/settings';
-    const { revisions } = (await call('GET', url, undefined, cookie)).body as ModSettings;
-    const save = (values: object, base = revisions) => call('PUT', url, { revisions: base, values }, cookie);
+    const revisions = revisionsOf((await call('GET', BBP_URL, undefined, cookie)).body as ModSettings);
+    const save = (path: string, value: unknown, base = revisions) => call('PUT', BBP_URL, { revisions: base, changes: [{ file: 'settings', path: [path], value }] }, cookie);
 
-    expect(await save({ BBP_DisableDestroy: 2 })).toMatchObject({ status: 400, body: { error: expect.stringMatching(/^No raiding with tools: /) } });
-    expect(await save({ BBP_BuildTime: 1.5 })).toMatchObject({ status: 400 });
-    expect(await save({ BBP_BuildTime: -1 })).toMatchObject({ status: 400 });
-    expect(await save({ BBP_BuildTools: ['Hammer', ''] })).toMatchObject({ status: 400 });
-    expect(await save({ BBP_CementMixerLocations: [] })).toMatchObject({ status: 400, body: { error: 'Unknown setting: BBP_CementMixerLocations' } });
+    expect(await save('BBP_DisableDestroy', 2)).toMatchObject({ status: 400, body: { error: 'No raiding with tools: 0 or 1' } });
+    expect(await save('BBP_BuildTime', 1.5)).toMatchObject({ status: 400 });
+    expect(await save('BBP_BuildTime', -1)).toMatchObject({ status: 400 });
+    expect(await save('BBP_CementMixerLocations', [{ orientation: [0, 0, 0] }])).toMatchObject({ status: 400, body: { error: 'Public mixers: Row 1: X is missing' } });
     // A declared key the file lacks is not added.
-    expect(await save({ BBP_RaidOnlyDoors: 1 })).toMatchObject({ status: 409 });
+    expect(await save('BBP_RaidOnlyDoors', 1)).toMatchObject({ status: 400, body: { error: 'Unknown setting: BBP_RaidOnlyDoors of settings' } });
     expect(files.text(BBP_FILE)).toBe(BBP);
 
     files.put(BBP_FILE, BBP.replace('"BBP_BuildTime": 1', '"BBP_BuildTime": 2'));
-    expect(await save({ BBP_DisableDestroy: 1 })).toMatchObject({ status: 409, body: { stale: true } });
+    expect(await save('BBP_DisableDestroy', 1)).toMatchObject({ status: 409, body: { stale: true, file: 'settings' } });
     // Nothing to change: the settings as they are, and no event.
     instance.events.length = 0;
-    const fresh = (await call('GET', url, undefined, cookie)).body as ModSettings;
-    expect(await save({ BBP_DisableDestroy: 0 }, fresh.revisions)).toMatchObject({ status: 200 });
+    const fresh = revisionsOf((await call('GET', BBP_URL, undefined, cookie)).body as ModSettings);
+    expect(await save('BBP_DisableDestroy', 0, fresh)).toMatchObject({ status: 200 });
     expect(instance.events).toEqual([]);
   });
 
-  it('span several files in one card', async () => {
+  it('save several files of a module at once, in one event', async () => {
     const instance = await setUp();
     const files = serverFiles(instance);
     withMods(instance, 'expansion');
-    files.put('profiles/ExpansionMod/Settings/LogsSettings.json', '{\n    "m_Version": 8,\n    "Chat": 0,\n    "Market": 0\n}');
-    files.put('profiles/ExpansionMod/Settings/ChatSettings.json', '{\n    "m_Version": 4,\n    "EnableGlobalChat": 1,\n    "EnablePartyChat": 1,\n    "EnableTransportChat": 1,\n    "EnableExpansionChat": 1,\n    "BlacklistedWords": []\n}');
-    const url = '/api/modules/expansion/settings/chat';
-    const { revisions } = (await instance.call('GET', url, undefined, instance.cookie)).body as ModSettings;
-    expect(await instance.call('PUT', url, { revisions, values: { Chat: 1, EnablePartyChat: 0 } }, instance.cookie)).toMatchObject({ status: 200 });
-    expect(files.text('profiles/ExpansionMod/Settings/LogsSettings.json')).toBe('{\n    "m_Version": 8,\n    "Chat": 1,\n    "Market": 0\n}');
-    expect(files.text('profiles/ExpansionMod/Settings/ChatSettings.json')).toContain('"EnablePartyChat": 0,\n    "EnableTransportChat": 1');
-    expect(instance.events).toHaveLength(2);
+    const logs = 'profiles/ExpansionMod/Settings/LogsSettings.json';
+    const chat = 'profiles/ExpansionMod/Settings/ChatSettings.json';
+    files.put(logs, '{\n    "m_Version": 8,\n    "Chat": 0,\n    "Market": 0\n}');
+    files.put(chat, '{\r\n    "m_Version": 4,\r\n    "EnablePartyChat": 1,\r\n    "ChatColors": {\r\n        "SystemChatColor": "EB45EBFF"\r\n    },\r\n    "BlacklistedWords": []\r\n}');
+    const url = '/api/modules/expansion/settings';
+    const loaded = (await instance.call('GET', url, undefined, instance.cookie)).body as ModSettings;
+    // The logs file shows on its own page, its Chat key on the chat page.
+    expect(loaded.pages.map((page) => page.title)).toEqual(expect.arrayContaining(['Chat & notifications', 'Logs']));
+    const changes = [
+      { file: 'LogsSettings.json', path: ['Chat'], value: 1 },
+      { file: 'ChatSettings.json', path: ['EnablePartyChat'], value: 0 },
+      { file: 'ChatSettings.json', path: ['ChatColors', 'SystemChatColor'], value: 'FF0000FF' },
+      { file: 'ChatSettings.json', path: ['BlacklistedWords'], value: ['bad'] },
+    ];
+    expect(await instance.call('PUT', url, { revisions: revisionsOf(loaded), changes }, instance.cookie)).toMatchObject({ status: 200 });
+    expect(files.text(logs)).toBe('{\n    "m_Version": 8,\n    "Chat": 1,\n    "Market": 0\n}');
+    expect(files.text(chat)).toBe(
+      '{\r\n    "m_Version": 4,\r\n    "EnablePartyChat": 0,\r\n    "ChatColors": {\r\n        "SystemChatColor": "FF0000FF"\r\n    },\r\n    "BlacklistedWords": [\r\n        "bad"\r\n    ]\r\n}',
+    );
+    expect(instance.events).toEqual([`changed: Expansion settings saved: ${logs}, ${chat} (by boss)`]);
   });
 
   it('stop the running server, write and start it again', async () => {
@@ -177,9 +198,9 @@ describe('mod settings files', () => {
     put(BBP_FILE, BBP);
     await start();
     expect(runner.starts).toHaveLength(1);
-    const url = '/api/modules/bbp/settings/settings';
-    const { revisions } = (await call('GET', url, undefined, cookie)).body as ModSettings;
-    expect(await call('PUT', url, { revisions, values: { BBP_DisableDestroy: 1 } }, cookie)).toMatchObject({ status: 202, body: { ok: true } });
+    const revisions = revisionsOf((await call('GET', BBP_URL, undefined, cookie)).body as ModSettings);
+    const changes = [{ file: 'settings', path: ['BBP_DisableDestroy'], value: 1 }];
+    expect(await call('PUT', BBP_URL, { revisions, changes }, cookie)).toMatchObject({ status: 202, body: { ok: true } });
     expect(await idle()).toMatchObject({ state: 'starting', lastError: null });
     expect(text(BBP_FILE)).toBe(BBP.replace('"BBP_DisableDestroy": 0', '"BBP_DisableDestroy": 1'));
     expect(events).toContain(`changed: BaseBuildingPlus settings saved: ${BBP_FILE} (by boss)`);

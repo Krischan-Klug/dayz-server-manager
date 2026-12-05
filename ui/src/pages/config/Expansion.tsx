@@ -1,7 +1,6 @@
-import { ChatIcon } from '../../icons';
-import { ModSettingsCard } from './ModSettingsCard';
+import { ModTab } from './mods/ModTab';
 
-/** The Expansion module: its chat settings. */
+/** The Expansion module: its settings files, by topic. */
 export function Expansion() {
-  return <ModSettingsCard module="expansion" card="chat" title="Chat" icon={ChatIcon} />;
+  return <ModTab module="expansion" />;
 }

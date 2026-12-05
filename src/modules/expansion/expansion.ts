@@ -1,24 +1,41 @@
-// Expansion: the chat settings of its settings files.
-import { settingsCard } from '../settings.js';
+// Expansion: its settings files, page by page, typed from its catalogue (`declare.ts`), described by
+// topic in `pages/`. Every value of a file a page shows is on a page; a file no page shows whole gets
+// a page of its own.
+import { modSettings } from '../settings.js';
+import { expansionPages, type ExpansionPage } from './declare.js';
+import { AI_PAGES } from './pages/ai.js';
+import { BASEBUILDING_PAGES } from './pages/basebuilding.js';
+import { BOOK_PAGES } from './pages/book.js';
+import { CHAT_PAGES } from './pages/chat.js';
+import { GENERAL_PAGES } from './pages/general.js';
+import { HARDLINE_PAGES } from './pages/hardline.js';
+import { LOG_PAGES } from './pages/logs.js';
+import { MAP_PAGES } from './pages/map.js';
+import { MARKET_PAGES } from './pages/market.js';
+import { MISSION_PAGES } from './pages/missions.js';
+import { RAID_PAGES } from './pages/raid.js';
+import { SAFEZONE_PAGES } from './pages/safezones.js';
+import { SPAWN_PAGES } from './pages/spawn.js';
+import { STORAGE_PAGES } from './pages/storage.js';
+import { VEHICLE_PAGES } from './pages/vehicles.js';
 
-const LOGS = 'profiles/ExpansionMod/Settings/LogsSettings.json';
-const CHAT = 'profiles/ExpansionMod/Settings/ChatSettings.json';
+/** The pages in the order of the tab */
+export const EXPANSION_PAGES: ExpansionPage[] = [
+  ...GENERAL_PAGES,
+  ...CHAT_PAGES,
+  ...MAP_PAGES,
+  ...VEHICLE_PAGES,
+  ...BASEBUILDING_PAGES,
+  ...RAID_PAGES,
+  ...SAFEZONE_PAGES,
+  ...SPAWN_PAGES,
+  ...MISSION_PAGES,
+  ...AI_PAGES,
+  ...MARKET_PAGES,
+  ...STORAGE_PAGES,
+  ...HARDLINE_PAGES,
+  ...BOOK_PAGES,
+  ...LOG_PAGES,
+];
 
-export const EXPANSION_CHAT = settingsCard('expansion', 'chat', [
-  {
-    title: 'Chat',
-    fields: [
-      { file: LOGS, key: 'Chat', label: 'Write chat to the admin log', kind: 'switch', help: 'Needed for Players → Chat to show the messages of Expansion’s channels.' },
-      { file: CHAT, key: 'EnableGlobalChat', label: 'Global channel', kind: 'switch', help: 'A channel every player on the server reads.' },
-      { file: CHAT, key: 'EnablePartyChat', label: 'Party channel', kind: 'switch', help: 'A channel for the members of a party (group).' },
-      { file: CHAT, key: 'EnableTransportChat', label: 'Vehicle channel', kind: 'switch', help: 'A channel for everyone in the same vehicle.' },
-      {
-        file: CHAT,
-        key: 'EnableExpansionChat',
-        label: 'Expansion chat window',
-        kind: 'switch',
-        help: 'Expansion’s own chat window, which shows its channels, in place of the game’s chat.',
-      },
-    ],
-  },
-]);
+export const EXPANSION_SETTINGS = modSettings('expansion', expansionPages(EXPANSION_PAGES));

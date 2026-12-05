@@ -235,8 +235,9 @@ export const api = {
 
   // Mod modules: each refused with 409 while its mod is not in the mod list. A change while the
   // server runs is an operation that stops and starts it (202); while it is down it answers at once.
-  modSettings: (module: ModuleId, card: string) => request<ModSettings>('GET', `/modules/${module}/settings/${card}`),
-  saveModSettings: (module: ModuleId, card: string, save: ModSettingsSave) => request('PUT', `/modules/${module}/settings/${card}`, save),
+  modSettings: (module: ModuleId) => request<ModSettings>('GET', `/modules/${module}/settings`),
+  /** The settings as saved while the server is down; while it runs, `{ ok: true }` for the restart that saves them */
+  saveModSettings: (module: ModuleId, save: ModSettingsSave) => request<ModSettings | { ok: true }>('PUT', `/modules/${module}/settings`, save),
   cotAdmins: () => request<CotAdmins>('GET', '/modules/cot/admins'),
   addCotAdmin: (admin: CotAdminInput) => request('POST', '/modules/cot/admins', admin),
   setCotRoles: (id: string, roles: string[]) => request('PUT', `/modules/cot/admins/${encodeURIComponent(id)}`, { roles }),

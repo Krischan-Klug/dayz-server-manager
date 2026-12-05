@@ -23,6 +23,8 @@ interface Props {
   /** Called when the text starts or stops differing from the saved text */
   onDirty: (dirty: boolean) => void;
   onSave: () => void;
+  /** Called with the text after every change, for an editor of a small value; leave it out for files */
+  onChange?: (text: string) => void;
 }
 
 /**
@@ -30,14 +32,14 @@ interface Props {
  * height CSS gives `.editor`. Typing does not re-render anything outside it, so large files stay fast.
  * Load it through `CodeEditor` of `components.tsx`, which loads this module on first use.
  */
-export default function CodeEditor({ label, path, initial, handle, onDirty, onSave }: Props) {
+export default function CodeEditor({ label, path, initial, handle, onDirty, onSave, onChange }: Props) {
   const parent = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(null);
   /** The saved document; edits share its structure, so comparing with it is cheap */
   const saved = useRef<Text>(null);
   const dirty = useRef(false);
-  const callbacks = useRef({ onDirty, onSave });
-  callbacks.current = { onDirty, onSave };
+  const callbacks = useRef({ onDirty, onSave, onChange });
+  callbacks.current = { onDirty, onSave, onChange };
   const initialText = useRef(initial);
 
   const update = (doc: Text) => {
@@ -55,7 +57,11 @@ export default function CodeEditor({ label, path, initial, handle, onDirty, onSa
         EditorView.theme({ '&': { height: '100%' } }),
         keymap.of([{ key: 'Mod-s', preventDefault: true, run: () => (callbacks.current.onSave(), true) }]),
         EditorView.contentAttributes.of({ 'aria-label': label }),
-        EditorView.updateListener.of((change) => change.docChanged && update(change.state.doc)),
+        EditorView.updateListener.of((change) => {
+          if (!change.docChanged) return;
+          update(change.state.doc);
+          callbacks.current.onChange?.(change.state.doc.toString());
+        }),
       ],
     });
     saved.current = state.doc;

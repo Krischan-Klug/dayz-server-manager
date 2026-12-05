@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { plural } from '../../../../src/shared/format';
 import { Button, CardHeader } from '../../components';
 import { SaveIcon, type Icon } from '../../icons';
 import { useUnsaved } from '../../navigation';
@@ -10,6 +11,8 @@ interface SettingsFormProps {
   dirty: boolean;
   /** A field has a problem; Save waits for it */
   invalid?: boolean;
+  /** How many settings differ, shown in place of "Unsaved changes" */
+  changes?: number;
   pending: boolean;
   /** The label of the save button, "Save" without */
   saveLabel?: string;
@@ -23,7 +26,7 @@ interface SettingsFormProps {
  * A card of settings with Save and Discard in its header; Enter in a field saves too. The fields
  * are locked while saving, and leaving with unsaved changes asks first.
  */
-export function SettingsForm({ title, icon, dirty, invalid = false, pending, saveLabel = 'Save', onSave, onDiscard, children }: SettingsFormProps) {
+export function SettingsForm({ title, icon, dirty, invalid = false, changes, pending, saveLabel = 'Save', onSave, onDiscard, children }: SettingsFormProps) {
   useUnsaved(dirty);
   const canSave = dirty && !invalid && !pending;
 
@@ -40,7 +43,7 @@ export function SettingsForm({ title, icon, dirty, invalid = false, pending, sav
         icon={icon}
         actions={
           <>
-            {dirty && <span className="hint">{invalid ? 'Check the marked fields' : 'Unsaved changes'}</span>}
+            {dirty && <span className="hint">{invalid ? 'Check the marked fields' : changes ? plural(changes, 'change') : 'Unsaved changes'}</span>}
             {dirty && (
               <Button variant="ghost" disabled={pending} onClick={onDiscard}>
                 Discard

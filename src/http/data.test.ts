@@ -353,9 +353,12 @@ describe('config packages', () => {
       body: { name: expect.stringMatching(/_export\.tar\.gz$/), manifest: { label: 'Export', automatic: false, managerVersion: '1.2.3', instance: 'Test Server' } },
     });
     const { name } = created.body as ConfigPackage;
+    // A name is trimmed: blanks around it are no part of it.
+    const trimmed = (await call('POST', '/api/packages', { label: '  Before wipe ' }, cookie)).body as ConfigPackage;
+    expect(trimmed.manifest?.label).toBe('Before wipe');
     const unnamed = (await call('POST', '/api/packages', undefined, cookie)).body as ConfigPackage;
     expect(unnamed.manifest).toMatchObject({ label: '', automatic: false });
-    expect((await packageList()).map((item) => item.name).sort()).toEqual([name, unnamed.name].sort());
+    expect((await packageList()).map((item) => item.name).sort()).toEqual([name, trimmed.name, unnamed.name].sort());
 
     const file = path.join(dir, 'packages', name);
     const downloaded = await call('GET', `/api/packages/${name}/download`, undefined, cookie);
@@ -368,7 +371,7 @@ describe('config packages', () => {
     expect((await call('DELETE', `/api/packages/${name}`, undefined, cookie)).status).toBe(404);
     expect((await call('GET', `/api/packages/${name}/download`, undefined, cookie)).status).toBe(404);
     expect(events).toEqual(
-      [`Config package created: ${name}`, `Config package created: ${unnamed.name}`, `Config package deleted: ${name}`].map((text) => `changed: ${text} (by boss)`),
+      [`Config package created: ${name}`, `Config package created: ${trimmed.name}`, `Config package created: ${unnamed.name}`, `Config package deleted: ${name}`].map((text) => `changed: ${text} (by boss)`),
     );
     expect(runner.signals).toEqual([]);
   });

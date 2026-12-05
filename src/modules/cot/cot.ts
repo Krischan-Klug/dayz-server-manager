@@ -14,7 +14,7 @@ import { names } from '../../shared/format.js';
 import { MODULES } from '../../shared/modules.js';
 import { STEAM64 } from '../../shared/players.js';
 import type { CotAdmin, CotAdminInput, CotAdmins } from '../../shared/types.js';
-import { parseObject, withValues } from '../jsonedit.js';
+import { parseObject, withChanges } from '../jsonedit.js';
 import { changeModFiles, ensureActive } from '../module.js';
 
 const PLAYERS = 'profiles/PermissionsFramework/Players';
@@ -76,7 +76,7 @@ function withRoles(text: string, roles: string[]): string {
   const current = rolesIn(text);
   if (current === null) throw new Error('The player file has no list of roles');
   const everyone = current.includes(EVERYONE) || roles.length === 0 ? [EVERYONE] : [];
-  return withValues(text, { Roles: [...everyone, ...roles] });
+  return withChanges(text, [{ path: ['Roles'], value: [...everyone, ...roles] }]);
 }
 
 function list(files: ConfigFiles, known: KnownPlayers): CotAdmins {

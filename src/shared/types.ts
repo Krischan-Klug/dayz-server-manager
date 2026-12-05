@@ -759,40 +759,130 @@ export interface VanillaReport {
 
 // --- Mod modules (see docs/mod-modules.md) ----------------------------------
 
-/** How a setting of a mod's file is edited: a 0/1 switch, a number, or a list of names. */
-export type ModSettingKind = 'switch' | 'number' | 'list';
+/** Where a value lies in a JSON file: keys of objects and indexes of arrays, from the root of the file, a table row or an object field. */
+export type ModPath = (string | number)[];
+export type ModScalar = string | number | boolean;
 
-/** A setting a mod module shows: a top-level key of a JSON file the mod writes. */
-export interface ModSettingField {
-  /** The file, relative to the server folder */
-  file: string;
-  /** The key in the file, unique in its card */
-  key: string;
+/** A JSON file of a mod's settings, declared once per module under a short id that its fields name. */
+export interface ModFileDeclaration {
+  /** Relative to the server folder (`profiles/…`); with `mission`, relative to the current mission folder (`expansion/settings/…`) */
+  path: string;
+  mission?: boolean;
+}
+
+/**
+ * A field does something only while the value at `path` of `file` (the field's own file without)
+ * is one of `equals`; a switch's `true` and `1` count as the same. Otherwise it is shown muted with
+ * `reason` and kept as it is.
+ */
+export interface ModCondition {
+  file?: string;
+  path: ModPath;
+  equals: ModScalar[];
+  /** Short, e.g. "Only with raiding by tools" */
+  reason: string;
+}
+
+interface ModFieldBase {
+  /** The id of the file; a section's field takes the section's without. Not set inside tables and objects. */
+  file?: string;
+  path: ModPath;
   label: string;
-  kind: ModSettingKind;
   help?: string;
-  /** Bounds of a number; whole numbers unless `step` is a fraction */
-  min?: number;
-  max?: number;
-  step?: number;
-  /** Shown after a number, e.g. "s" */
-  unit?: string;
+  when?: ModCondition;
+  /** Shown, never changed: a value only the mod sets, such as the version of its file */
+  readOnly?: boolean;
+  /** Set by the manager for a value of the file its declaration does not describe (or holds in another form), typed by the value */
+  undescribed?: boolean;
 }
 
-/** A number, also a switch (0 or 1), or a list of names. */
-export type ModSettingValue = number | string[];
+/**
+ * A setting of a mod's file and how it is edited. A switch keeps the file's form (`0`/`1` or
+ * `true`/`false`); a colour is a hex string or an ARGB number; a list holds strings or numbers; an object groups the
+ * fields of a nested object; a table is an array of objects, its columns relative to a row; `json`
+ * edits any value as JSON text of the same type.
+ */
+export type ModField = ModFieldBase &
+  (
+    | { kind: 'switch' }
+    /** Whole numbers when `step` is a whole number, any number without `step` */
+    | { kind: 'number'; min?: number; max?: number; step?: number; unit?: string }
+    | { kind: 'text'; maxLength?: number }
+    | { kind: 'select'; options: { value: ModScalar; label: string }[] }
+    /** A position or direction as the game writes vectors: `[x, height, z]` */
+    | { kind: 'vector'; unit?: string }
+    /** `rgba`: a string `RRGGBBAA`, as Expansion writes most colours; `argb`: a string `AARRGGBB`; `argb-int`: a signed 32-bit number ARGB */
+    | { kind: 'color'; format: ModColorFormat }
+    | { kind: 'list'; items: 'string' | 'number' }
+    | { kind: 'object'; fields: ModField[] }
+    /** A new row is `template`, else a copy of the last row */
+    | { kind: 'table'; columns: ModField[]; template?: Record<string, unknown> }
+    | { kind: 'json' }
+  );
+export type ModFieldKind = ModField['kind'];
+export type ModColorFormat = 'rgba' | 'argb' | 'argb-int';
 
-/** A card of mod settings as loaded: its fields in groups with their values, and what a save is based on. */
+/** A group of fields under a small heading; its fields are in `file` unless they name another. */
+export interface ModSettingsSection {
+  title: string;
+  help?: string;
+  file?: string;
+  fields: ModField[];
+}
+
+/** A topic of a module's settings: a page of its tab under Config → Mods. */
+export interface ModSettingsPage {
+  /** Unique in the module, part of the address */
+  id: string;
+  title: string;
+  help?: string;
+  /**
+   * Declared: files the page shows whole, their values no field describes in a section "Other".
+   * Read: every file the page shows a value of.
+   */
+  files?: string[];
+  sections: ModSettingsSection[];
+}
+
+/** What a module declares: its files by id and its pages. */
+export interface ModSettingsDeclaration {
+  files: Record<string, ModFileDeclaration>;
+  pages: ModSettingsPage[];
+}
+
+/** A file of a module's settings as read. */
+export interface ModSettingsFile {
+  id: string;
+  /** Relative to the server folder, as Config → Files names it */
+  path: string;
+  /** `missing`: the mod has not written it yet; `invalid`: it holds no valid JSON (see `error`) */
+  state: 'ok' | 'missing' | 'invalid';
+  error?: string;
+  /** What a save is based on */
+  revision?: string;
+  /** The parsed file */
+  data?: unknown;
+}
+
+/**
+ * A module's settings as read: its pages with the fields the files hold (each with its file),
+ * completed by every value the declaration does not describe, and its files.
+ */
 export interface ModSettings {
-  /** Fields the file lacks, or holds in another form, are left out */
-  groups: { title: string; fields: (ModSettingField & { value: ModSettingValue })[] }[];
-  /** The revision of each file, by its path */
-  revisions: Record<string, string>;
+  pages: ModSettingsPage[];
+  files: ModSettingsFile[];
 }
 
-/** A save of a card of mod settings: the changed values by key and the revisions they are based on. */
+/** A new value of a field, by its file id and its path from the root of the file. */
+export interface ModSettingsChange {
+  file: string;
+  path: ModPath;
+  value: unknown;
+}
+
+/** A save of a module's settings: the changed fields, and the revision of each file they are based on, by file id. */
 export interface ModSettingsSave {
-  values: Record<string, ModSettingValue>;
+  changes: ModSettingsChange[];
   revisions: Record<string, string>;
 }
 

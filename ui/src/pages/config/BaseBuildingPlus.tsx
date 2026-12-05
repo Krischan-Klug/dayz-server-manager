@@ -1,7 +1,6 @@
-import { ChestIcon } from '../../icons';
-import { ModSettingsCard } from './ModSettingsCard';
+import { ModTab } from './mods/ModTab';
 
-/** The BaseBuildingPlus module: its settings file, without the cement mixer positions (Files). */
+/** The BaseBuildingPlus module: every value of its settings file, by topic. */
 export function BaseBuildingPlus() {
-  return <ModSettingsCard module="bbp" card="settings" title="Base building" icon={ChestIcon} />;
+  return <ModTab module="bbp" />;
 }
