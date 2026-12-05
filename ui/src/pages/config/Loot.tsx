@@ -161,7 +161,7 @@ function Editor({ file, lists, initial, onReloadOverview }: { file: LootFile; li
         <Field label="Usage" width="s"><select value={usage} onChange={(event) => setUsage(event.target.value)}><option value="">All usages</option>{lists.usages.map((value) => <option key={value}>{value}</option>)}</select></Field>
       </div>
       <div className="table-scroll loot-table-scroll">
-        <table className="loot-table"><thead><tr>{(['name', 'nominal', 'min', 'lifetime', 'restock', 'quantmin', 'quantmax', 'cost', 'category', 'usage'] as SortKey[]).map((key) => <th key={key}><button type="button" onClick={() => changeSort(key)}>{key === 'quantmin' ? 'Quant min' : key === 'quantmax' ? 'Quant max' : key.charAt(0).toUpperCase() + key.slice(1)} {sort.key === key && (sort.descending ? '↓' : '↑')}</button></th>)}<th aria-label="Actions" /></tr></thead>
+        <table className="loot-table"><thead><tr><th className="loot-actions-head" aria-label="Actions" /><th><button type="button" onClick={() => changeSort('name')}>Name {sort.key === 'name' && (sort.descending ? '↓' : '↑')}</button></th>{(['nominal', 'min', 'lifetime', 'restock', 'quantmin', 'quantmax', 'cost', 'category', 'usage'] as SortKey[]).map((key) => <th key={key}><button type="button" onClick={() => changeSort(key)}>{key === 'quantmin' ? 'Quant min' : key === 'quantmax' ? 'Quant max' : key.charAt(0).toUpperCase() + key.slice(1)} {sort.key === key && (sort.descending ? '↓' : '↑')}</button></th>)}</tr></thead>
           <tbody>{visible.map((type) => <LootRow key={type.name} type={type} changed={isLootTypeChanged(draft, type)} onEdit={openEdit} onDuplicate={duplicate} onDelete={remove} onPatch={patchType} />)}</tbody>
         </table>
       </div>
@@ -175,7 +175,7 @@ function Editor({ file, lists, initial, onReloadOverview }: { file: LootFile; li
 
 function LootRow({ type, changed, onEdit, onDuplicate, onDelete, onPatch }: { type: LootType; changed: boolean; onEdit: (type: LootType) => void; onDuplicate: (type: LootType) => void; onDelete: (type: LootType) => Promise<void>; onPatch: (type: LootType) => void }) {
   const number = (key: NumberKey) => <input className="loot-number" type="number" step={1} value={type[key] ?? ''} aria-label={`${type.name} ${key}`} onChange={(event) => onPatch({ ...type, [key]: event.target.value === '' ? null : Number(event.target.value) })} />;
-  return <tr className={changed ? 'changed' : undefined}><td><button type="button" className="loot-name" onClick={() => onEdit(type)}>{type.name}</button></td>{numberKeys.map((key) => <td key={key}>{number(key)}</td>)}<td>{type.category ?? '—'}</td><td className="loot-summary">{[...type.usage, ...type.value].join(', ') || '—'}</td><td className="loot-actions"><Button variant="ghost" onClick={() => onEdit(type)}>Edit</Button><Button variant="ghost" onClick={() => onDuplicate(type)}>Duplicate</Button><Button variant="ghost-danger" onClick={() => void onDelete(type)}>Delete</Button></td></tr>;
+  return <tr className={changed ? 'changed' : undefined}><td className="loot-actions"><Button variant="ghost" onClick={() => onEdit(type)}>Edit</Button><Button variant="ghost" onClick={() => onDuplicate(type)}>Duplicate</Button><Button variant="ghost-danger" onClick={() => void onDelete(type)}>Delete</Button></td><td><button type="button" className="loot-name" onClick={() => onEdit(type)}>{type.name}</button></td>{numberKeys.map((key) => <td key={key}>{number(key)}</td>)}<td>{type.category ?? '—'}</td><td className="loot-summary">{[...type.usage, ...type.value].join(', ') || '—'}</td></tr>;
 }
 
 function LootDialog({ type, original, lists, nameTaken, onChange, onSubmit, onClose }: { type: LootType; original?: string; lists: LootLists; nameTaken: boolean; onChange: (type: LootType) => void; onSubmit: () => void; onClose: () => void }) {
@@ -185,7 +185,7 @@ function LootDialog({ type, original, lists, nameTaken, onChange, onSubmit, onCl
   const setFlag = (key: keyof LootFlags, checked: boolean) => onChange({ ...type, flags: { ...flags, [key]: checked } });
   const choices = (kind: 'usage' | 'value' | 'tag', values: string[]) => <fieldset className="loot-checks"><legend>{kind.charAt(0).toUpperCase() + kind.slice(1)}</legend>{[...new Set([...values, ...type[kind]])].map((value) => <Check key={value} label={value} checked={type[kind].includes(value)} onChange={(checked) => onChange({ ...type, [kind]: checked ? [...type[kind], value] : type[kind].filter((item) => item !== value) })} />)}</fieldset>;
   return (
-    <Dialog title={original ? `Edit ${original}` : 'Add loot type'} onClose={onClose}>
+    <Dialog wide title={original ? `Edit ${original}` : 'Add loot type'} onClose={onClose}>
       <form className="loot-dialog-fields" onSubmit={(event) => { event.preventDefault(); if (valid) onSubmit(); }}>
         <div className="loot-dialog">
           <Field label="Name" error={nameTaken ? 'A type with this name already exists' : validation.errors.find((error) => error.startsWith('Name'))}>

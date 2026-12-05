@@ -67,8 +67,37 @@
   vertical-align: middle;
 }
 
-.loot-table tr.changed td:first-child {
+.loot-table tr.changed td:nth-child(2) {
   box-shadow: inset 3px 0 var(--warn);
+}
+
+.loot-table th:first-child,
+.loot-table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  min-width: 224px;
+  background: var(--panel);
+}
+
+.loot-table th:first-child {
+  z-index: 3;
+}
+
+.loot-actions {
+  white-space: nowrap;
+}
+
+.loot-actions-head {
+  width: 224px;
+}
+
+.loot-table tr.changed td:first-child {
+  box-shadow: none;
+}
+
+.loot-table td {
+  vertical-align: middle;
 }
 
 .loot-number {
@@ -117,7 +146,13 @@
   border-top: 1px solid var(--line);
 }
 
+.dialog.wide:has(.loot-dialog) {
+  width: min(720px, 94vw);
+  max-height: calc(100dvh - 32px);
+}
+
 .loot-dialog-fields {
+  min-width: 0;
   margin: 0;
 }
 
@@ -125,7 +160,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  min-width: min(720px, 80vw);
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  max-height: calc(100dvh - 160px);
+  overflow-y: auto;
 }
 
 .loot-dialog h2 {
@@ -133,7 +172,13 @@
 }
 
 .loot-dialog .fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
   gap: var(--space-2);
+}
+
+.loot-dialog .field {
+  min-width: 0;
 }
 
 .loot-checks {
