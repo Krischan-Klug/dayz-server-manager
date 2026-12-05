@@ -27,6 +27,7 @@ import type {
   PasswordChange,
   RconAnswer,
   ResolvedMods,
+  RestartPlan,
   RestoreRequest,
   ServerAction,
   ServerEvent,
@@ -122,7 +123,7 @@ export const api = {
   /** Gives up after a few seconds, so a manager that hangs counts as unreachable */
   status: () => send<Status>('GET', '/status', { signal: AbortSignal.timeout(REACHABLE_MS) }),
   action: (action: ServerAction) => request('POST', `/server/${action}`),
-  planRestart: (minutes: number) => request('POST', '/restart/plan', { minutes }),
+  planRestart: (minutes: number) => request<{ restart: RestartPlan | null }>('POST', '/restart/plan', { minutes }),
   cancelRestart: () => request('DELETE', '/restart/plan'),
   checkUpdates: () => request<UpdateState>('POST', '/updates/check'),
   applyUpdates: () => request('POST', '/updates/apply'),

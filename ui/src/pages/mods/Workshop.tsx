@@ -26,7 +26,7 @@ export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
   /** Nothing until the first search */
   const [search, setSearch] = useState<{ text: string; page: number }>();
   const results = useLoad(async () => search && api.searchWorkshop(search.text, search.page), { key: search && `${search.page}:${search.text}` });
-  const { data, loading } = results;
+  const { data, loading, reload } = results;
   const accounts = useCan('accounts');
 
   if (data?.configured === false) {
@@ -49,7 +49,10 @@ export function Workshop({ inList, pending, onAdd }: WorkshopProps) {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    setSearch({ text: input.trim(), page: 1 });
+    const text = input.trim();
+    // The same search again asks Steam again; a new one loads through its key.
+    if (search?.text === text && search.page === 1) void reload();
+    else setSearch({ text, page: 1 });
   };
 
   return (

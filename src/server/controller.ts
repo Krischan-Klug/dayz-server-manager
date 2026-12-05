@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import { unattended } from '../actor.js';
 import type { ConfigStore } from '../config/store.js';
 import type { CrashReports } from '../crashes.js';
@@ -15,7 +14,6 @@ import { steamProgress } from '../steam/progress.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 import { launchArgs, writeBattlEyeCfg, writeServerCfg } from './cfg.js';
 import type { Downtime, StoppedTask, StoppedWork } from './downtime.js';
-import { GAME_BINARY } from './layout.js';
 import { installMods, mirrorOf } from './mods.js';
 import { parsePlayers, RconClient } from './rcon.js';
 import type { GameExit, Runner, RunnerStatus, StopSignal } from './runner.js';
@@ -58,6 +56,8 @@ export interface UpdatePolicy {
 }
 
 export interface RestartOptions {
+  /** Why, as the `restarted` event names it: `manual restart`, or the reasons of a planned one */
+  reason: string;
   /**
    * Done while the game is stopped, a backup for instance. Work that fails ends the restart as it
    * ends any `whileStopped`, so work that must not keep the server down never fails (see
@@ -189,6 +189,8 @@ export class ServerController implements Downtime {
   /** A poll is under way on the one RCon client */
   private polling = false;
   private retryTimer?: NodeJS.Timeout;
+  /** Hear each exit of the game, see `watchExits` */
+  private readonly exitListeners: (() => void)[] = [];
   /** Failed starts in a row, for the backoff */
   private failedStarts = 0;
   /** Times of crashes and failed unattended starts */
@@ -210,8 +212,17 @@ export class ServerController implements Downtime {
     return this.isBusy;
   }
 
+  /**
+   * The game is installed: Steam's manifest names its build. The one answer to it, for the start,
+   * which installs a game that is not, the setup and the Updates card.
+   */
   get installed(): boolean {
-    return fs.existsSync(path.join(this.options.serverDir, GAME_BINARY));
+    return this.options.steam.installedBuild() !== null;
+  }
+
+  /** The game runs, or waits to be started again after a crash or a failed start: an operation that stops it starts it again. */
+  get up(): boolean {
+    return Boolean(this.run) || this.wanted;
   }
 
   get cleanStop(): boolean {
@@ -233,7 +244,7 @@ export class ServerController implements Downtime {
   }
 
   /** Everything the Overview shows of the server. */
-  status(): Omit<Status, 'name' | 'maxPlayers' | 'mission' | 'restart' | 'updates'> {
+  status(): Omit<Status, 'name' | 'maxPlayers' | 'mission' | 'timeZone' | 'restart' | 'updates'> {
     const { state, startedAt, rconConnected, players } = this.runStatus();
     return {
       state,
@@ -309,32 +320,19 @@ export class ServerController implements Downtime {
     });
   }
 
-  /** Stops the game and starts it again, also when it was down, with `work` in between. */
-  restart({ work = NO_WORK, update }: RestartOptions = {}): Promise<void> {
-    return this.whileStopped(work.operation, work.task, { update });
+  /** Stops the game and starts it again, also when it was down, with `work` in between; recorded as `restarted` once the game is started. */
+  async restart({ reason, work = NO_WORK, update }: RestartOptions): Promise<void> {
+    await this.downtime(work.operation, work.task, { startAlways: true, update });
+    this.options.record('restarted', `Restarted: ${reason}`);
   }
 
-  /**
-   * The one way the game is stopped for something and started again, see `Downtime`. With
-   * `restart` the game is started afterwards also when it was down, as by Start: when that fails,
-   * nobody tries again. Its `update` overrides the update settings for the start.
-   */
-  whileStopped(operation: string, task: StoppedTask, restart?: Pick<RestartOptions, 'update'>): Promise<void> {
-    return this.exclusive(async () => {
-      const wasUp = this.up;
-      await this.doStop();
-      this.setOperation(operation);
-      let changing = false;
-      try {
-        await task(() => (changing = true));
-      } catch (error) {
-        // The task's error stays the outcome; a failed start is retried and recorded by startAgain.
-        if (wasUp && !changing) await this.startAgain(restart?.update).catch(() => {});
-        throw error;
-      }
-      if (wasUp) await this.startAgain(restart?.update);
-      else if (restart) await this.doStart(restart.update);
-    });
+  whileStopped(operation: string, task: StoppedTask): Promise<void> {
+    return this.downtime(operation, task, { startAlways: false });
+  }
+
+  /** Calls `listener` each time the game exits, whatever ended it. */
+  watchExits(listener: () => void): void {
+    this.exitListeners.push(listener);
   }
 
   async command(command: string): Promise<string> {
@@ -346,9 +344,27 @@ export class ServerController implements Downtime {
     this.options.log.push('manager', text);
   }
 
-  /** The game runs, or waits to be started again after a crash or a failed start: an operation that stops it starts it again. */
-  private get up(): boolean {
-    return Boolean(this.run) || this.wanted;
+  /**
+   * The one way the game is stopped for something and started again, see `Downtime.whileStopped`.
+   * With `startAlways` the game is started afterwards also when it was down, as by Start: when
+   * that fails, nobody tries again. `update` overrides the update settings for the start.
+   */
+  private downtime(operation: string, task: StoppedTask, { startAlways, update }: { startAlways: boolean; update?: UpdatePolicy }): Promise<void> {
+    return this.exclusive(async () => {
+      const wasUp = this.up;
+      await this.doStop();
+      this.setOperation(operation);
+      let changing = false;
+      try {
+        await task(() => (changing = true));
+      } catch (error) {
+        // The task's error stays the outcome; a failed start is retried and recorded by startAgain.
+        if (wasUp && !changing) await this.startAgain(update).catch(() => {});
+        throw error;
+      }
+      if (wasUp) await this.startAgain(update);
+      else if (startAlways) await this.doStart(update);
+    });
   }
 
   /** Names what runs from now on, null for nothing. */
@@ -524,11 +540,11 @@ export class ServerController implements Downtime {
     this.currentState = 'starting';
     this.setOperation('Applying config');
     // What this start brings to the server, told before the mirroring: after it every mirror is
-    // current, so a retry of this start finds nothing to record again.
-    const mirrors = allMods.map((mod) => ({ mod, mirror: mirrorOf(mod, steam.modDir(mod.id), serverDir) }));
-    const folders = installMods(allMods, (id) => steam.modDir(id), serverDir);
+    // current, so a retry of this start finds nothing to record again. Current mirrors stay as they are.
+    const mirrors = allMods.map((mod) => mirrorOf(mod, steam.modDir(mod.id), serverDir));
+    const folders = installMods(allMods, (id) => steam.modDir(id), serverDir, mirrors);
     for (const [mirror, done] of [['missing', 'installed'], ['outdated', 'updated']] as const) {
-      const mods = mirrors.filter((entry) => entry.mirror === mirror).map((entry) => entry.mod);
+      const mods = allMods.filter((_, index) => mirrors[index] === mirror);
       if (mods.length === 0) continue;
       const titles = mods.map(modTitle).join(', ');
       this.options.record('updated', `${mods.length === 1 ? 'Mod' : 'Mods'} ${done}: ${titles}`, { mods: mods.map((mod) => mod.id) });
@@ -685,6 +701,7 @@ export class ServerController implements Downtime {
     this.log(`Server exited (${exit.signal ?? `code ${exit.code}`})`);
     this.currentState = 'stopped';
     if (!this.isBusy) this.setOperation(null);
+    for (const listener of this.exitListeners) listener();
     if (!this.wanted) return;
 
     const report = run && this.options.crashes.record(run.startedAt, exit);

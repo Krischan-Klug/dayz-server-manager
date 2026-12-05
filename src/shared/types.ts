@@ -269,7 +269,8 @@ export const STATE_LABELS: Record<ServerState, string> = {
   running: 'Running',
   stopping: 'Stopping',
 };
-export type ServerAction = 'start' | 'stop' | 'restart';
+export const SERVER_ACTIONS = ['start', 'stop', 'restart'] as const;
+export type ServerAction = (typeof SERVER_ACTIONS)[number];
 export type LogSource = 'manager' | 'steam' | 'server';
 
 /** A player online, with the BattlEye GUID. */
@@ -424,6 +425,8 @@ export interface Status {
   name: string;
   maxPlayers: number;
   mission: string;
+  /** The manager's time zone (IANA name, e.g. "Europe/Berlin"), in which messages to players give times */
+  timeZone: string;
   state: ServerState;
   /** What runs while busy or starting, in one sentence, null when idle */
   operation: string | null;

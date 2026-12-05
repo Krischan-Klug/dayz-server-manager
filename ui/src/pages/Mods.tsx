@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { modTitle, orderProblems, type OrderProblem } from '../../../src/shared/mods';
-import type { ModRef, ModUpdate } from '../../../src/shared/types';
+import type { ContentConfig, ModRef, ModUpdate } from '../../../src/shared/types';
 import { api } from '../api';
 import { useAction, useNotify } from '../async';
 import { Badge, Button, Card, Empty, Help, IconButton } from '../components';
@@ -28,6 +28,16 @@ const describeProblem = (problem: OrderProblem) =>
 
 const resolveMod = async (input: string) => (await api.resolveMod(input)).items;
 
+/** The list with the mod moved by `offset` places; as it is when the mod is not there or at that end. */
+function moved(mods: ModRef[], id: string, offset: number): ModRef[] {
+  const index = mods.findIndex((mod) => mod.id === id);
+  const target = index + offset;
+  if (index < 0 || target < 0 || target >= mods.length) return mods;
+  const next = [...mods];
+  [next[index], next[target]] = [next[target]!, next[index]!];
+  return next;
+}
+
 export function Mods() {
   const { config, saveContent } = useConfig();
   const modUpdates = useStatusOf(({ status }) => status?.updates.mods);
@@ -42,12 +52,18 @@ export function Mods() {
   const problems = orderProblems(all).map((list) => list.map(describeProblem));
   const updates = new Map((modUpdates ?? []).map((mod) => [mod.id, mod]));
 
-  const save = (kind: ModKind, mods: ModRef[], message?: string) => run(() => saveContent((saved) => ({ ...saved, [kind]: mods })), message);
+  // Each change is made to the lists as saved, so a save refused as changed elsewhere is made again on the reloaded lists.
+  const change = (update: (saved: ContentConfig) => ContentConfig) => saveContent(update, { retry: true });
+
+  const move = (kind: ModKind, mod: ModRef, offset: number) => run(() => change((saved) => ({ ...saved, [kind]: moved(saved[kind], mod.id, offset) })));
 
   const add = (kind: ModKind, input: string) =>
     run(async () => {
       const { added, failed } = await withRequirements(input, content, resolveMod);
-      await saveContent((saved) => ({ ...saved, [kind]: [...saved[kind], ...added.map(({ mod }) => mod)] }));
+      await change((saved) => {
+        const present = new Set([...saved.mods, ...saved.serverMods].map((mod) => mod.id));
+        return { ...saved, [kind]: [...saved[kind], ...added.map(({ mod }) => mod).filter((mod) => !present.has(mod.id))] };
+      });
       const names = added.map(({ mod, required }) => `${modTitle(mod)}${required ? ' (required)' : ''}`).join(', ');
       const problems = failed.length > 0 ? ` Not added: ${failed.join('; ')}` : '';
       notify(`Added ${names}.${problems}`, failed.length > 0 ? 'error' : 'ok');
@@ -55,7 +71,7 @@ export function Mods() {
 
   const remove = async (kind: ModKind, mod: ModRef) => {
     const confirmed = await confirm({ title: `Remove ${modTitle(mod)} from the mod list?`, action: 'Remove' });
-    if (confirmed) await run(() => saveContent((saved) => ({ ...saved, [kind]: saved[kind].filter((other) => other.id !== mod.id) })), 'Mod removed');
+    if (confirmed) await run(() => change((saved) => ({ ...saved, [kind]: saved[kind].filter((other) => other.id !== mod.id) })), 'Mod removed');
   };
 
   // The lists one under the other, so each mod fits on one line.
@@ -72,7 +88,7 @@ export function Mods() {
             pending={pending}
             updates={updates}
             problems={problems.slice(offset, offset + content[kind].length)}
-            onMove={(mods) => void save(kind, mods)}
+            onMove={(mod, offset) => void move(kind, mod, offset)}
             onRemove={(mod) => void remove(kind, mod)}
             onAdd={(input) => add(kind, input)}
           />
@@ -92,19 +108,14 @@ interface ModListProps {
   updates: ReadonlyMap<string, ModUpdate>;
   /** The load order problems of each mod, by index */
   problems: string[][];
-  onMove: (mods: ModRef[]) => void;
+  /** Moves the mod by `offset` places: -1 up, 1 down */
+  onMove: (mod: ModRef, offset: number) => void;
   onRemove: (mod: ModRef) => void;
   onAdd: (input: string) => Promise<boolean>;
 }
 
 function ModList({ title, icon, mods, pending, updates, problems, onMove, onRemove, onAdd }: ModListProps) {
   const [input, setInput] = useState('');
-
-  const move = (index: number, offset: number) => {
-    const next = [...mods];
-    [next[index], next[index + offset]] = [next[index + offset]!, next[index]!];
-    onMove(next);
-  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -146,12 +157,12 @@ function ModList({ title, icon, mods, pending, updates, problems, onMove, onRemo
                   <ExternalIcon />
                 </a>
                 <span className="row">
-                  <IconButton icon={ArrowUpIcon} label={`Move ${modTitle(mod)} up`} disabled={pending || index === 0} onClick={() => move(index, -1)} />
+                  <IconButton icon={ArrowUpIcon} label={`Move ${modTitle(mod)} up`} disabled={pending || index === 0} onClick={() => onMove(mod, -1)} />
                   <IconButton
                     icon={ArrowDownIcon}
                     label={`Move ${modTitle(mod)} down`}
                     disabled={pending || index === mods.length - 1}
-                    onClick={() => move(index, 1)}
+                    onClick={() => onMove(mod, 1)}
                   />
                   <Button variant="ghost" disabled={pending} onClick={() => onRemove(mod)}>
                     Remove

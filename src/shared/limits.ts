@@ -1,7 +1,7 @@
 // Bounds of the numbers people enter: the API refuses what lies outside them, the UI's inputs offer no more.
 
 /** Smallest and, where there is one, largest value of a whole number. */
-export interface Bounds {
+interface Bounds {
   min: number;
   max?: number;
 }

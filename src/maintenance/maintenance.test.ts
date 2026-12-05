@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RestartOptions } from '../server/controller.js';
 import { DEFAULT_INSTANCE } from '../shared/defaults.js';
 import { reasonText } from '../shared/restart.js';
@@ -118,6 +118,7 @@ class FakeServer implements MaintainedServer {
   said: string[] = [];
   restarts: RestartOptions[] = [];
   onRestart = () => {};
+  private readonly exitListeners: (() => void)[] = [];
 
   runStatus() {
     return {
@@ -130,10 +131,19 @@ class FakeServer implements MaintainedServer {
   }
   async start() {}
   async stop() {}
-  async restart(options: RestartOptions = {}) {
+  async restart(options: RestartOptions) {
     this.restarts.push(options);
     this.onRestart();
     this.startedAt = now.toISOString();
+  }
+  watchExits(listener: () => void) {
+    this.exitListeners.push(listener);
+  }
+  /** The game exits on its own, a crash for instance. */
+  exit() {
+    this.state = 'stopped';
+    this.startedAt = null;
+    this.exitListeners.forEach((listener) => listener());
   }
   /** Stands in for the announcer */
   async broadcast(text: string) {
@@ -148,6 +158,8 @@ class FakeSteam {
   modTimes = new Map<string, number>([['2', 1000]]);
   fail: Error | null = null;
   checks = 0;
+  /** Holds a check until it resolves, as SteamCMD does while it runs something else */
+  checkGate: Promise<void> | null = null;
   /** The mod ids of each download ahead of a restart */
   downloads: string[][] = [];
   downloadFail: Error | null = null;
@@ -170,6 +182,7 @@ class FakeSteam {
   };
   latestBuild = async () => {
     this.checks++;
+    await this.checkGate;
     if (this.fail) throw this.fail;
     return this.latest;
   };
@@ -187,8 +200,9 @@ function setup(settings: Partial<InstanceConfig> = {}, mods: ModRef[] = [{ id: '
   const server = new FakeServer();
   const steam = new FakeSteam();
   const logs: string[] = [];
-  const events: string[] = [];
   const instance: InstanceConfig = { ...DEFAULT_INSTANCE, restart: { ...SETTINGS, times: [] }, ...settings };
+  /** Makes reading the settings fail, as an invalid instance.yaml does */
+  const config = { invalid: null as Error | null };
   const watcher = new UpdateWatcher({
     steam,
     workshop: steam,
@@ -204,16 +218,24 @@ function setup(settings: Partial<InstanceConfig> = {}, mods: ModRef[] = [{ id: '
     announcer: server,
     watcher,
     steam,
-    settings: () => instance,
+    settings: () => {
+      if (config.invalid) throw config.invalid;
+      return instance;
+    },
     log: (text) => logs.push(text),
-    record: (type, text) => events.push(`${type}: ${text}`),
     now: clock,
   });
   const advance = async (count: number) => {
     now = later(now, count);
     await maintenance.tick();
   };
-  return { server, steam, watcher, maintenance, logs, events, instance, advance };
+  return { server, steam, watcher, maintenance, logs, instance, config, advance };
+}
+
+/** Checks for updates now, as the Check button does, and lets the check finish. */
+async function check(maintenance: Maintenance) {
+  maintenance.checkUpdates();
+  await settle();
 }
 
 beforeEach(() => {
@@ -281,10 +303,10 @@ describe('UpdateWatcher', () => {
 
 describe('Maintenance', () => {
   it('plans a restart for an update, warns with the reason and restarts with that update forced', async () => {
-    const { steam, server, maintenance, logs, events, advance } = setup({ updates: { ...DEFAULT_INSTANCE.updates, game: false, mods: true } });
+    const { steam, server, maintenance, logs, advance } = setup({ updates: { ...DEFAULT_INSTANCE.updates, game: false, mods: true } });
     steam.modTimes.set('2', 2000);
     steam.latest = '101';
-    await maintenance.checkUpdates();
+    await check(maintenance);
     await settle();
     expect(steam.downloads).toEqual([['2']]);
     // Game updates are off: reported, not planned.
@@ -296,29 +318,27 @@ describe('Maintenance', () => {
 
     server.onRestart = steam.install;
     await advance(5);
-    expect(server.restarts).toEqual([{ work: BACKUP, update: { game: false, mods: true } }]);
-    expect(events).toEqual(['restarted: Restarted: mod update (Sahrani)']);
+    expect(server.restarts).toEqual([{ reason: 'mod update (Sahrani)', work: BACKUP, update: { game: false, mods: true } }]);
     expect(maintenance.status().restart).toBeNull();
   });
 
   it('does not plan the same update again after it failed to install, but a newer one', async () => {
-    const { steam, server, maintenance, advance, events, logs } = setup();
+    const { steam, server, maintenance, advance, logs } = setup();
     server.players = 0;
     steam.latest = '101';
-    await maintenance.checkUpdates();
+    await check(maintenance);
     await advance(0); // empty server: right away
     expect(server.restarts).toHaveLength(1);
     await advance(1); // the server is back, Steam still reports build 101
 
-    await maintenance.checkUpdates();
+    await check(maintenance);
     expect(maintenance.status().restart).toBeNull();
     expect(maintenance.updates().game).toMatchObject({ available: true, held: 'Update to build 101 did not install' });
-    // Logged; the event for a failed update comes from the controller alone.
+    // Logged; the event for a failed update comes from the controller.
     expect(logs).toContain('Update to build 101 did not install');
-    expect(events.filter((event) => event.startsWith('update-failed'))).toEqual([]);
 
     steam.latest = '102';
-    await maintenance.checkUpdates();
+    await check(maintenance);
     expect(maintenance.status().restart?.reasons).toEqual([{ kind: 'game', build: '102' }]);
   });
 
@@ -328,24 +348,24 @@ describe('Maintenance', () => {
     steam.latest = '101';
     const restart = server.restart.bind(server);
     // The stop fails: the server keeps running as it was.
-    server.restart = async (options = {}) => {
+    server.restart = async (options) => {
       server.restarts.push(options);
       throw new Error('The server did not stop');
     };
-    await maintenance.checkUpdates();
+    await check(maintenance);
     await advance(0);
     expect(server.restarts).toHaveLength(1);
     expect(maintenance.updates().game.held).toBeNull();
 
     server.restart = restart;
-    await maintenance.checkUpdates();
+    await check(maintenance);
     expect(maintenance.status().restart?.reasons).toEqual([{ kind: 'game', build: '101' }]);
   });
 
   it('plans no restart for a mod that is not downloaded yet, but applies it on request', async () => {
     const { steam, maintenance } = setup({}, [{ id: '2', name: 'sahrani' }, { id: '3', name: 'new' }]);
     steam.modTimes.set('3', 500);
-    await maintenance.checkUpdates();
+    await check(maintenance);
     expect(maintenance.updates().mods[1]).toMatchObject({ id: '3', installedAt: null, available: true });
     expect(maintenance.status().restart).toBeNull();
     maintenance.applyUpdates();
@@ -357,7 +377,7 @@ describe('Maintenance', () => {
   it('applies held updates when asked explicitly', async () => {
     const { steam, maintenance } = setup({ updates: { ...DEFAULT_INSTANCE.updates, game: false } });
     steam.latest = '101';
-    await maintenance.checkUpdates();
+    await check(maintenance);
     expect(maintenance.status().restart).toBeNull();
     maintenance.applyUpdates();
     expect(maintenance.status().restart?.reasons).toEqual([{ kind: 'game', build: '101' }]);
@@ -366,21 +386,21 @@ describe('Maintenance', () => {
   it('skips the updates of a cancelled plan until a newer one appears', async () => {
     const { steam, server, maintenance, advance } = setup();
     steam.modTimes.set('2', 2000);
-    await maintenance.checkUpdates();
+    await check(maintenance);
     await settle();
     await advance(1);
     expect(server.said).toHaveLength(1);
 
     await maintenance.cancel();
     expect(server.said.at(-1)).toBe('Server restart cancelled.');
-    await maintenance.checkUpdates();
+    await check(maintenance);
     expect(maintenance.status().restart).toBeNull();
     // Downloaded, it simply loads with the next start.
     expect(maintenance.updates().mods[0]).toMatchObject({ downloaded: true, held: 'Skipped until a newer version' });
     await expect(maintenance.cancel()).rejects.toThrow('No restart is planned');
 
     steam.modTimes.set('2', 3000);
-    await maintenance.checkUpdates();
+    await check(maintenance);
     await settle();
     expect(maintenance.status().restart).not.toBeNull();
     expect(steam.downloads).toEqual([['2'], ['2']]);
@@ -390,7 +410,47 @@ describe('Maintenance', () => {
     const { server, maintenance, advance } = setup({ backup: { ...DEFAULT_INSTANCE.backup, onRestart: false } });
     maintenance.planManual(1);
     await advance(1);
-    expect(server.restarts).toEqual([{ work: undefined, update: { game: true, mods: true } }]);
+    expect(server.restarts).toEqual([{ reason: 'manual restart', work: undefined, update: { game: true, mods: true } }]);
+  });
+
+  it('answers a check by hand at once and plans what it finds once SteamCMD gets to it; refused while an operation runs', async () => {
+    const { steam, server, maintenance } = setup();
+    steam.latest = '101';
+    let open = () => {};
+    // SteamCMD is busy with something else, a mod download for instance.
+    steam.checkGate = new Promise((resolve) => (open = resolve));
+    expect(maintenance.checkUpdates()).toMatchObject({ checking: true, checkedAt: null });
+    // A second request joins the check that runs.
+    expect(maintenance.checkUpdates()).toMatchObject({ checking: true });
+    await settle();
+    expect(steam.checks).toBe(1);
+    expect(maintenance.status().restart).toBeNull();
+
+    open();
+    await settle();
+    expect(maintenance.updates()).toMatchObject({ checking: false, checkedAt: now.toISOString(), game: { available: true } });
+    expect(maintenance.status().restart?.reasons).toEqual([{ kind: 'game', build: '101' }]);
+
+    server.busy = true;
+    expect(() => maintenance.checkUpdates()).toThrow('The server is busy');
+    expect(steam.checks).toBe(1);
+  });
+
+  it('logs a tick that fails the same way once, and once when it goes through again', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { maintenance, logs, config } = setup();
+    config.invalid = new Error('instance.yaml: restart.times.0: Invalid time');
+    const stop = maintenance.start();
+    try {
+      await vi.advanceTimersByTimeAsync(4 * 15_000);
+      expect(logs).toEqual(['Maintenance paused: instance.yaml: restart.times.0: Invalid time']);
+      config.invalid = null;
+      await vi.advanceTimersByTimeAsync(2 * 15_000);
+      expect(logs).toEqual(['Maintenance paused: instance.yaml: restart.times.0: Invalid time', 'Maintenance resumed']);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
   });
 
   it('plans manual restarts only for a running server, and manual actions drop the plan', async () => {
@@ -415,7 +475,7 @@ describe('Mod updates downloaded ahead', () => {
     let open = () => {};
     steam.gate = new Promise((resolve) => (open = resolve));
 
-    await maintenance.checkUpdates();
+    await check(maintenance);
     await advance(10);
     expect(steam.downloads).toEqual([['2']]);
     expect(maintenance.updates()).toMatchObject({ downloading: true, mods: [{ available: true, downloaded: false }] });
@@ -451,7 +511,7 @@ describe('Mod updates downloaded ahead', () => {
     steam.modTimes.set('2', 2000);
     let open = () => {};
     steam.gate = new Promise((resolve) => (open = resolve));
-    await maintenance.checkUpdates();
+    await check(maintenance);
     maintenance.planManual(1);
     await advance(2);
     expect(server.restarts).toEqual([]);
@@ -464,44 +524,59 @@ describe('Mod updates downloaded ahead', () => {
   });
 
   it('aborts a download for a manual operation, which is no failed update: the next check picks it up again', async () => {
-    const { steam, server, maintenance, logs, events } = setup();
+    const { steam, server, maintenance, logs } = setup();
     steam.modTimes.set('2', 2000);
     // A download that would go on for an hour.
     steam.gate = new Promise(() => {});
-    await maintenance.checkUpdates();
+    await check(maintenance);
     maintenance.planManual(10);
     expect(maintenance.updates().downloading).toBe(true);
 
     // The restart does not wait for SteamCMD with the game down, and the plan is dropped as always.
     await maintenance.act('restart');
     // The Restart button takes no backup.
-    expect(server.restarts).toEqual([{}]);
+    expect(server.restarts).toEqual([{ reason: 'manual restart' }]);
     expect(maintenance.updates().downloading).toBe(false);
     await settle();
     expect(logs).toContain('Mod update download ended for a manual operation: Sahrani');
     expect(logs.filter((text) => text.includes('failed') || text.includes('did not install'))).toEqual([]);
-    expect(events).toEqual(['restarted: Restarted: manual restart']);
     expect(maintenance.status().restart).toBeNull();
     expect(maintenance.updates().mods[0]).toMatchObject({ available: true, downloaded: false, held: null });
 
     steam.gate = null;
-    await maintenance.checkUpdates();
+    await check(maintenance);
     await settle();
     expect(steam.downloads).toEqual([['2'], ['2']]);
     expect(maintenance.status().restart?.reasons).toEqual([{ kind: 'mods', mods: [SAHRANI] }]);
+  });
+
+  it('ends a download when the game goes down on its own, so that the start after it does not wait for SteamCMD', async () => {
+    const { steam, server, maintenance, logs } = setup();
+    steam.modTimes.set('2', 2000);
+    steam.gate = new Promise(() => {});
+    await check(maintenance);
+    expect(maintenance.updates().downloading).toBe(true);
+
+    server.exit();
+    expect(maintenance.updates().downloading).toBe(false);
+    await settle();
+    expect(logs).toContain('Mod update download ended because the server went down: Sahrani');
+    expect(logs.filter((text) => text.includes('failed'))).toEqual([]);
+    expect(maintenance.status().restart).toBeNull();
+    expect(maintenance.updates().mods[0]).toMatchObject({ available: true, downloaded: false });
   });
 
   it('aborts a download for every manual operation that runs, not for one that is refused', async () => {
     const { steam, server, maintenance } = setup();
     steam.modTimes.set('2', 2000);
     steam.gate = new Promise(() => {});
-    await maintenance.checkUpdates();
+    await check(maintenance);
     let ran = false;
     await maintenance.manual(async () => void (ran = true));
     expect(ran).toBe(true);
     expect(maintenance.updates().downloading).toBe(false);
 
-    await maintenance.checkUpdates();
+    await check(maintenance);
     expect(maintenance.updates().downloading).toBe(true);
     const plan = maintenance.planManual(10);
     server.busy = true;
@@ -517,9 +592,9 @@ describe('Mod updates downloaded ahead', () => {
     steam.modTimes.set('2', 2000);
     let open = () => {};
     steam.gate = new Promise((resolve) => (open = resolve));
-    await maintenance.checkUpdates();
+    await check(maintenance);
     steam.modTimes.set('3', 2000);
-    await maintenance.checkUpdates();
+    await check(maintenance);
 
     open();
     await settle();
@@ -530,7 +605,7 @@ describe('Mod updates downloaded ahead', () => {
   it('requests a game update alone at once', async () => {
     const { steam, maintenance } = setup();
     steam.latest = '101';
-    await maintenance.checkUpdates();
+    await check(maintenance);
     expect(maintenance.status().restart?.reasons).toEqual([{ kind: 'game', build: '101' }]);
     expect(steam.downloads).toEqual([]);
   });
@@ -539,7 +614,7 @@ describe('Mod updates downloaded ahead', () => {
     const { steam, maintenance, logs } = setup();
     steam.modTimes.set('2', 2000);
     steam.downloadFail = new Error('Mod download failed: 2');
-    await maintenance.checkUpdates();
+    await check(maintenance);
     await settle();
     expect(logs).toContain('Mod update download failed, the restart tries again: Mod download failed: 2');
     expect(maintenance.status().restart?.reasons).toEqual([{ kind: 'mods', mods: [SAHRANI] }]);
@@ -551,8 +626,8 @@ describe('Mod updates downloaded ahead', () => {
     steam.modTimes.set('2', 2000);
     let open = () => {};
     steam.gate = new Promise((resolve) => (open = resolve));
-    await maintenance.checkUpdates();
-    await maintenance.checkUpdates();
+    await check(maintenance);
+    await check(maintenance);
     open();
     await settle();
     expect(steam.downloads).toEqual([['2']]);
@@ -560,7 +635,7 @@ describe('Mod updates downloaded ahead', () => {
     expect(plan?.at).toBe(later(now, 5).toISOString());
 
     await advance(2);
-    await maintenance.checkUpdates();
+    await check(maintenance);
     await settle();
     expect(steam.downloads).toEqual([['2']]);
     expect(maintenance.status().restart).toEqual(plan);
@@ -572,7 +647,7 @@ describe('Mod updates downloaded ahead', () => {
     steam.modTimes.set('2', 2000);
     steam.installedModTimes.set('2', 2000);
     steam.ahead.add('2');
-    await maintenance.checkUpdates();
+    await check(maintenance);
     expect(maintenance.updates().mods[0]).toMatchObject({ available: true, downloaded: true });
     expect(maintenance.status().restart?.reasons).toEqual([{ kind: 'mods', mods: [SAHRANI] }]);
     expect(steam.downloads).toEqual([]);
@@ -580,7 +655,7 @@ describe('Mod updates downloaded ahead', () => {
     // Once a start has loaded it, it is up to date.
     steam.ahead.clear();
     server.startedAt = at('13:00').toISOString();
-    await maintenance.checkUpdates();
+    await check(maintenance);
     expect(maintenance.updates().mods[0]).toMatchObject({ available: false, downloaded: false });
   });
 });

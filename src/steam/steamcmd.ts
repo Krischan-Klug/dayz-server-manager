@@ -79,7 +79,7 @@ export function scriptLine([command, ...args]: string[]): string {
 }
 
 export interface UpdateRequest {
-  /** Update the game server. It is installed regardless when it is missing. */
+  /** Install or update the game server */
   game: boolean;
   modIds: string[];
 }
@@ -214,16 +214,12 @@ export class SteamCmd {
     throw new Error(`Steam login failed: ${reason ?? 'Steam gave no reason'}`);
   }
 
-  /**
-   * Brings the server (when asked or missing) and the given Workshop items up to date in one Steam
-   * session.
-   */
-  async update(request: UpdateRequest, { progress, signal }: UpdateOptions = {}): Promise<void> {
-    const game = request.game || this.installedBuild() === null;
-    if (!game && request.modIds.length === 0) return;
+  /** Brings the server (when asked) and the given Workshop items up to date in one Steam session. */
+  async update({ game, modIds }: UpdateRequest, { progress, signal }: UpdateOptions = {}): Promise<void> {
+    if (!game && modIds.length === 0) return;
     if (!this.configured) throw new Error('No Steam account is set. Add one under Config → Access & permissions.');
 
-    let pending = request.modIds;
+    let pending = modIds;
     for (let attempt = 1; attempt <= MOD_ATTEMPTS; attempt++) {
       const withGame = game && attempt === 1;
       if (attempt > 1) progress?.({ kind: 'attempt', attempt, attempts: MOD_ATTEMPTS });

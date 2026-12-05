@@ -8,6 +8,8 @@ import { PersonIcon } from './icons';
 import { useUser } from './session';
 
 interface UserMenuProps {
+  /** Opens `ChangePassword`, which lives outside the sidebar: the sidebar is rebuilt when the window crosses the narrow width */
+  onChangePassword: () => void;
   /** Signs this browser out, asking first about unsaved changes */
   onSignOut: () => void;
   /** This browser's session has ended */
@@ -15,10 +17,9 @@ interface UserMenuProps {
 }
 
 /** The signed-in user at the foot of the sidebar, with a menu for the own password and the sessions. */
-export function UserMenu({ onSignOut, onSignedOut }: UserMenuProps) {
+export function UserMenu({ onChangePassword, onSignOut, onSignedOut }: UserMenuProps) {
   const user = useUser();
   const [open, setOpen] = useState(false);
-  const [changing, setChanging] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const confirm = useConfirm();
@@ -63,7 +64,7 @@ export function UserMenu({ onSignOut, onSignedOut }: UserMenuProps) {
       </button>
       <div id={menuId} className="menu" hidden={!open}>
         {!user.builtIn && (
-          <button type="button" onClick={choose(() => setChanging(true))}>
+          <button type="button" onClick={choose(onChangePassword)}>
             Change password
           </button>
         )}
@@ -74,17 +75,16 @@ export function UserMenu({ onSignOut, onSignedOut }: UserMenuProps) {
           Sign out
         </button>
       </div>
-      {changing && <ChangePassword onClose={() => setChanging(false)} />}
     </div>
   );
 }
 
 /** The own password; the other browsers are signed out, this one stays signed in. */
-function ChangePassword({ onClose }: { onClose: () => void }) {
+export function ChangePassword({ onClose }: { onClose: () => void }) {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [repeat, setRepeat] = useState('');
-  const { run, pending } = useAction();
+  const { run, pending, error } = useAction({ inline: true });
 
   const submit = async () => {
     if (await run(() => api.changePassword({ current, next }), 'Password changed. Your other browsers are signed out.')) onClose();
@@ -96,6 +96,7 @@ function ChangePassword({ onClose }: { onClose: () => void }) {
       action="Change password"
       valid={current !== '' && next.length >= MIN_PASSWORD_LENGTH && next === repeat}
       pending={pending}
+      error={error}
       onSubmit={() => void submit()}
       onClose={onClose}
     >

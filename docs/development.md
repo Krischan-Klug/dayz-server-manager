@@ -18,19 +18,29 @@ npm run build       # backend to dist/, UI to dist/ui
 `npm run dev` serves the UI with Vite and forwards `/api` to `http://127.0.0.1:8080`, so start the
 instance first with `docker compose up -d --build`. Run the tests from a shell with GNU tar (Git
 Bash on Windows); the archive tests need it. CI (`.github/workflows/ci.yml`) runs `npm ci`, the
-type check, the tests and the build on Ubuntu for every push and pull request, including the tests
-that are skipped on Windows, and builds both images. Dependabot (`.github/dependabot.yml`) proposes
-updates of the npm packages, the Node base images and the GitHub Actions every week. It stays within
-the Node major version: a new major changes both Dockerfiles, `node-version` in the CI workflow,
-`engines` and `@types/node` together, and only even versions get long-term support.
+type check, the tests and the build on Ubuntu for every push to `main`, every tag and every pull
+request, including the tests that are skipped on Windows, and builds both images. Dependabot
+(`.github/dependabot.yml`) proposes updates of the npm packages and the GitHub Actions every week.
+The manager's base image is a floating tag (`node:24-bookworm-slim`), and its build pulls the
+newest image every time (`pull: true` in `compose.yaml`). The runner's is pinned by digest in
+`runner/Dockerfile`, since a new runner image restarts the game and some hosts (Coolify) always
+build with `--pull`; update that digest on purpose, now and then, with a planned restart. A new
+Node major is a decision, not an update: it changes both Dockerfiles, `node-version` in the CI workflow, `engines` and `@types/node`
+together, and only even versions get long-term support.
 
-Tests sit next to the code they test; `src/http/app.test.ts` drives the whole API. Everything in
-it that stops and starts the game (server actions, backups, restores, wipes, config package
-imports) runs the real controller and restart coordinator on an in-memory runner, so those tests
-see the HTTP answer, the files on disk, the recorded events and whether the game runs afterwards.
-Shared helpers are in `src/testing.ts` (not part of the build): temp folders that are removed
-after the test file, file helpers, the in-memory runner (`FakeRunner`) and `StoppedGame`, a
-stand-in for the stopped game that has no rule of its own. The rule of `whileStopped` (when the
+Tests sit next to the code they test. The API is tested per topic beside its routes
+(`src/http/<topic>.test.ts`); `src/http/app.test.ts` keeps what concerns the API as a whole: route
+registration and access levels, the UI client against the registered routes, the audit trail and
+the hooks every request passes (CSRF, headers, body limits). All of them build the manager with
+one harness, `src/http/testing.ts`: `manager()` and `setUp()` around a stand-in game, `liveSetUp()`
+around the real controller and restart coordinator on an in-memory runner for everything that
+stops and starts the game (server actions, backups, restores, wipes, config package imports), so
+those tests see the HTTP answer, the files on disk, the recorded events and whether the game runs
+afterwards. Shared helpers are in `src/testing.ts`: temp folders that are removed after the test
+file, file helpers, the in-memory runner (`FakeRunner`), `StoppedGame`, a stand-in for the stopped
+game that has no rule of its own, and `CHEAP_PASSWORDS`, a low scrypt cost the tests give
+`UserStore` (hashes record their cost, so verifying is unchanged). Neither helper file is part of
+the build. The rule of `whileStopped` (when the
 game is started again after the work, for a restart also when it was down) is tested once, with
 the controller in `src/server/server.test.ts`; the backup and config package tests check what the
 work itself does and when it declares its first change. Tests wait for what they expect, never for a fixed time:
@@ -125,7 +135,10 @@ are not listed.
   save what their spec writes as a function of the config saved last; `saveInstance` and
   `saveContent` apply it to the latest config, so two saves in a row never undo each other. A
   list field marks the rows of the problem it shows, from the same result as the message.
-- Dialogs that ask for input are a `FormDialog`; a file to upload is an `UploadButton`.
+  `{ retry: true }` applies a change refused as outdated once more to the reloaded config; only
+  for changes that are a function of the saved config alone (adding a mod), never for drafts.
+- Dialogs that ask for input are a `FormDialog`; its `error` shows why the last submit failed
+  inside the dialog (a toast would be behind it). A file to upload is an `UploadButton`.
 - Stylesheets: `styles.css` is imported first (`main.tsx`); a page imports its own after it, so a
   page rule of the same specificity wins over a shared one. What more than one page uses stays in
   `styles.css`, and repeated values become tokens in its `:root`.

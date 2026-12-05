@@ -67,7 +67,7 @@ function runtimeFiles(serverDir: string): RuntimeFile[] {
  * part up to the first line break is a cut line and left out, unless the bytes are all one long
  * line. Returns the lines and the byte range they cover.
  */
-export function wholeLines(bytes: Buffer, from: number): { lines: string[]; start: number; end: number } {
+function wholeLines(bytes: Buffer, from: number): { lines: string[]; start: number; end: number } {
   let start = from;
   const newline = from > 0 ? bytes.indexOf(0x0a) : -1;
   if (newline >= 0 && newline < bytes.length - 1) {
@@ -108,7 +108,7 @@ function duringRun(startedAt: string): (mtimeMs: number) => boolean {
 }
 
 /** A log or dump directly in profiles/. */
-export interface ProfileLog {
+interface ProfileLog {
   name: string;
   /** Where it lies */
   file: string;

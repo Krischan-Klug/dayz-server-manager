@@ -8,8 +8,12 @@ describe('runProcess', () => {
   it('kills a process that stays silent, but not one that keeps talking or one without a limit', async () => {
     await expect(runProcess(process.execPath, node("setTimeout(() => console.log('late'), 600)"), {})).resolves.toBe('late');
     await expect(runProcess(process.execPath, node('setInterval(() => {}, 1000)'), options)).rejects.toThrow('silent too long');
-    const talking = "let n = 0; const t = setInterval(() => { console.log('tick ' + n); if (++n === 6) clearInterval(t); }, 100)";
-    await expect(runProcess(process.execPath, node(talking), options)).resolves.toBe('tick 0\ntick 1\ntick 2\ntick 3\ntick 4\ntick 5');
+    // Talking longer than the limit in all, never silent for long: the limit leaves room for Node to
+    // start while the other test files run.
+    const talking = "let n = 0; const t = setInterval(() => { console.log('tick ' + n); if (++n === 8) clearInterval(t); }, 200)";
+    await expect(runProcess(process.execPath, node(talking), { ...options, idleMs: 1_000 })).resolves.toBe(
+      Array.from({ length: 8 }, (_, n) => `tick ${n}`).join('\n'),
+    );
   });
 
   it('ends an aborted process and rejects with the reason, and does not start one aborted before', async () => {

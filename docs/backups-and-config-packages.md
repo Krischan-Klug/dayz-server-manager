@@ -20,7 +20,9 @@ A request is checked before any of this begins, and one that cannot work is refu
 the reason, while nothing has changed: a restore of a backup that is invalid, lacks a chosen part
 or holds the world of another map, an import with nothing staged or with a file the package does
 not offer, and any of them while another operation runs. Only a request that is accepted drops a
-[planned restart](server.md#planned-restarts) and ends a mod download ahead of it.
+[planned restart](server.md#planned-restarts) and ends a mod download ahead of it. While an
+operation runs, archives are also neither deleted (it may be the one it uses) nor config packages
+created (during a game update the mission folder is set aside).
 
 Each new archive is checked like an upload before it gets its name, so one that could not be
 restored fails at once, loudly. Archives never contain links or native code (`.so`, `.dll`, `.exe`

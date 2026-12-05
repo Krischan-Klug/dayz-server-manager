@@ -15,7 +15,8 @@ The manager starts and stops the game through the runner's HTTP API on port 8090
 only inside the compose network and authenticated with a token both sides keep in the data volume;
 only `GET /health`, which the image's health check asks, needs none and tells nothing else.
 The runner streams the game's output to the manager and reports the game's CPU load (sampled every
-5 seconds from `/proc`), its resident memory, the container's memory limit and the CPU count. RCon
+5 seconds from `/proc`), its resident memory and the memory it may use (the container's limit,
+or the machine's memory when that is smaller). RCon
 goes from the manager to the `server` container directly and is never published; it listens on the
 port right after `SERVER_PORTS`.
 
@@ -147,7 +148,8 @@ that work the controller has one primitive, `whileStopped` (`src/server/downtime
 game cleanly, run a task, start the game again. Backups, restores, wipes and config package
 imports are tasks for it, and so is a restart, whose task is the backup of a planned restart or
 nothing. The controller knows nothing about backups: the coordinator hands a planned restart its
-backup task, which `Backups` makes.
+backup task, which `Backups` makes. The controller records the lifecycle events (`started`,
+`stopped`, `restarted` with the reason the coordinator gives, `crashed`).
 
 An operation by hand has one shape on its way in: the route checks the request and refuses what
 cannot work while nothing has changed; then the coordinator lets it begin (`manual`), refusing

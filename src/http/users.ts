@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { HttpError } from '../errors.js';
 import { ROLES } from '../shared/roles.js';
 import type { NewUser, User, UserUpdate } from '../shared/types.js';
 import { allow, signedIn } from './access.js';
@@ -28,13 +29,20 @@ export function userRoutes(app: FastifyInstance, { users, events }: Services): v
     return user;
   });
 
-  /** A new role or password; either ends the user's sessions. */
+  /**
+   * A new role or password of another user; either ends that user's sessions. The own password is
+   * changed with the current one, under `PUT /api/session/password`, which keeps this browser signed in.
+   */
   app.patch('/api/users/:name', allow('users'), async (request): Promise<User> => {
     const changes = userUpdate.parse(request.body);
     const { name } = nameParams.parse(request.params);
-    const before = users.find(name)?.role;
-    await users.update(name, changes, signedIn(request).name);
-    const done = [changes.role !== undefined && changes.role !== before && `role set to ${changes.role}`, changes.password !== undefined && 'password reset'];
+    const me = signedIn(request).name;
+    const before = users.find(name);
+    if (changes.password !== undefined && before?.name === me) {
+      throw new HttpError(409, 'Change your own password with your current one (PUT /api/session/password)');
+    }
+    await users.update(name, changes, me);
+    const done = [changes.role !== undefined && changes.role !== before?.role && `role set to ${changes.role}`, changes.password !== undefined && 'password reset'];
     const user = listed(name);
     if (done.some(Boolean)) record('changed', `User ${user.name}: ${done.filter(Boolean).join(', ')}`);
     return user;

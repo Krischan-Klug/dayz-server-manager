@@ -263,7 +263,7 @@ describe('Packages', () => {
   it('records an import that fails after it declared the change, and deletes nothing before the new files are in place', async () => {
     put('content/content.yaml', 'mission: m');
     put(`${mission}/a.xml`, 'v1');
-    const { name } = await packages().create('export');
+    await packages().create('export');
     put(`${mission}/obsolete.xml`, 'not in the package');
     // A folder where the package has a file: the file cannot be put in place.
     fs.rmSync(at(`${mission}/a.xml`));
@@ -362,6 +362,66 @@ describe('Packages', () => {
     await packages().import({ files: [], keepWorld: true }, new StoppedGame());
     expect(store().load().content.mission).toBe('dayzOffline.enoch');
     expect(fs.existsSync(at('install/mpmissions/dayzOffline.enoch/storage_1'))).toBe(false);
+  });
+
+  it('leaves the world where it is without keepWorld, or when the new mission has a world of its own', async () => {
+    put('content/content.yaml', 'mission: custom.sahrani');
+    const { name } = await packages().create('renamed');
+    const current = 'install/mpmissions/empty.sahrani';
+    const target = 'install/mpmissions/custom.sahrani';
+    put('content/content.yaml', 'mission: empty.sahrani');
+    put(`${current}/storage_1/players.db`, 'world');
+
+    await packages().stage(packages().fileOf(name));
+    await packages().import({ files: [], keepWorld: false }, new StoppedGame());
+    expect(text(`${current}/storage_1/players.db`)).toBe('world');
+    expect(fs.existsSync(at(`${target}/storage_1`))).toBe(false);
+    expect(events.at(-1)).toBe('imported: Config package "renamed" from Dev imported');
+
+    put('content/content.yaml', 'mission: empty.sahrani');
+    put(`${target}/storage_1/players.db`, 'its own world');
+    await packages().stage(packages().fileOf(name));
+    await packages().import({ files: [], keepWorld: true }, new StoppedGame());
+    expect(text(`${current}/storage_1/players.db`)).toBe('world');
+    expect(text(`${target}/storage_1/players.db`)).toBe('its own world');
+    expect(events.at(-1)).toBe('imported: Config package "renamed" from Dev imported');
+  });
+
+  it('records a world that cannot be moved as a failed import, and keeps the package staged', async () => {
+    put('content/content.yaml', 'mission: custom.sahrani');
+    const { name } = await packages().create('renamed');
+    put('content/content.yaml', 'mission: empty.sahrani');
+    put('install/mpmissions/empty.sahrani/storage_1/players.db', 'world');
+    await packages().stage(packages().fileOf(name));
+    // A file where the new mission folder goes: the world cannot be moved there.
+    put('install/mpmissions/custom.sahrani', 'in the way');
+
+    await expect(packages().import({ files: [], keepWorld: true }, new StoppedGame())).rejects.toThrow();
+    // The content is taken over by then; the move is what failed.
+    expect(store().load().content.mission).toBe('custom.sahrani');
+    expect(text('install/mpmissions/empty.sahrani/storage_1/players.db')).toBe('world');
+    expect(events.at(-1)).toMatch(/^operation-failed: Config package import failed: /);
+    expect(packages().preview()).not.toBeNull();
+  });
+
+  it('makes no package while the mission is set aside for a game update', async () => {
+    put('content/content.yaml', 'mission: m');
+    put(`${mission}/init.c`, 'ours');
+    await files().keepMission(async () => {
+      await expect(packages().create('export')).rejects.toMatchObject({ status: 409, message: 'The game is being updated, try again in a moment' });
+    });
+    expect(await packages().list()).toEqual([]);
+  });
+
+  it('deletes no package while one is being staged', async () => {
+    put('content/content.yaml', 'mission: m');
+    const { name } = await packages().create('export');
+    const one = packages();
+    const staging = one.stage(one.fileOf(name));
+    expect(() => one.remove(name)).toThrow('being staged');
+    await staging;
+    one.remove(name);
+    expect(await one.list()).toEqual([]);
   });
 
   it('rejects packages without a manifest and anything else that is not a package', async () => {

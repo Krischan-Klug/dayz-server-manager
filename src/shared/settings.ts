@@ -53,7 +53,7 @@ const MISSIONS = /^class\s+Missions\b/;
 const MANAGED = new Set<string>(MANAGED_KEYS.map((key) => key.toLowerCase()));
 
 /** Whether the manager writes this entry itself; serverDZ.cfg keys are matched in any case. */
-export const isManagedKey = (key: string) => MANAGED.has(key.toLowerCase());
+const isManagedKey = (key: string) => MANAGED.has(key.toLowerCase());
 
 /**
  * Why these entries cannot go into serverDZ.cfg, null when they can: a key the manager writes

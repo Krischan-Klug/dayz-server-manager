@@ -19,12 +19,12 @@ export function Online() {
 
   // The GUID goes along: the server acts only if the slot still holds this player.
   const message = async ({ slot, guid, name }: Player) => {
-    const text = await prompt({ title: `Message to ${name}`, label: 'Message', action: 'Send', required: true });
+    const text = await prompt({ title: `Message to ${name}`, label: 'Message', action: 'Send', required: true, maxLength: MAX_MESSAGE });
     if (text !== null) await run(() => api.tell(slot, { guid, message: text }), 'Message sent');
   };
 
   const kick = async ({ slot, guid, name }: Player) => {
-    const reason = await prompt({ title: `Kick ${name}?`, label: 'Reason', placeholder: 'Shown to the player', action: 'Kick', danger: true });
+    const reason = await prompt({ title: `Kick ${name}?`, label: 'Reason', placeholder: 'Shown to the player', maxLength: MAX_MESSAGE, action: 'Kick', danger: true });
     if (reason !== null && (await run(() => api.kick(slot, { guid, reason }), `${name} kicked`))) await refresh();
   };
 

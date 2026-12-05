@@ -42,7 +42,7 @@ export function HookDialog({ hook, onClose, onSaved }: HookDialogProps) {
     secret: '',
     removeSecret: false,
   });
-  const { run, pending } = useAction();
+  const { run, pending, error } = useAction({ inline: true });
   const patch = (changes: Partial<Draft>) => setDraft((previous) => ({ ...previous, ...changes }));
 
   const url = draft.url.trim();
@@ -62,7 +62,7 @@ export function HookDialog({ hook, onClose, onSaved }: HookDialogProps) {
   };
 
   return (
-    <FormDialog title={hook ? `Edit ${hook.name}` : 'Add hook'} action="Save" valid={valid} pending={pending} onSubmit={() => void submit()} onClose={onClose}>
+    <FormDialog title={hook ? `Edit ${hook.name}` : 'Add hook'} action="Save" valid={valid} pending={pending} error={error} onSubmit={() => void submit()} onClose={onClose}>
       <Field label="Name">
         <input data-autofocus autoComplete="off" maxLength={MAX_HOOK_NAME} value={draft.name} onChange={(event) => patch({ name: event.target.value })} />
       </Field>

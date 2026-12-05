@@ -6,7 +6,7 @@ import type { ContentConfig } from '../../../../src/shared/types';
 import type { EditorHandle } from '../../CodeEditor';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
-import { CodeEditor, Field, Fields, FormSection, NumberInput, numberError, Toggle } from '../../components';
+import { CodeEditor, Field, Fields, FormSection, NumberInput, numberError, RetryBanner, Toggle } from '../../components';
 import { GamepadIcon } from '../../icons';
 import { argValue, withArgValue } from '../../launch';
 import { ConfigChangedError, ConfigLoading, useConfig } from '../../session';
@@ -64,7 +64,8 @@ export function GameSettings() {
   const server = useInstanceForm(SERVER);
   const mission = useContentForm(MISSION);
   const { config } = useConfig();
-  const { data: missions } = useLoad(api.missions);
+  const missionList = useLoad(api.missions);
+  const missions = missionList.data;
   const { run, pending } = useAction();
   const editor = useRef<EditorHandle>(null);
   const [editorDirty, setEditorDirty] = useState(false);
@@ -162,6 +163,8 @@ export function GameSettings() {
       </FormSection>
 
       <FormSection title="Mission" help="Mission and serverDZ.cfg belong to the content, which config packages carry from one instance to another.">
+        {/* Without the list only the current mission can be picked. */}
+        {missionList.error && <RetryBanner error={missionList.error} onRetry={() => void missionList.reload()} />}
         <Field label="Mission folder" width="m">
           <select className="mono" value={mission.draft.mission} onChange={(event) => mission.patch({ mission: event.target.value })}>
             {options.map((option) => (

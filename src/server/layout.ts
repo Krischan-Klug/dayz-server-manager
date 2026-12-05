@@ -4,8 +4,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-/** The game server's executable: there once the game is installed. */
-export const GAME_BINARY = 'DayZServer';
 /** The folder of all mission folders. */
 export const MISSIONS = 'mpmissions';
 /** The game's profile folder: logs, dumps and what mods keep there, config and data. */

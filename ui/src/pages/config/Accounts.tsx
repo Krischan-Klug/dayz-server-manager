@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import type { Accounts as AccountsSummary, AccountsUpdate } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
-import { Badge, Banner, Button, Card, Field, Help, Loaded } from '../../components';
+import { Badge, Button, Card, Field, Help, Loaded } from '../../components';
 import { FormDialog, useConfirm } from '../../dialog';
 import { ExternalIcon, KeyIcon } from '../../icons';
 
@@ -209,6 +209,7 @@ function SteamAccountDialog({ accounts, onSaved, onClose }: DialogProps & { acco
       action={pending ? 'Checking with Steam …' : 'Save'}
       valid={name !== '' && password !== ''}
       pending={pending}
+      error={error}
       onSubmit={() => void save({ steam: { username: name, password } }, 'Steam account saved')}
       onClose={onClose}
     >
@@ -218,7 +219,6 @@ function SteamAccountDialog({ accounts, onSaved, onClose }: DialogProps & { acco
       <Field label="Password">
         <input type="password" autoComplete="off" value={password} onChange={(event) => setPassword(event.target.value)} />
       </Field>
-      {error && <Banner kind="error">{error}</Banner>}
     </FormDialog>
   );
 }
@@ -241,7 +241,7 @@ function SecretDialog({ title, help, label, password = false, update, saved, onS
   const { save, pending, error } = useSave({ onSaved, onClose });
 
   return (
-    <FormDialog title={title} message={help} action="Save" valid={value.trim() !== ''} pending={pending} onSubmit={() => void save(update(value), saved)} onClose={onClose}>
+    <FormDialog title={title} message={help} action="Save" valid={value.trim() !== ''} pending={pending} error={error} onSubmit={() => void save(update(value), saved)} onClose={onClose}>
       <Field label={label}>
         <input
           data-autofocus
@@ -252,7 +252,6 @@ function SecretDialog({ title, help, label, password = false, update, saved, onS
           onChange={(event) => setValue(event.target.value)}
         />
       </Field>
-      {error && <Banner kind="error">{error}</Banner>}
     </FormDialog>
   );
 }

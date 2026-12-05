@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { HttpError } from './errors.js';
-import { hashPassword, verifyPassword } from './passwords.js';
+import { hashPassword, PASSWORD_COST, verifyPassword } from './passwords.js';
 import { readSecretFile, sameSecret, writeSecretFile } from './secrets.js';
 import { BUILT_IN_OWNER, MIN_PASSWORD_LENGTH, ROLES, USER_NAME, USER_NAME_RULE } from './shared/roles.js';
 import type { NewUser, SessionUser, User, UserUpdate } from './shared/types.js';
@@ -62,6 +62,8 @@ export class UserStore {
   constructor(
     private readonly file: string,
     private readonly envPassword = '',
+    /** The scrypt cost of new hashes; only tests lower it */
+    private readonly cost = PASSWORD_COST,
   ) {
     this.state = readSecretFile(file, fileSchema) ?? fileSchema.parse({});
   }
@@ -96,7 +98,7 @@ export class UserStore {
       this.state.builtIn.lastLogin = new Date().toISOString();
     } else {
       const user = this.stored(key);
-      const ok = await verifyPassword(password, user?.passwordHash ?? (await (this.dummyHash ??= hashPassword('not-a-user-password'))));
+      const ok = await verifyPassword(password, user?.passwordHash ?? (await (this.dummyHash ??= hashPassword('not-a-user-password', this.cost))));
       // The user may have been removed while the password was checked.
       if (!ok || !user || this.stored(key) !== user) return null;
       user.lastLogin = new Date().toISOString();
@@ -109,7 +111,7 @@ export class UserStore {
   async prepare(input: NewUser): Promise<StoredUser> {
     const { name, role, password } = newUser.parse(input);
     if (name === BUILT_IN_OWNER) throw new HttpError(409, `The name "${BUILT_IN_OWNER}" is reserved for the owner set by UI_PASSWORD`);
-    return { name, role, passwordHash: await hashPassword(password), createdAt: new Date().toISOString(), lastLogin: null, session: newSession() };
+    return { name, role, passwordHash: await hashPassword(password, this.cost), createdAt: new Date().toISOString(), lastLogin: null, session: newSession() };
   }
 
   /** Stores a user `prepare` made. */
@@ -123,17 +125,22 @@ export class UserStore {
     this.add(await this.prepare(input));
   }
 
-  /** Changes the role or password of a user; `by` cannot change its own role. Ends the user's sessions. */
+  /**
+   * Changes the role or password of a user; `by` cannot change its own role. A new role or
+   * password ends the user's sessions; a request that changes neither changes nothing.
+   */
   async update(name: string, changes: UserUpdate, by: string): Promise<void> {
     const { role, password } = changes;
-    const passwordHash = password === undefined ? undefined : await hashPassword(newPassword.parse(password));
+    const passwordHash = password === undefined ? undefined : await hashPassword(newPassword.parse(password), this.cost);
     const user = this.editable(name);
-    if (role !== undefined && role !== user.role) {
+    const newRole = role !== undefined && role !== user.role;
+    if (newRole) {
       if (user.name === by) throw new HttpError(409, 'You cannot change your own role');
       if (user.role === 'owner') this.keepAnOwner();
       user.role = role;
     }
     if (passwordHash !== undefined) user.passwordHash = passwordHash;
+    if (!newRole && passwordHash === undefined) return;
     user.session = newSession();
     this.save();
   }

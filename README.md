@@ -61,11 +61,13 @@ more for a modded one), and a Steam account that owns DayZ with Steam Guard turn
 ```sh
 git clone https://github.com/Krischan-Klug/dayz-server-manager.git
 cd dayz-server-manager
-git checkout v1.0.0     # the latest release (see Releases); stay on main for the newest code
 cp .env.example .env    # optional: UI_PASSWORD, ports, time zone
 docker compose up -d --build
 docker compose logs manager | grep "Setup code"
 ```
+
+This runs `main`, the newest code. To run a release instead, check out its tag
+(`git checkout vX.Y.Z`, see the Releases page) before `docker compose up`.
 
 Open <http://localhost:8080>. The setup wizard asks for the setup code from the manager log (not
 needed with `UI_PASSWORD`), an owner account, the Steam account and an optional Steam Web API key.

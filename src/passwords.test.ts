@@ -20,5 +20,9 @@ describe('passwords', () => {
     const salt = Buffer.alloc(16, 1);
     const key = scryptSync('ui-pass-123', salt, 32, { N: 1024, r: 8, p: 1 });
     expect(await verifyPassword('ui-pass-123', ['scrypt', 1024, 8, 1, salt.toString('hex'), key.toString('hex')].join('$'))).toBe(true);
+    // A hash made at another cost names that cost.
+    const cheap = await hashPassword('ui-pass-123', { N: 1024, r: 8, p: 1 });
+    expect(cheap).toMatch(/^scrypt\$1024\$8\$1\$/);
+    expect(await verifyPassword('ui-pass-123', cheap)).toBe(true);
   });
 });

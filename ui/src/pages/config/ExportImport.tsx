@@ -91,7 +91,8 @@ export function ExportImport() {
           {({ preview }) =>
             preview ? (
               <Preview
-                key={JSON.stringify(preview.manifest)}
+                // A package staged anew, or the same one against a changed server, starts with all its files checked.
+                key={JSON.stringify([preview.manifest, preview.files])}
                 preview={preview}
                 busy={busy}
                 running={up}
@@ -109,7 +110,7 @@ export function ExportImport() {
         title="Packages"
         icon={HistoryIcon}
         actions={
-          <Button icon={PlusIcon} disabled={busy} onClick={() => void create()}>
+          <Button variant="primary" icon={PlusIcon} disabled={busy} onClick={() => void create()}>
             Create package
           </Button>
         }
@@ -187,7 +188,11 @@ function Preview({ preview, busy, running, onDiscard, onImport }: PreviewProps) 
   const groups = groupChanges(preview);
 
   const modsChange = (change: ModListChange) => change.added.length + change.removed.length > 0 || change.reordered;
-  const unchanged = !mission && !modsChange(preview.mods) && !modsChange(preview.serverMods) && settings.length === 0 && files.length === 0;
+  /** Changes that come with every import; only the files can be unchecked */
+  const always = mission !== null || modsChange(preview.mods) || modsChange(preview.serverMods) || settings.length > 0;
+  const unchanged = !always && files.length === 0;
+  /** Importing would change nothing, only stop and start the server */
+  const nothing = !always && selected.size === 0;
 
   return (
     <>
@@ -263,7 +268,7 @@ function Preview({ preview, busy, running, onDiscard, onImport }: PreviewProps) 
         <Button variant="ghost" disabled={busy} onClick={onDiscard}>
           Discard
         </Button>
-        <Button variant={running ? 'danger' : 'primary'} disabled={busy} onClick={() => onImport({ files: [...selected], keepWorld })}>
+        <Button variant={running ? 'danger' : 'primary'} disabled={busy || nothing} onClick={() => onImport({ files: [...selected], keepWorld })}>
           {running ? 'Import and restart' : 'Import'}
         </Button>
       </div>

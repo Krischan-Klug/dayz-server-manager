@@ -192,6 +192,65 @@ fieldset.checks.hook-event-list {
   background: var(--panel);
 }
 
+/* Files: a list of files on the left and the open one on the right, both as tall as the page. */
+.files {
+  display: grid;
+  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+/* The list and the editor take the height their cards have, their content scrolling inside. A
+   basis of 0 keeps a long list from making the page taller. Positioned, so absolutely placed
+   content inside is clipped by the list (see styles.css). */
+.file-list {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--space-0);
+  min-height: 200px;
+  overflow-y: auto;
+}
+
+.files .editor {
+  flex: 1 1 0;
+  height: auto;
+  min-height: var(--pane-min-h);
+}
+
+.file {
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+  color: var(--text);
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-small);
+  cursor: pointer;
+}
+
+.file:hover,
+.file.on {
+  background: var(--panel-raised);
+}
+
+/* One column: the list goes above the open file, which takes the rest of the height. */
+@media (max-width: 1100px) {
+  .files {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .file-list {
+    flex: none;
+    min-height: 0;
+    max-height: 40vh;
+  }
+}
+
 @media (max-width: 600px) {
   /* The line about a row wraps, at a width that still reads well. */
   .row-title {

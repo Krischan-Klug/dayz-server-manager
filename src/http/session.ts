@@ -63,16 +63,19 @@ export function sessionRoutes(app: FastifyInstance, { auth, users, secureCookies
   const isSecure = (request: FastifyRequest) => secureCookies || request.headers['x-forwarded-proto'] === 'https';
 
   /**
-   * The step of the Steam login check that runs, null without one. Kept in memory only, and only
+   * The Steam login checks that run, each with its step. Kept in memory only, and only
    * the step derived from SteamCMD's output: its lines belong to an account that is not saved yet.
    */
-  let steamCheck: Progress | null = null;
+  const steamChecks: { progress: Progress | null }[] = [];
   const checkSteam = async (account: z.infer<typeof steamAccount>) => {
     const describe = steamProgress();
+    // Of checks that run at the same time the latest is shown; each one that ends removes only itself.
+    const check: { progress: Progress | null } = { progress: null };
+    steamChecks.push(check);
     try {
-      await steam.checkLogin(account, (event) => (steamCheck = describe(event) ?? steamCheck));
+      await steam.checkLogin(account, (event) => (check.progress = describe(event) ?? check.progress));
     } finally {
-      steamCheck = null;
+      steamChecks.splice(steamChecks.indexOf(check), 1);
     }
   };
 
@@ -131,7 +134,7 @@ export function sessionRoutes(app: FastifyInstance, { auth, users, secureCookies
   });
 
   /** Where the Steam check that runs is, for whoever waits for it: the step alone, nothing of the account. */
-  app.get('/api/verify/steam', allow('setup'), async (): Promise<SteamCheck> => ({ progress: steamCheck }));
+  app.get('/api/verify/steam', allow('setup'), async (): Promise<SteamCheck> => ({ progress: steamChecks.at(-1)?.progress ?? null }));
 
   /** One Workshop search with the key. */
   app.post('/api/verify/api-key', allow('setup', open), async (request) => {

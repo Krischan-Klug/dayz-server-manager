@@ -8,12 +8,6 @@ COPY . .
 RUN npm run build && npm prune --omit=dev
 
 FROM node:24-bookworm-slim
-# The manager's version: compose.yaml sets it, CI checks that it matches package.json.
-ARG VERSION=unknown
-LABEL org.opencontainers.image.title="dayz-server-manager" \
-      org.opencontainers.image.version="$VERSION" \
-      org.opencontainers.image.source="https://github.com/Krischan-Klug/dayz-server-manager" \
-      org.opencontainers.image.licenses="MIT"
 ENV NODE_ENV=production \
     TZ=UTC
 
@@ -30,6 +24,13 @@ WORKDIR /app
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+# The manager's version: compose.yaml sets it, CI checks that it matches package.json. Declared
+# after the layers above, so a new version does not rebuild them.
+ARG VERSION=unknown
+LABEL org.opencontainers.image.title="dayz-server-manager" \
+      org.opencontainers.image.version="$VERSION" \
+      org.opencontainers.image.source="https://github.com/Krischan-Klug/dayz-server-manager" \
+      org.opencontainers.image.licenses="MIT"
 
 USER node
 # Everything an instance owns lives here: installation, content, backups. Shared with the runner.

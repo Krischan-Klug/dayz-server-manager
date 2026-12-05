@@ -33,6 +33,8 @@ export function Messages() {
   const form = useInstanceForm(MESSAGES);
   const { config } = useConfig();
   const nextRestart = useStatusOf(({ status }) => status?.restart?.at ?? null);
+  /** Players read times in the manager's zone, not in this browser's */
+  const timeZone = useStatusOf(({ status }) => status?.timeZone);
   const { draft, problems, patch } = form;
   if (!draft || !config) return <ConfigLoading />;
 
@@ -40,7 +42,7 @@ export function Messages() {
   const { name, maxPlayers } = config.instance;
   // An example of what the placeholders become in game.
   const example = (text: string) =>
-    oneLine(fill(text, { name: 'Survivor', players: '12', maxPlayers: String(maxPlayers), serverName: name, nextRestart: nextRestart ? clock(new Date(nextRestart)) : '-' }));
+    oneLine(fill(text, { name: 'Survivor', players: '12', maxPlayers: String(maxPlayers), serverName: name, nextRestart: nextRestart ? clock(new Date(nextRestart), timeZone) : '-' }));
   /** Whether this input of a recurring message is the one its problem is about */
   const marked = (index: number, input: keyof Recurring) => (problems.recurring?.input === input && problems.recurring.rows.includes(index)) || undefined;
   const setRecurring = (index: number, changes: Partial<Recurring>) =>

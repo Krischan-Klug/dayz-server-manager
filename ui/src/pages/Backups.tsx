@@ -5,7 +5,7 @@ import type { Backup, BackupPart, BackupReason, ServerConfig, WipeScope } from '
 import { api } from '../api';
 import { useLoad } from '../async';
 import { Badge, Button, ButtonLink, Card, Check, Loaded, UploadButton } from '../components';
-import { Dialog, useConfirm } from '../dialog';
+import { FormDialog, useConfirm } from '../dialog';
 import { formatDateTime } from '../format';
 import { BackupsIcon, DownloadIcon, PlusIcon, WipeIcon } from '../icons';
 import { useConfig } from '../session';
@@ -245,10 +245,15 @@ function RestoreDialog({ backup, config, installedBuild, running, online, onClos
   ].filter(Boolean);
 
   return (
-    <Dialog title="Restore backup" onClose={onClose}>
-      <p className="dialog-message">
-        {formatDateTime(backup.createdAt)}, {manifest.mission}
-      </p>
+    <FormDialog
+      title="Restore backup"
+      message={`${formatDateTime(backup.createdAt)}, ${manifest.mission}`}
+      action="Restore"
+      danger
+      valid={parts.length > 0}
+      onSubmit={() => onRestore(parts)}
+      onClose={onClose}
+    >
       <fieldset className="checks single">
         {manifest.parts.map((part) => (
           <Check
@@ -265,14 +270,6 @@ function RestoreDialog({ backup, config, installedBuild, running, online, onClos
       {!manifest.cleanStop && <p className="warn-text">{UNCLEAN}</p>}
       <p className="hint">{running ? 'Stops the server, saves the current state as a backup, restores, starts again.' : 'Saves the current state as a backup, then restores.'}</p>
       {online && <p className="warn-text">{online}</p>}
-      <div className="row right">
-        <Button data-autofocus onClick={onClose}>
-          Cancel
-        </Button>
-        <Button variant="danger" disabled={parts.length === 0} onClick={() => onRestore(parts)}>
-          Restore
-        </Button>
-      </div>
-    </Dialog>
+    </FormDialog>
   );
 }

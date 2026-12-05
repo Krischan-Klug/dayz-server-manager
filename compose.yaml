@@ -21,6 +21,9 @@ services:
   manager:
     build:
       context: .
+      # Every build checks for a newer Node base image, so a long-lived host gets its security
+      # fixes with the next update. Never for the runner: a new runner image restarts the game.
+      pull: true
       args:
         # The manager's version for the image label. Keep it equal to package.json; CI checks it.
         VERSION: "0.1.0"

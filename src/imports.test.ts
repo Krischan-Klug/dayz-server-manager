@@ -10,8 +10,12 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 const SHARED = path.join(ROOT, 'src/shared');
 const UI = path.join(ROOT, 'ui');
 
-/** Every module a source file imports: `import … from`, `export … from`, side-effect and dynamic imports. */
-const SPECIFIER = /\b(?:import|export)\s[^'"`;]*?\bfrom\s*'([^']+)'|\bimport\s*'([^']+)'|\bimport\(\s*'([^']+)'\s*\)/g;
+/**
+ * Every module a source file imports: `import … from`, `export … from`, side-effect and dynamic
+ * imports, in any of the three quotes.
+ */
+const SPECIFIER =
+  /\b(?:import|export)\s[^'"`;]*?\bfrom\s*(['"`])([^'"`]+)\1|\bimport\s*(['"`])([^'"`]+)\3|\bimport\(\s*(['"`])([^'"`]+)\5\s*\)/g;
 
 /** Each import of the TypeScript files below `dir`, with the file it is in. */
 function imports(dir: string): { file: string; specifier: string }[] {
@@ -19,7 +23,7 @@ function imports(dir: string): { file: string; specifier: string }[] {
     .filter((name) => /\.tsx?$/.test(name))
     .flatMap((name) => {
       const file = path.join(dir, name);
-      return [...fs.readFileSync(file, 'utf8').matchAll(SPECIFIER)].map((match) => ({ file, specifier: (match[1] ?? match[2] ?? match[3])! }));
+      return [...fs.readFileSync(file, 'utf8').matchAll(SPECIFIER)].map((match) => ({ file, specifier: (match[2] ?? match[4] ?? match[6])! }));
     });
 }
 

@@ -115,6 +115,48 @@ describe('installMods', () => {
     expect(fs.readdirSync(path.join(serverDir, 'keys')).map((key) => key.toLowerCase()).sort()).toEqual(['author.bikey', 'dayz.bikey']);
   });
 
+  it('drops a key that the next version of a configured mod no longer brings, and keeps the one it brings', () => {
+    const root = tempDir();
+    const serverDir = path.join(root, 'server');
+    const source = path.join(root, 'ws/1');
+    const mod = { id: '1', name: 'here' };
+    fs.mkdirSync(path.join(source, 'keys'), { recursive: true });
+    fs.writeFileSync(path.join(source, 'keys/Old.bikey'), 'old');
+    fs.writeFileSync(path.join(source, 'keys/Kept.bikey'), 'kept');
+    installMods([mod], () => source, serverDir);
+    expect(fs.readdirSync(path.join(serverDir, 'keys')).sort()).toEqual(['kept.bikey', 'old.bikey']);
+
+    // The next version, as SteamCMD leaves it: one key gone, the other one replaced.
+    fs.rmSync(path.join(source, 'keys/Old.bikey'));
+    fs.rmSync(path.join(source, 'keys/Kept.bikey'));
+    fs.writeFileSync(path.join(source, 'keys/Kept.bikey'), 'kept, signed anew');
+    installMods([mod], () => source, serverDir);
+    expect(fs.readdirSync(path.join(serverDir, 'keys'))).toEqual(['kept.bikey']);
+    expect(fs.readFileSync(path.join(serverDir, 'keys/kept.bikey'), 'utf8')).toBe('kept, signed anew');
+  });
+
+  it('leaves a current mirror as it is and still installs its keys', () => {
+    const root = tempDir();
+    const serverDir = path.join(root, 'server');
+    const source = path.join(root, 'ws/1');
+    const mod = { id: '1', name: 'here' };
+    fs.mkdirSync(path.join(source, 'keys'), { recursive: true });
+    fs.writeFileSync(path.join(source, 'meta.cpp'), 'meta');
+    fs.writeFileSync(path.join(source, 'keys/Author.bikey'), 'key');
+    installMods([mod], () => source, serverDir);
+    fs.rmSync(path.join(serverDir, 'keys/author.bikey'));
+
+    const link = vi.spyOn(fs, 'linkSync');
+    try {
+      expect(installMods([mod], () => source, serverDir)).toEqual(['@here']);
+      expect(link).not.toHaveBeenCalled();
+    } finally {
+      link.mockRestore();
+    }
+    expect(mirrorOf(mod, source, serverDir)).toBe('current');
+    expect(fs.readdirSync(path.join(serverDir, 'keys'))).toEqual(['author.bikey']);
+  });
+
   it('refuses a mod that is not downloaded before it mirrors any other', () => {
     const root = tempDir();
     const serverDir = path.join(root, 'server');
@@ -234,6 +276,7 @@ describe('mirrorOf', () => {
 });
 
 describe('ServerController', () => {
+  const MANUAL = { reason: 'manual restart' };
   const controllers: ServerController[] = [];
   afterEach(() => {
     controllers.splice(0).forEach((controller) => controller.detach());
@@ -247,7 +290,6 @@ describe('ServerController', () => {
     const root = tempDir();
     const serverDir = path.join(root, 'server');
     fs.mkdirSync(serverDir);
-    fs.writeFileSync(path.join(serverDir, 'DayZServer'), '');
     const store = new ConfigStore(path.join(root, 'instance.yaml'), path.join(root, 'content/content.yaml'), () => {});
     store.saveInstance({
       ...DEFAULT_INSTANCE,
@@ -263,13 +305,16 @@ describe('ServerController', () => {
 
     const updates: UpdateRequest[] = [];
     const events: string[] = [];
+    /** The build Steam's manifest names, null while the game is not installed */
+    let build: string | null = '100';
     const steam: ServerSteam = {
       configured: true,
       modDir,
-      installedBuild: () => '100',
+      installedBuild: () => build,
       update: async (request, { progress } = {}) => {
         updates.push(request);
         await options.onUpdate?.(progress!);
+        if (request.game) build ??= '100';
         fs.mkdirSync(modDir('2'), { recursive: true });
       },
     };
@@ -323,6 +368,8 @@ describe('ServerController', () => {
         fs.writeFileSync(file, `version ${'+'.repeat(++downloads)}`);
       },
       setAdminPassword: (value: string) => (adminPassword = value),
+      /** As before the first install */
+      uninstall: () => (build = null),
     };
   }
 
@@ -334,7 +381,7 @@ describe('ServerController', () => {
     expect(cfg()).toContain('passwordAdmin = "admin-one";');
 
     setAdminPassword('admin-two');
-    await controller.restart();
+    await controller.restart(MANUAL);
     expect(cfg()).toContain('passwordAdmin = "admin-two";');
     await controller.stop();
   });
@@ -348,7 +395,7 @@ describe('ServerController', () => {
     await controller.start();
     controller.markRestartNeeded();
     expect(controller.status().restartNeeded).toBe(true);
-    await controller.restart();
+    await controller.restart(MANUAL);
     expect(controller.status().restartNeeded).toBe(false);
 
     controller.markRestartNeeded();
@@ -377,11 +424,11 @@ describe('ServerController', () => {
     await controller.start();
     expect(updates).toEqual([{ game: false, modIds: ['2'] }]);
 
-    await controller.restart();
+    await controller.restart(MANUAL);
     expect(updates).toHaveLength(1); // nothing to do: settings off, every mod downloaded
 
     rmMod();
-    await controller.restart({ update: { game: true, mods: true } });
+    await controller.restart({ ...MANUAL, update: { game: true, mods: true } });
     expect(updates[1]).toEqual({ game: true, modIds: ['1', '2'] });
     await controller.stop();
 
@@ -430,12 +477,12 @@ describe('ServerController', () => {
     runner.game = { pid: 42, startedAt: new Date(Date.now() - 5000).toISOString() };
     runner.connect();
     download('1');
-    await controller.restart();
-    expect(events).toEqual(['updated: Mod updated: here']);
+    await controller.restart(MANUAL);
+    expect(events).toEqual(['updated: Mod updated: here', 'restarted: Restarted: manual restart']);
 
     // Loaded now: the next start has nothing new.
-    await controller.restart();
-    expect(events).toEqual(['updated: Mod updated: here']);
+    await controller.restart(MANUAL);
+    expect(events).toEqual(['updated: Mod updated: here', 'restarted: Restarted: manual restart', 'restarted: Restarted: manual restart']);
     await controller.stop();
   });
 
@@ -446,7 +493,7 @@ describe('ServerController', () => {
     download('1');
     // The launch fails twice, each time after the mods were mirrored again.
     runner.failStarts = 2;
-    await expect(controller.restart()).rejects.toThrow('Could not start the server');
+    await expect(controller.restart(MANUAL)).rejects.toThrow('Could not start the server');
     await vi.waitFor(() => expect(events.at(-1)).toBe('started: Server started'));
     expect(runner.starts).toHaveLength(4);
     expect(events.filter((event) => event.startsWith('updated'))).toEqual(['updated: Mod updated: here']);
@@ -486,7 +533,7 @@ describe('ServerController', () => {
     mods.push({ id: '3', name: 'added' });
     expect(await shown()).toMatchObject([{ available: true, downloaded: true }, { id: '3', available: false, downloaded: false }]);
 
-    await controller.restart();
+    await controller.restart(MANUAL);
     expect(await shown()).toMatchObject([{ available: false, downloaded: false }, { available: false, downloaded: false }]);
     await controller.stop();
   });
@@ -584,10 +631,10 @@ describe('ServerController', () => {
     await controller.start();
     // From here the clock stands still: the exit of the stopped run has the time of the next start.
     vi.setSystemTime(Date.now() + 1000);
-    await controller.restart();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await controller.restart(MANUAL);
+    // Taken for the exit of the new run, it would have ended that run and been recorded as a crash at once.
     expect(controller.state).toBe('starting');
-    expect(events).toEqual(['started: Server started']);
+    expect(events).toEqual(['started: Server started', 'restarted: Restarted: manual restart']);
     await controller.stop();
   });
 
@@ -641,11 +688,10 @@ describe('ServerController', () => {
   });
 
   it('never installs on its own: a server that is not installed waits for its first start', async () => {
-    const installed = (serverDir: string) => path.join(serverDir, 'DayZServer');
-    const instance = setup({ autoStart: true, onUpdate: () => fs.writeFileSync(installed(instance.serverDir), '') });
-    const { controller, runner, serverDir, updates, events, managerLog } = instance;
-    // Nothing was ever started here.
-    for (const entry of ['DayZServer', '@here', '@missing']) fs.rmSync(path.join(serverDir, entry), { recursive: true });
+    const { controller, runner, serverDir, updates, events, managerLog, uninstall } = setup({ autoStart: true });
+    // Nothing was ever installed or started here.
+    uninstall();
+    for (const entry of ['@here', '@missing']) fs.rmSync(path.join(serverDir, entry), { recursive: true });
     runner.connect();
     expect(managerLog()).toContain('Server is not installed. Install it with "Install and start" in the UI.');
     expect(controller.status()).toMatchObject({ state: 'stopped', busy: false, installed: false });
@@ -655,14 +701,13 @@ describe('ServerController', () => {
     await controller.start();
     expect(updates).toEqual([{ game: true, modIds: ['1', '2'] }]);
     expect(controller.status()).toMatchObject({ state: 'starting', installed: true });
-    expect(events).toEqual(['updated: Mods installed: here, missing', 'started: Server started']);
+    expect(events).toEqual(['updated: Game installed: build 100', 'updated: Mods installed: here, missing', 'started: Server started']);
     await controller.stop();
   });
 
   it('leaves a server stopped that a start by hand could not start: no operation after it installs or starts it', async () => {
-    const installed = (serverDir: string) => path.join(serverDir, 'DayZServer');
-    const { controller, runner, serverDir, updates, events } = setup({ onUpdate: () => Promise.reject(new Error('Steam is down')) });
-    fs.rmSync(installed(serverDir));
+    const { controller, runner, updates, events, uninstall } = setup({ onUpdate: () => Promise.reject(new Error('Steam is down')) });
+    uninstall();
     runner.connect();
     // "Install and start" fails: nothing is installed, and nobody tries again.
     await expect(controller.start()).rejects.toThrow('Steam is down');
@@ -680,7 +725,7 @@ describe('ServerController', () => {
     launching.runner.connect();
     launching.runner.failStarts = 2;
     await expect(launching.controller.start()).rejects.toThrow('Could not start the server');
-    await expect(launching.controller.restart()).rejects.toThrow('Could not start the server');
+    await expect(launching.controller.restart(MANUAL)).rejects.toThrow('Could not start the server');
     await launching.controller.whileStopped('Creating backup', async () => {});
     expect(launching.runner.starts).toHaveLength(2);
     expect(launching.controller.state).toBe('stopped');
@@ -689,7 +734,7 @@ describe('ServerController', () => {
 
   it('checks the config only while its files are at rest: not before the install and not during an operation', async () => {
     const findings: Finding[] = [{ severity: 'warning', message: 'Something to look at' }];
-    const { controller, runner, serverDir } = setup({ findings });
+    const { controller, runner, uninstall } = setup({ findings });
     runner.connect();
     expect(controller.configCheck()).toEqual({ state: 'checked', findings });
 
@@ -698,7 +743,7 @@ describe('ServerController', () => {
     expect(during).toEqual({ state: 'busy' });
     expect(controller.configCheck()).toEqual({ state: 'checked', findings });
 
-    fs.rmSync(path.join(serverDir, 'DayZServer'));
+    uninstall();
     expect(controller.configCheck()).toEqual({ state: 'not-installed' });
   });
 
@@ -747,7 +792,7 @@ describe('ServerController', () => {
     runner.connect();
     await controller.start();
     runner.failStarts = 1;
-    await expect(controller.restart()).rejects.toThrow('Could not start the server');
+    await expect(controller.restart(MANUAL)).rejects.toThrow('Could not start the server');
     await vi.waitFor(() => expect(events.at(-1)).toBe('started: Server started'));
     expect(events).toEqual(['started: Server started', 'start-failed: Start failed: Server container: Could not start the server. Starting again in 0.01 s', 'started: Server started']);
     await controller.stop();
@@ -789,7 +834,7 @@ describe('ServerController', () => {
     runner.disconnect();
     runner.connect();
     await controller.start();
-    const restarting = expect(controller.restart()).rejects.toThrow('The server container is shutting down');
+    const restarting = expect(controller.restart(MANUAL)).rejects.toThrow('The server container is shutting down');
     runner.listener!.stopping();
     await muchLater();
     await restarting;
@@ -807,6 +852,19 @@ describe('ServerController', () => {
     expect(managerLog().filter((text) => text.startsWith('RCon not connected'))).toEqual(['RCon not connected: RCon login rejected']);
     await controller.stop();
     rcon.close();
+  });
+
+  it('tells whoever watches of each exit of the game, a crash as well as a stop', async () => {
+    const { controller, runner } = setup();
+    let exits = 0;
+    controller.watchExits(() => exits++);
+    runner.connect();
+    await controller.start();
+    runner.exit({ signal: 'SIGSEGV' });
+    expect(exits).toBe(1);
+    await vi.waitFor(() => expect(runner.game).toBeDefined());
+    await controller.stop();
+    expect(exits).toBe(2);
   });
 
   it('counts a long-running server it takes over as running', () => {
@@ -897,12 +955,12 @@ describe('ServerController', () => {
     const seen: string[] = [];
     const work = { operation: 'Creating backup', task: async () => void seen.push(`${controller.state} ${controller.status().operation} game=${Boolean(runner.game)}`) };
     // A server that is down: the work runs, then it is started, with the updates this restart names.
-    await controller.restart({ work, update: { game: true, mods: false } });
+    await controller.restart({ ...MANUAL, work, update: { game: true, mods: false } });
     expect(seen).toEqual(['stopped Creating backup game=false']);
     expect(runner.starts).toHaveLength(1);
     expect(updates).toEqual([{ game: true, modIds: ['2'] }]);
 
-    await controller.restart({ work });
+    await controller.restart({ ...MANUAL, work });
     expect(seen).toHaveLength(2);
     expect(runner.signals).toEqual(['SIGTERM']);
     expect(runner.starts).toHaveLength(2);
@@ -998,7 +1056,7 @@ describe('ServerController', () => {
     await expect(controller.stop()).rejects.toThrow('not reachable');
     runner.connect();
     runner.exit({ code: 255 });
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    // A crash would be recorded at once, with the start after it ahead.
     expect(controller.state).toBe('stopped');
     expect(runner.starts).toHaveLength(1);
     expect(events).toEqual(['started: Server started']);

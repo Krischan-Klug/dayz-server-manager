@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterAll, beforeEach } from 'vitest';
 import { scanTar } from './data/tar.js';
 import { HttpError } from './errors.js';
+import type { ScryptCost } from './passwords.js';
 import type { Downtime, StoppedTask } from './server/downtime.js';
 import type { GameExit, Runner, RunnerListener, RunnerStats, RunnerStatus, StopSignal } from './server/runner.js';
 
@@ -20,6 +21,9 @@ export function tempDir(): string {
   created.push(dir);
   return dir;
 }
+
+/** A password hash cost for tests (`UserStore`'s third argument): a millisecond instead of a tenth of a second per hash. */
+export const CHEAP_PASSWORDS: ScryptCost = { N: 2 ** 10, r: 8, p: 1 };
 
 /** Lets every pending promise chain run, for code that runs on in the background without a timer. */
 export const settle = () => new Promise((resolve) => setImmediate(resolve));

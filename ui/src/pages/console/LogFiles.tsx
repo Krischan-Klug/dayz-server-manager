@@ -3,7 +3,7 @@ import { formatBytes, plural } from '../../../../src/shared/format';
 import { LOG_KINDS, type LogFile, type LogKind, type LogSearch } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
-import { Button, ButtonLink, Card, Loaded } from '../../components';
+import { Button, ButtonLink, Card, Loaded, RetryBanner } from '../../components';
 import { formatWhen } from '../../format';
 import { DownloadIcon, LogFileIcon, RefreshIcon, SearchIcon } from '../../icons';
 
@@ -71,6 +71,7 @@ export function LogFiles() {
           </select>
         </>
       }
+      listError={list.error}
       onRefresh={() => void list.reload()}
     />
   );
@@ -85,12 +86,14 @@ interface ViewerProps {
   file: LogFile;
   /** Switches to another file */
   picker: ReactNode;
+  /** Why the list of files failed to load again; the files known before stay in the picker */
+  listError: string | undefined;
   /** Reloads the list of files, for files that came since */
   onRefresh: () => void;
 }
 
 /** The end of a log file, earlier parts on request, a search and the download. */
-function Viewer({ file, picker, onRefresh }: ViewerProps) {
+function Viewer({ file, picker, listError, onRefresh }: ViewerProps) {
   const view = useRef<HTMLDivElement>(null);
   /** Where the view goes after new lines: to the end, or as far from the end as it was before earlier lines came in */
   const keep = useRef<'end' | number>('end');
@@ -148,6 +151,7 @@ function Viewer({ file, picker, onRefresh }: ViewerProps) {
         </>
       }
     >
+      {listError && <RetryBanner error={listError} onRetry={onRefresh} />}
       <div className="row wrap">
         {picker}
         <span className="hint">

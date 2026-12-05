@@ -18,8 +18,11 @@ export function names(list: string[]): string {
 /** The message of anything thrown, which need not be an `Error`. */
 export const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** "HH:MM" in the local time zone: restart times in messages to players and in their preview. */
-export const clock = (date: Date) => date.toTimeString().slice(0, 5);
+/**
+ * "HH:MM" in `timeZone`, by default the local one: restart times in messages to players, and in
+ * their preview, which passes the server's zone.
+ */
+export const clock = (date: Date, timeZone?: string) => date.toLocaleTimeString('en-GB', { timeZone, hour: '2-digit', minute: '2-digit' });
 
 /** "512 B", "1.5 KB", "3.2 MB", "5.8 GB" */
 export function formatBytes(bytes: number): string {

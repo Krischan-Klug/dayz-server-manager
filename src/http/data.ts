@@ -27,6 +27,13 @@ function uploaded(request: FastifyRequest): Readable {
 /** The data: config packages, world backups and wipes. */
 export function dataRoutes(app: FastifyInstance, { packages, backups, controller, maintenance, events }: Services): void {
   const { record } = events;
+  /**
+   * Refuses while an operation runs: it may use the archive about to be deleted (a restore, an
+   * import), and while the game is updated the mission folder a package carries is set aside.
+   */
+  const ensureIdle = () => {
+    if (controller.busy) throw new HttpError(409, 'Another operation is in progress; try again once it is done');
+  };
 
   // --- Config packages -----------------------------------------------------
 
@@ -34,6 +41,7 @@ export function dataRoutes(app: FastifyInstance, { packages, backups, controller
 
   app.post('/api/packages', allow('data'), async (request): Promise<ConfigPackage> => {
     const { label } = z.object({ label: z.string().max(40).optional() }).parse(request.body ?? {});
+    ensureIdle();
     const created = await packages.create(label);
     record('changed', `Config package created: ${created.name}`);
     return created;
@@ -43,6 +51,7 @@ export function dataRoutes(app: FastifyInstance, { packages, backups, controller
 
   app.delete('/api/packages/:name', allow('data'), async (request) => {
     const { name } = nameParams.parse(request.params);
+    ensureIdle();
     packages.remove(name);
     record('changed', `Config package deleted: ${name}`);
     return { ok: true };
@@ -94,6 +103,7 @@ export function dataRoutes(app: FastifyInstance, { packages, backups, controller
 
   app.delete('/api/backups/:name', allow('data'), async (request) => {
     const { name } = nameParams.parse(request.params);
+    ensureIdle();
     backups.remove(name);
     record('changed', `Backup deleted: ${name}`);
     return { ok: true };

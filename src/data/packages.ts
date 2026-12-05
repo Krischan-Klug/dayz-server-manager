@@ -124,6 +124,12 @@ export class Packages extends ArchiveDir<PackageManifest> {
     }
   }
 
+  /** Deletes a package of the list; refused while one is being staged or imported, which may be this one. */
+  override remove(name: string): void {
+    this.ensureIdle();
+    super.remove(name);
+  }
+
   /** Unpacks a package next to the content, after checking every entry, and reports what importing it would change. */
   async stage(archiveFile: string): Promise<PackagePreview> {
     this.ensureIdle();
@@ -216,17 +222,18 @@ export class Packages extends ArchiveDir<PackageManifest> {
     try {
       await server.whileStopped('Importing config package', async (changing) => {
         const { stagingDir, store, serverDir, files } = this.options;
+        let moved = false;
         try {
           await this.save('before-import', true);
           const content = readPackedContent(stagingDir);
           changing();
           files.restore(path.join(stagingDir, FILES), content.mission, selection.files);
           store.saveContent(content);
+          moved = selection.keepWorld && preview.mission?.sameMap === true && moveWorld(serverDir, preview.mission.from, preview.mission.to);
         } catch (error) {
           this.options.record('operation-failed', `Config package import failed: ${messageOf(error)}`);
           throw error;
         }
-        const moved = selection.keepWorld && preview.mission?.sameMap === true && moveWorld(serverDir, preview.mission.from, preview.mission.to);
         this.clear();
 
         const { manifest } = preview;

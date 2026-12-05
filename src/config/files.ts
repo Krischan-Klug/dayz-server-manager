@@ -111,10 +111,13 @@ export class ConfigFiles {
    */
   private locate(relative: string, change = false): { file: string; folder: string } {
     const { clean, folder } = this.allowed(relative, false);
-    if (change && folder !== PROFILES && fs.existsSync(path.join(this.serverDir, ASIDE))) {
-      throw new HttpError(409, 'The game is being updated, try again in a moment');
-    }
+    if (change && folder !== PROFILES) this.ensureMissionInPlace();
     return { file: resolveWithoutLinks(this.serverDir, clean), folder };
+  }
+
+  /** Refuses while the mission folder is set aside for a game update. */
+  private ensureMissionInPlace(): void {
+    if (fs.existsSync(path.join(this.serverDir, ASIDE))) throw new HttpError(409, 'The game is being updated, try again in a moment');
   }
 
   /** The whole tree: the current mission and profiles/. */
@@ -247,8 +250,13 @@ export class ConfigFiles {
     return missions;
   }
 
-  /** Copies what a config package carries into `target`, laid out like the server folder: the current mission and profiles/. */
+  /**
+   * Copies what a config package carries into `target`, laid out like the server folder: the
+   * current mission and profiles/. Refused while the mission is set aside for a game update: the
+   * package would lack it, and importing it would remove every file of the mission.
+   */
   copyInto(target: string): void {
+    this.ensureMissionInPlace();
     for (const relative of [this.missionRoot(), PROFILES].flatMap((folder) => packaged(this.serverDir, folder))) {
       copyAtomic(path.join(this.serverDir, relative), path.join(target, relative));
     }

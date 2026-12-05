@@ -143,7 +143,6 @@ const maintenance = new Maintenance({
   steam,
   settings: instance,
   log: logManager,
-  record: events.record,
 });
 const hooks = new Hooks({
   store: new HookStore(env.hooksFile),

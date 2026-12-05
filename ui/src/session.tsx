@@ -18,17 +18,26 @@ export function useUser(): SessionUser {
 /** Whether the signed-in user's role allows this; what it does not allow is not shown. */
 export const useCan = (permission: Permission) => can(useUser().role, permission);
 
+export interface SaveOptions {
+  /**
+   * `update` is a change of whatever is saved, such as adding a mod, and holds no values of its own
+   * that an earlier version of the config shows: a save refused as outdated then applies it once
+   * more to the reloaded config instead of failing. Not for forms, whose drafts would undo the other change.
+   */
+  retry?: boolean;
+}
+
 interface SharedConfig {
   config: ConfigState | undefined;
   error: string | undefined;
   reload: () => Promise<void>;
   /**
    * Saves what `update` makes of the instance settings as saved last, so two saves in a row
-   * never undo each other; a save refused as outdated reloads the config and fails
+   * never undo each other; a save refused as outdated reloads the config and fails, unless `retry`
    */
-  saveInstance: (update: (saved: InstanceConfig) => InstanceConfig) => Promise<void>;
+  saveInstance: (update: (saved: InstanceConfig) => InstanceConfig, options?: SaveOptions) => Promise<void>;
   /** As `saveInstance`, for the content */
-  saveContent: (update: (saved: ContentConfig) => ContentConfig) => Promise<void>;
+  saveContent: (update: (saved: ContentConfig) => ContentConfig, options?: SaveOptions) => Promise<void>;
 }
 
 const ConfigContext = createContext<SharedConfig | null>(null);
@@ -58,22 +67,35 @@ interface ConfigSaving {
   latest: () => ConfigState | undefined;
   /** Takes the config a save answered with */
   apply: (config: ConfigState) => void;
-  reload: () => Promise<void>;
+  /** Loads the config, holds it and answers it */
+  reload: () => Promise<ConfigState>;
 }
 
 /**
  * Sends a save built on the config held now, with its revisions, and keeps the answer. A save
- * refused as outdated reloads the config and fails with `ConfigChangedError`; the forms keep their drafts.
+ * refused as outdated reloads the config; with `retry` it is built once more on the reloaded
+ * config, otherwise it fails with `ConfigChangedError` and the forms keep their drafts.
  */
-export async function saveConfig({ latest, apply, reload }: ConfigSaving, send: (config: ConfigState) => Promise<ConfigState>): Promise<void> {
+export async function saveConfig(
+  { latest, apply, reload }: ConfigSaving,
+  send: (config: ConfigState) => Promise<ConfigState>,
+  { retry = false }: SaveOptions = {},
+): Promise<void> {
   const config = latest();
   if (!config) throw new Error('The config is not loaded yet');
   try {
     apply(await send(config));
   } catch (error) {
     if (!isStale(error)) throw error;
-    await reload();
-    throw new ConfigChangedError();
+    const reloaded = await reload();
+    if (!retry) throw new ConfigChangedError();
+    try {
+      apply(await send(reloaded));
+    } catch (again) {
+      if (!isStale(again)) throw again;
+      await reload();
+      throw new Error('The config keeps changing elsewhere. Try again.');
+    }
   }
 }
 
@@ -84,20 +106,20 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   latest.current = config;
 
   const save = useCallback(
-    (send: (config: ConfigState) => Promise<ConfigState>) =>
-      saveConfig(
-        {
-          latest: () => latest.current,
-          // At once, so a save that follows in the same handler builds on this one.
-          apply: (next) => {
-            latest.current = next;
-            setData(next);
-          },
-          reload,
-        },
-        send,
-      ),
-    [reload, setData],
+    (send: (config: ConfigState) => Promise<ConfigState>, options?: SaveOptions) => {
+      // At once, so a save that follows in the same handler builds on this one.
+      const apply = (next: ConfigState) => {
+        latest.current = next;
+        setData(next);
+      };
+      const reloadHeld = async () => {
+        const next = await api.config();
+        apply(next);
+        return next;
+      };
+      return saveConfig({ latest: () => latest.current, apply, reload: reloadHeld }, send, options);
+    },
+    [setData],
   );
 
   const value = useMemo<SharedConfig>(
@@ -105,8 +127,10 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
       config,
       error,
       reload,
-      saveInstance: (update) => save(({ revisions, instance }) => api.saveInstance({ revision: revisions.instance, instance: update(instance) })),
-      saveContent: (update) => save(({ revisions, content }) => api.saveContent({ revision: revisions.content, content: update(content) })),
+      saveInstance: (update, options) =>
+        save(({ revisions, instance }) => api.saveInstance({ revision: revisions.instance, instance: update(instance) }), options),
+      saveContent: (update, options) =>
+        save(({ revisions, content }) => api.saveContent({ revision: revisions.content, content: update(content) }), options),
     }),
     [config, error, reload, save],
   );
