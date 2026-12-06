@@ -266,6 +266,57 @@ describe('Economy', () => {
     expect(() => economy().addShipped('9', 'types.xml')).toThrow('not in the mod list');
   });
 
+  it('previews a file before it is added: what it is, what is in it and what would refuse it, writing nothing', () => {
+    content.mods = [{ id: '1', name: 'guns', title: 'Guns' }];
+    put('workshop/1/Extras/types.xml', types('Rifle', 'Pistol'));
+    put('workshop/1/Extras/cfgeventspawns.xml', '<eventposdef></eventposdef>');
+    put('workshop/1/Extras/broken.xml', '<types><type name="A"></types>');
+    put('workshop/1/Extras/model.bin', 'x');
+    const core = () => text(`install/mpmissions/${mission}/cfgeconomycore.xml`);
+    const before = core();
+
+    expect(economy().previewShipped('1', 'Extras/types.xml')).toEqual({
+      name: 'types.xml',
+      kind: { type: 'types' },
+      entries: 2,
+      refusal: null,
+      size: Buffer.byteLength(types('Rifle', 'Pistol')),
+      text: types('Rifle', 'Pistol'),
+      truncated: false,
+    });
+    // A file to merge by hand can be read, and says where its entries go.
+    expect(economy().previewShipped('1', 'Extras/cfgeventspawns.xml')).toMatchObject({
+      kind: { mergeInto: 'cfgeventspawns.xml' },
+      entries: null,
+      text: '<eventposdef></eventposdef>',
+      refusal: expect.stringContaining('Merge its entries into cfgeventspawns.xml'),
+    });
+    expect(economy().previewShipped('1', 'Extras/broken.xml')).toMatchObject({ entries: null, refusal: expect.stringContaining('not valid XML (line') });
+
+    // The same reasons an add is refused for, as long as nothing was added.
+    expect(economy().previewFile(null, 'Cars.xml', types('A'))).toMatchObject({ kind: { type: 'types' }, entries: 1, refusal: null });
+    expect(economy().previewFile('1', 'a b.xml', types('A'))).toMatchObject({ refusal: expect.stringContaining('expected an .xml file name') });
+    expect(economy().previewFile('1', 'notes.xml', '<html></html>')).toMatchObject({ kind: null, refusal: expect.stringContaining('not an economy file') });
+    expect(core()).toBe(before);
+    expect(exists(`install/mpmissions/${mission}/mods/guns/types.xml`)).toBe(false);
+
+    economy().addShipped('1', 'Extras/types.xml');
+    expect(economy().previewShipped('1', 'Extras/types.xml')).toMatchObject({ refusal: expect.stringContaining('mods/guns/types.xml already exists') });
+
+    // A long file is cut for the viewer, never for the add.
+    put('workshop/1/Extras/long.xml', `<types>${'<type name="A"></type>'.repeat(30_000)}</types>`);
+    const long = economy().previewShipped('1', 'Extras/long.xml');
+    expect(long).toMatchObject({ truncated: true, refusal: null });
+    expect(long.text).toHaveLength(400_000);
+    expect(long.size).toBeGreaterThan(400_000);
+
+    expect(() => economy().previewShipped('1', 'Extras/model.bin')).toThrow('Only XML');
+    expect(() => economy().previewShipped('1', '../2/types.xml')).toThrow('Invalid path');
+    expect(() => economy().previewShipped('1', 'Extras/missing.xml')).toThrow('File not found');
+    expect(() => economy().previewShipped('9', 'types.xml')).toThrow('not in the mod list');
+    expect(() => economy().previewFile('9', 'types.xml', types('A'))).toThrow('not in the mod list');
+  });
+
   describe('moving a folder', () => {
     const core = () => files.text(`mpmissions/${mission}/cfgeconomycore.xml`)!;
 

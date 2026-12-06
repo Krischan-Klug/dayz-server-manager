@@ -751,6 +751,25 @@ export interface EconomyOverview {
   vanilla: VanillaReport;
 }
 
+/**
+ * An economy file as the viewer shows it before it is added to a folder: what it is, what is in
+ * it, and why adding it would be refused. Nothing of it is written.
+ */
+export interface EconomyPreview {
+  name: string;
+  /** By its root element: loaded as a list of `type`, entries to merge into `mergeInto` by hand, or neither */
+  kind: { type: string } | { mergeInto: string } | null;
+  /** Number of entries, where the type has countable ones and the file is valid XML */
+  entries: number | null;
+  /** The message of the refusal an add would answer with, or null when it would work */
+  refusal: string | null;
+  /** Bytes of the whole file */
+  size: number;
+  /** The beginning of the file when it is long, see `truncated` */
+  text: string;
+  truncated: boolean;
+}
+
 export interface VanillaReport {
   /** Installed stock missions the comparison is based on, empty when there is none */
   references: string[];

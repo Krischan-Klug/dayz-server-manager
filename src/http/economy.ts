@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { EconomyOverview } from '../shared/types.js';
+import type { EconomyOverview, EconomyPreview } from '../shared/types.js';
 import { allow } from './access.js';
 import { FILE_BODY, type Services } from './routes.js';
 
@@ -19,6 +19,12 @@ export function economyRoutes(app: FastifyInstance, { economy, controller, event
   const { record } = events;
 
   app.get('/api/economy', allow('config'), async (): Promise<EconomyOverview> => economy.overview());
+
+  /** What a file would be when added, shown before it is: one of a mod's Workshop download, or one the browser has read. Changes nothing. */
+  app.post('/api/economy/preview', allow('config', FILE_BODY), async (request): Promise<EconomyPreview> => {
+    const input = economyFileInput.parse(request.body);
+    return 'path' in input ? economy.previewShipped(input.modId, input.path) : economy.previewFile(input.modId, input.name, input.content);
+  });
 
   /** Adds and registers a file in a mod's folder or in misc, or one from a mod's Workshop download. */
   app.post('/api/economy/files', allow('config', FILE_BODY), async (request): Promise<EconomyOverview> => {

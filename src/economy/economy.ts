@@ -5,11 +5,14 @@ import { HttpError } from '../errors.js';
 import { resolveInside, walk } from '../paths.js';
 import { missionPath, STOCK_MISSIONS } from '../server/layout.js';
 import { MODS_FOLDER, modTitle } from '../shared/mods.js';
-import type { ContentConfig, EconomyFile, EconomyFolder, EconomyOverview, ModRef, ShippedFile, VanillaReport } from '../shared/types.js';
+import type { ContentConfig, EconomyFile, EconomyFolder, EconomyOverview, EconomyPreview, ModRef, ShippedFile, VanillaReport } from '../shared/types.js';
 import { ECONOMY_CORE, ENTRY_TAG, fileKind, parseCeFolders, typesFiles, writeCeFolders, type CeFile, type CeFolder, type FileKind } from './core.js';
 import { mentionedNames, namedBlocks, xmlError } from './xml.js';
 
 const FILE_NAME = /^[\w.-]+\.xml$/;
+
+/** The viewer shows this much of a file; adding it takes the whole file. */
+const PREVIEW_CHARS = 400_000;
 
 /** The one folder for economy files that belong to no mod, such as the vanilla types the mission lacked. */
 const MISC_FOLDER = 'misc';
@@ -180,7 +183,11 @@ export class Economy {
     return { type: this.add(current.mission, folder, name, content), folder };
   }
 
-  private add(mission: string, folder: string, name: string, content: string): string {
+  /**
+   * Everything that decides whether a file can be added, short of writing it: throws what refuses
+   * it. Returns its type and the write of its registration, which is the only part that changes anything.
+   */
+  private admit(mission: string, folder: string, name: string, content: string): { type: string; register: () => void } {
     if (!FILE_NAME.test(name)) throw new HttpError(400, `${name}: expected an .xml file name without spaces`);
     const problem = xmlError(content);
     if (problem) throw new HttpError(400, `${name} is not valid XML (line ${problem.line}: ${problem.message})`);
@@ -198,12 +205,56 @@ export class Economy {
     const target = folders.find((entry) => entry.folder === folder) ?? { folder, files: [] };
     if (!folders.includes(target)) folders.push(target);
     target.files = [...target.files, { name, type: kind.type }];
-    const register = this.registration(mission, core, folders);
+    return { type: kind.type, register: this.registration(mission, core, folders) };
+  }
 
+  private add(mission: string, folder: string, name: string, content: string): string {
+    const { type, register } = this.admit(mission, folder, name, content);
     // The file before its registration: the game never finds a file registered that is not there.
     this.files.write(missionPath(mission, folder, name), content);
     register();
-    return kind.type;
+    return type;
+  }
+
+  /** What a file holds and whether adding it would work, for the viewer; nothing is written. */
+  private describeNew(current: Current, folder: string, name: string, content: string): EconomyPreview {
+    const problem = xmlError(content);
+    const kind = fileKind(content);
+    const tag = kind && 'type' in kind ? ENTRY_TAG[kind.type] : undefined;
+    let refusal: string | null = null;
+    try {
+      this.admit(current.mission, folder, name, content);
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      refusal = error.message;
+    }
+    return {
+      name,
+      kind,
+      entries: tag && !problem ? namedBlocks(content, tag).size : null,
+      refusal,
+      size: Buffer.byteLength(content),
+      text: content.slice(0, PREVIEW_CHARS),
+      truncated: content.length > PREVIEW_CHARS,
+    };
+  }
+
+  /** A file of a mod's Workshop download as it would be added to the mod's folder, with what refuses it. */
+  previewShipped(id: string, relative: string): EconomyPreview {
+    const current = this.current();
+    const mod = this.mod(current, id);
+    if (!relative.toLowerCase().endsWith('.xml')) throw new HttpError(400, 'Only XML files can be previewed');
+    const source = resolveInside(this.modDir(id), relative);
+    if (!fs.existsSync(source)) throw new HttpError(404, 'File not found');
+    if (fs.statSync(source).size > MAX_EDIT_BYTES) throw new HttpError(400, 'File is too large');
+    return this.describeNew(current, modFolder(mod), path.basename(source), fs.readFileSync(source, 'utf8'));
+  }
+
+  /** A file about to be uploaded into a mod's folder, or into misc for a mod id of null, with what refuses it. */
+  previewFile(modId: string | null, name: string, content: string): EconomyPreview {
+    const current = this.current();
+    const { folder } = this.target(current, modId);
+    return this.describeNew(current, folder, name, content);
   }
 
   /** A file of that name (see `nameKey`) is registered in the folder or lies there. */
