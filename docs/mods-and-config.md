@@ -98,11 +98,12 @@ Config → Economy shows one card per mod that has economy files or ships some, 
 the **Misc** card. A filter at the top narrows every card to the files whose name matches. Mods with
 neither are named in one line at the end.
 
-- **A mod's card** lists its registered files with their kind (`types`, `spawnabletypes`,
-  `events`, …) and number of entries, then what its Workshop download ships and the mission does
-  not load yet: **Not loaded** with an **Add** button, or **Merge into `<file>` by hand** for files
-  such as `cfgeventspawns.xml` that cannot be loaded separately. A registered file that does not
-  exist is marked **File missing**. The header counts these, in the warning colour, and has **Add
+- **A mod's card** lists its registered files with their status, kind (`types`, `spawnabletypes`,
+  `events`, …) and number of entries. A file that exists is **Loaded**; one that does not is marked
+  **File missing**. Then come what its Workshop download ships and the mission does not load yet:
+  **Not loaded** with an **Add** button, or **Merge into `<file>` by hand** for files such as
+  `cfgeventspawns.xml` that cannot be loaded separately. The header counts the files that need
+  attention, in the warning colour, and has **Add
   files** to upload XML files from your computer into the mod's folder. The type is read from each
   file's root element.
 - **Look before you add.** **View** on a shipped file shows its text, also for those to merge by
