@@ -105,6 +105,13 @@ neither are named in one line at the end.
   exist is marked **File missing**. The header counts these, in the warning colour, and has **Add
   files** to upload XML files from your computer into the mod's folder. The type is read from each
   file's root element.
+- **Look before you add.** **View** on a shipped file shows its text, also for those to merge by
+  hand, so you can copy the entries you need. The dialog says what the file is (loaded as a list of
+  a kind, or to merge into a mission file), how many entries it has and how large it is, and
+  names what would refuse it: invalid XML, no economy file, a name taken in the folder. **Add**
+  there adds it when nothing refuses. **Add files** shows the chosen files the same way, one at a
+  time, before any is added, and adds those that nothing refuses. Long files are shown cut off;
+  adding takes the whole file. Nothing is written until you add.
 - **A list of your own replaces the shipped ones.** Once a mod's folder loads a file of a kind
   that is not one of the download's files under its name, say your own `types` list built from
   several of the author's, the shipped files of that kind are listed last, muted, as **Not used**,
