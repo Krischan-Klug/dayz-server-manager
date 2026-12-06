@@ -172,6 +172,8 @@ export class Workshop {
       page: String(page),
       numperpage: String(perPage),
       search_text: text,
+      // Without it Steam leaves the preview, size, date and subscriptions out of each item.
+      return_details: 'true',
     });
     return this.request(`${QUERY_URL}?${params}`, { method: 'GET' });
   }
