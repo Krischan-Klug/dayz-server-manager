@@ -149,11 +149,11 @@ fieldset.checks.hook-event-list {
   border-left: 1px solid var(--line);
 }
 
-/* Economy files: the same columns in every card, so kind, entries and actions line up down the
+/* Economy files: the same columns in every card, so status, kind, entries and actions line up down the
    page. The name takes the rest and wraps, also where tables keep their cells on one line (see
    styles.css), as the columns are fixed; below the minimum width the table scrolls sideways. */
 .file-table {
-  min-width: 560px;
+  min-width: 690px;
   table-layout: fixed;
 }
 
@@ -169,14 +169,18 @@ fieldset.checks.hook-event-list {
 }
 
 .file-table th:nth-child(2) {
-  width: 130px;
+  width: 124px;
 }
 
 .file-table th:nth-child(3) {
-  width: 80px;
+  width: 130px;
 }
 
 .file-table th:nth-child(4) {
+  width: 80px;
+}
+
+.file-table th:nth-child(5) {
   width: 160px;
 }
 

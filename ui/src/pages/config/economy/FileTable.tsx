@@ -63,6 +63,7 @@ export function FileTable({ folder, files, modId, shipped = [], onChanged }: Fil
         <thead>
           <tr>
             <th>File</th>
+            <th>Status</th>
             <th>Kind</th>
             <th className="num">Entries</th>
             <th />
@@ -74,9 +75,9 @@ export function FileTable({ folder, files, modId, shipped = [], onChanged }: Fil
               <td>
                 <span className="mono" title={file.path}>
                   {file.name}
-                </span>{' '}
-                {!file.exists && <Badge tone="warn">File missing</Badge>}
+                </span>
               </td>
+              <td>{file.exists ? <Badge tone="ok">Loaded</Badge> : <Badge tone="warn">File missing</Badge>}</td>
               <td>
                 <span className="tag">{file.type}</span>
               </td>
@@ -98,18 +99,19 @@ export function FileTable({ folder, files, modId, shipped = [], onChanged }: Fil
               <td>
                 <span className="mono" title={file.path}>
                   {file.path}
-                </span>{' '}
-                {'type' in file &&
-                  (file.replaced ? (
-                    <Badge tone="muted" title="This mod's folder loads a list of your own of this kind">
-                      Not used
-                    </Badge>
-                  ) : (
-                    <Badge tone="warn">Not loaded</Badge>
-                  ))}
+                </span>
               </td>
               {'type' in file ? (
                 <>
+                  <td>
+                    {file.replaced ? (
+                      <Badge tone="muted" title="This mod's folder loads a list of your own of this kind">
+                        Not used
+                      </Badge>
+                    ) : (
+                      <Badge tone="warn">Not loaded</Badge>
+                    )}
+                  </td>
                   <td>
                     <span className="tag">{file.type}</span>
                   </td>
@@ -125,6 +127,7 @@ export function FileTable({ folder, files, modId, shipped = [], onChanged }: Fil
                 </>
               ) : (
                 <>
+                  <td />
                   <td colSpan={2} className="warn-text">
                     Merge into <code>{file.mergeInto}</code> by hand
                   </td>
