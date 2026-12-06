@@ -93,15 +93,17 @@ export function playerRoutes(app: FastifyInstance, { players, controller, store,
   /** By GUID or Steam64 ID; a player online is kicked at once. */
   app.post('/api/players/bans', allow('players'), async (request) => {
     const body = banRequest.parse(request.body);
+    // One line, like a kick's: the reason ends the RCon command and the line in bans.txt.
+    const reason = oneLine(body.reason);
     const id = guidOf(body.player);
-    await bans.add(id, body.minutes, body.reason);
+    await bans.add(id, body.minutes, reason);
     const how = body.minutes === 0 ? 'permanently' : `for ${banLength(body.minutes)}`;
     const name = nameOf(id);
-    record('banned', `Banned ${name ?? id} ${how}${body.reason ? `: ${body.reason}` : ''}`, {
+    record('banned', `Banned ${name ?? id} ${how}${reason ? `: ${reason}` : ''}`, {
       ...(name && { name }),
       guid: id,
       minutes: body.minutes,
-      ...(body.reason && { reason: body.reason }),
+      ...(reason && { reason }),
     });
     return { ok: true };
   });
@@ -111,9 +113,13 @@ export function playerRoutes(app: FastifyInstance, { players, controller, store,
     const { index } = z.object({ index: z.coerce.number().int().min(0) }).parse(request.params);
     const { id } = z.object({ id: z.string().min(1) }).parse(request.query);
     const removed = await bans.remove(index, id);
-    const name = nameOf(removed.id);
-    // An IP address never goes into the structured fields.
-    record('unbanned', `Unbanned ${name ?? removed.id}`, removed.kind === 'guid' ? { ...(name && { name }), guid: removed.id } : {});
+    // An IP address is never written: not to the history, the log or a hook.
+    if (removed.kind === 'ip') {
+      record('unbanned', 'Unbanned an IP address');
+    } else {
+      const name = nameOf(removed.id);
+      record('unbanned', `Unbanned ${name ?? removed.id}`, { ...(name && { name }), guid: removed.id });
+    }
     return { ok: true };
   });
 

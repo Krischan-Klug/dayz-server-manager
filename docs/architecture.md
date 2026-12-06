@@ -15,7 +15,8 @@ The manager starts and stops the game through the runner's HTTP API on port 8090
 only inside the compose network and authenticated with a token both sides keep in the data volume;
 only `GET /health`, which the image's health check asks, needs none and tells nothing else.
 The runner streams the game's output to the manager and reports the game's CPU load (sampled every
-5 seconds from `/proc`), its resident memory, the container's memory limit and the CPU count. RCon
+5 seconds from `/proc`), its resident memory and the memory it may use (the container's limit,
+or the machine's memory when that is smaller). RCon
 goes from the manager to the `server` container directly and is never published; it listens on the
 port right after `SERVER_PORTS`.
 
@@ -100,7 +101,7 @@ What the server is and how this installation runs it are split on purpose:
 - **Instance** (`instance.yaml` with the instance settings, `/secrets`): what differs between a test and a production server,
   such as name, passwords and restart times. It never leaves the instance.
 - **Content** (`content/`): what the server is: mission, mods and `serverDZ.cfg` entries. Config
-  packages carry it, together with the mission folder and the `profiles/` config files, to another
+  packages carry it, together with the mission folder and `profiles/`, to another
   instance, see [Backups and config packages](backups-and-config-packages.md#config-packages).
 
 Both files have one reader and writer in the manager, the config store (`src/config/store.ts`):
@@ -140,6 +141,14 @@ it lives on in memory, the hooks still get every event, and the failure is logge
 types are listed in the [reference](reference.md#events). Planned restarts likewise have one
 owner, the coordinator in `src/maintenance/`, see [Running the server](server.md#planned-restarts).
 
+## Game logs
+
+The manager shows the game's logs (Console → Log files) and writes a crash report when the game
+exits unexpectedly; it does not analyse them, that is left to the user's own tools. Two exceptions
+read the admin log of a run (`profiles/*.ADM`): player deaths for the
+[kill feed](hooks.md#kill-feed) (`src/players/adminlog.ts`) and the [chat](players.md#chat)
+(`src/players/chat.ts`). Neither keeps player IDs or positions.
+
 ## Operations
 
 Only one operation runs at a time: a start, a stop, or work that needs the game stopped. For
@@ -147,7 +156,8 @@ that work the controller has one primitive, `whileStopped` (`src/server/downtime
 game cleanly, run a task, start the game again. Backups, restores, wipes and config package
 imports are tasks for it, and so is a restart, whose task is the backup of a planned restart or
 nothing. The controller knows nothing about backups: the coordinator hands a planned restart its
-backup task, which `Backups` makes.
+backup task, which `Backups` makes. The controller records the lifecycle events (`started`,
+`stopped`, `restarted` with the reason the coordinator gives, `crashed`).
 
 An operation by hand has one shape on its way in: the route checks the request and refuses what
 cannot work while nothing has changed; then the coordinator lets it begin (`manual`), refusing

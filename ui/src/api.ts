@@ -4,10 +4,14 @@ import type {
   Backup,
   Ban,
   BanRequest,
+  ChatLog,
+  ChatRun,
   ConfigCheck,
   ConfigFile,
   ConfigPackage,
   ConfigState,
+  CotAdminInput,
+  CotAdmins,
   ContentSave,
   EconomyOverview,
   FileComparison,
@@ -21,12 +25,15 @@ import type {
   LogChunk,
   LogFile,
   LogSearch,
+  ModSettings,
+  ModSettingsSave,
   MetricRange,
   Metrics,
   NewUser,
   PasswordChange,
   RconAnswer,
   ResolvedMods,
+  RestartPlan,
   RestoreRequest,
   ServerAction,
   ServerEvent,
@@ -45,6 +52,7 @@ import type {
   WipeScope,
   WorkshopSearch,
 } from '../../src/shared/types';
+import type { ModuleId } from '../../src/shared/modules';
 import type { EventGroup } from '../../src/shared/events';
 import type { Delivery, Hook, HookInput, HookUpdate } from '../../src/shared/hooks';
 
@@ -126,7 +134,7 @@ export const api = {
   /** Gives up after a few seconds, so a manager that hangs counts as unreachable */
   status: () => send<Status>('GET', '/status', { signal: AbortSignal.timeout(REACHABLE_MS) }),
   action: (action: ServerAction) => request('POST', `/server/${action}`),
-  planRestart: (minutes: number) => request('POST', '/restart/plan', { minutes }),
+  planRestart: (minutes: number) => request<{ restart: RestartPlan | null }>('POST', '/restart/plan', { minutes }),
   cancelRestart: () => request('DELETE', '/restart/plan'),
   checkUpdates: () => request<UpdateState>('POST', '/updates/check'),
   applyUpdates: () => request('POST', '/updates/apply'),
@@ -150,6 +158,9 @@ export const api = {
   tell: (slot: number, tell: TellRequest) => request('POST', `/players/${slot}/message`, tell),
   /** Refused with 409 when the slot no longer holds the player with this GUID */
   kick: (slot: number, kick: KickRequest) => request('POST', `/players/${slot}/kick`, kick),
+  chatRuns: () => request<ChatRun[]>('GET', '/players/chat'),
+  chat: (name: string) => request<ChatLog>('GET', `/players/chat/${encodeURIComponent(name)}`),
+  chatUrl: (name: string) => `/api/players/chat/${encodeURIComponent(name)}/download`,
   knownPlayers: (search: string) => request<KnownPlayer[]>('GET', `/players/known?q=${encodeURIComponent(search)}`),
   bans: () => request<Ban[]>('GET', '/players/bans'),
   ban: (ban: BanRequest) => request('POST', '/players/bans', ban),
@@ -225,4 +236,14 @@ export const api = {
   deleteBackup: (name: string) => request('DELETE', `/backups/${name}`),
   backupUrl: (name: string) => `/api/backups/${name}/download`,
   wipe: (scope: WipeScope) => request('POST', '/world/wipe', { scope }),
+
+  // Mod modules: each refused with 409 while its mod is not in the mod list. A change while the
+  // server runs is an operation that stops and starts it (202); while it is down it answers at once.
+  modSettings: (module: ModuleId) => request<ModSettings>('GET', `/modules/${module}/settings`),
+  /** The settings as saved while the server is down; while it runs, `{ ok: true }` for the restart that saves them */
+  saveModSettings: (module: ModuleId, save: ModSettingsSave) => request<ModSettings | { ok: true }>('PUT', `/modules/${module}/settings`, save),
+  cotAdmins: () => request<CotAdmins>('GET', '/modules/cot/admins'),
+  addCotAdmin: (admin: CotAdminInput) => request('POST', '/modules/cot/admins', admin),
+  setCotRoles: (id: string, roles: string[]) => request('PUT', `/modules/cot/admins/${encodeURIComponent(id)}`, { roles }),
+  removeCotAdmin: (id: string) => request('DELETE', `/modules/cot/admins/${encodeURIComponent(id)}`),
 };

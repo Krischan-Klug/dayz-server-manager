@@ -2,6 +2,7 @@ import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { HttpError } from '../errors.js';
+import { PACKAGE_LABEL_MAX } from '../shared/limits.js';
 import {
   BACKUP_PARTS,
   WIPE_SCOPES,
@@ -15,7 +16,7 @@ import {
 import { allow } from './access.js';
 import { detached, download, nameParams, pathQuery, type Services } from './routes.js';
 
-const importRequest = z.object({ profiles: z.array(z.string()), keepWorld: z.boolean() }) satisfies z.ZodType<ImportRequest>;
+const importRequest = z.object({ files: z.array(z.string()), keepWorld: z.boolean() }) satisfies z.ZodType<ImportRequest>;
 const restoreRequest = z.object({ parts: z.array(z.enum(BACKUP_PARTS)).min(1) }) satisfies z.ZodType<RestoreRequest>;
 
 /** The body of an archive upload, as a stream. */
@@ -27,13 +28,21 @@ function uploaded(request: FastifyRequest): Readable {
 /** The data: config packages, world backups and wipes. */
 export function dataRoutes(app: FastifyInstance, { packages, backups, controller, maintenance, events }: Services): void {
   const { record } = events;
+  /**
+   * Refuses while an operation runs: it may use the archive about to be deleted (a restore, an
+   * import), and while the game is updated the mission folder a package carries is set aside.
+   */
+  const ensureIdle = () => {
+    if (controller.busy) throw new HttpError(409, 'Another operation is in progress; try again once it is done');
+  };
 
   // --- Config packages -----------------------------------------------------
 
   app.get('/api/packages', allow('data'), async (): Promise<ConfigPackage[]> => packages.list());
 
   app.post('/api/packages', allow('data'), async (request): Promise<ConfigPackage> => {
-    const { label } = z.object({ label: z.string().max(40).optional() }).parse(request.body ?? {});
+    const { label } = z.object({ label: z.string().trim().max(PACKAGE_LABEL_MAX).optional() }).parse(request.body ?? {});
+    ensureIdle();
     const created = await packages.create(label);
     record('changed', `Config package created: ${created.name}`);
     return created;
@@ -43,6 +52,7 @@ export function dataRoutes(app: FastifyInstance, { packages, backups, controller
 
   app.delete('/api/packages/:name', allow('data'), async (request) => {
     const { name } = nameParams.parse(request.params);
+    ensureIdle();
     packages.remove(name);
     record('changed', `Config package deleted: ${name}`);
     return { ok: true };
@@ -94,6 +104,7 @@ export function dataRoutes(app: FastifyInstance, { packages, backups, controller
 
   app.delete('/api/backups/:name', allow('data'), async (request) => {
     const { name } = nameParams.parse(request.params);
+    ensureIdle();
     backups.remove(name);
     record('changed', `Backup deleted: ${name}`);
     return { ok: true };

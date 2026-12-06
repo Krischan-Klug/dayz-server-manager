@@ -65,7 +65,7 @@ interface AdminLogOptions {
  * Follows the admin log of the running server for player deaths: the newest `.ADM` file written
  * since the start, read on from the last offset every few seconds. A run that was already going
  * when following began is read from its current end, so nothing is reported twice; a later run's
- * file from its beginning. The only game log the manager parses.
+ * file from its beginning. One of the two readers of game logs, with the chat (`chat.ts`).
  */
 export class AdminLog {
   private readonly now: () => Date;

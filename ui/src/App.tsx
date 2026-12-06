@@ -18,7 +18,7 @@ import { ServerBrief, ServerControls, StatusAnnouncer } from './ServerControls';
 import { ConfigProvider, UserContext, useUser } from './session';
 import { Setup } from './Setup';
 import { StatusContext, StatusStore, useStatusOf } from './status';
-import { UserMenu } from './UserMenu';
+import { ChangePassword, UserMenu } from './UserMenu';
 import { useNarrow } from './viewport';
 
 interface Page {
@@ -140,10 +140,11 @@ function Unreachable({ onRetry }: { onRetry: () => void }) {
   );
 }
 
+/** Name and password; a failure shows in the form, as it may sit in a modal dialog that a toast would be behind. */
 function LoginForm({ onLogin }: { onLogin: () => void }) {
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
-  const { run, pending } = useAction();
+  const { run, pending, error } = useAction({ inline: true });
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -158,6 +159,7 @@ function LoginForm({ onLogin }: { onLogin: () => void }) {
       <Field label="Password">
         <input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
       </Field>
+      {error && <Banner kind="error">{error}</Banner>}
       <Button type="submit" variant="primary" disabled={pending || !name.trim() || !password}>
         Sign in
       </Button>
@@ -212,6 +214,7 @@ function ShellLayout({ version, onSignOut, onSignedOut }: { version: string; onS
   const { role } = useUser();
   const narrow = useNarrow();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [changingPassword, setChangingPassword] = useState(false);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   const pages = PAGES.filter((candidate) => can(role, candidate.permission));
   const requested = PAGES.find((candidate) => candidate.id === route[0]);
@@ -253,7 +256,7 @@ function ShellLayout({ version, onSignOut, onSignedOut }: { version: string; onS
       </nav>
       {narrow && <ServerControls />}
       <div className="sidebar-foot">
-        <UserMenu onSignOut={onSignOut} onSignedOut={onSignedOut} />
+        <UserMenu onChangePassword={() => setChangingPassword(true)} onSignOut={onSignOut} onSignedOut={onSignedOut} />
         <span className="app-version">Version {version}</span>
       </div>
     </>
@@ -280,6 +283,8 @@ function ShellLayout({ version, onSignOut, onSignedOut }: { version: string; onS
           <ErrorBoundary key={route.join('/')}>{allowed ? <PageContent page={page} /> : <NotAllowed />}</ErrorBoundary>
         </div>
       </main>
+      {/* Outside the sidebar, which is rebuilt when the window crosses the narrow width. */}
+      {changingPassword && <ChangePassword onClose={() => setChangingPassword(false)} />}
     </div>
   );
 }

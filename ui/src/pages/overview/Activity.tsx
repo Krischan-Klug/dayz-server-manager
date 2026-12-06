@@ -113,14 +113,21 @@ function CheckStatus({ findings, expanded, panel, onToggle }: { findings: Findin
 }
 
 /** The clipboard is only there in a secure context: over HTTPS or on localhost, not on a plain http:// address. */
-const canCopy = () => window.isSecureContext && navigator.clipboard !== undefined;
+const canCopy = () => window.isSecureContext && navigator.clipboard !== undefined && typeof ClipboardItem !== 'undefined';
+
+/**
+ * Copies a report that is still loading. The clipboard is written within the click and given the
+ * text as a promise: Safari refuses a write that starts only after an await.
+ */
+const copyReport = (name: string) =>
+  navigator.clipboard.write([new ClipboardItem({ 'text/plain': api.crash(name).then((text) => new Blob([text], { type: 'text/plain' })) })]);
 
 /** One row per event: clock time, group tagged in its severity, the sentence, the user. */
 function EventList({ events }: { events: ServerEvent[] }) {
   const reports = useCan('data');
   const { run, pending } = useAction();
   const [shown, setShown] = useState<string>();
-  const copy = (name: string) => run(async () => navigator.clipboard.writeText(await api.crash(name)), 'Report copied');
+  const copy = (name: string) => run(() => copyReport(name), 'Report copied');
 
   // Newest first, by local day.
   const days = byDay(events).map(({ day, items: ofDay }) => (

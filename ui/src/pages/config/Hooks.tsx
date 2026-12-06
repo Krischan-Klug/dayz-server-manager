@@ -107,7 +107,7 @@ export function Hooks() {
                       <Button variant="ghost" disabled={pending} onClick={() => void test(hook)}>
                         Test
                       </Button>
-                      <Button variant="ghost" onClick={() => setEditing(hook)}>
+                      <Button variant="ghost" disabled={pending} onClick={() => setEditing(hook)}>
                         Edit
                       </Button>
                       <Button variant="ghost-danger" disabled={pending} onClick={() => void remove(hook)}>

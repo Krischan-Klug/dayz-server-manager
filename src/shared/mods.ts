@@ -12,6 +12,9 @@ interface ListedMod {
   requires?: string[];
 }
 
+/** The folder of a mission that holds what the manager files per mod, each mod in a folder of its name. */
+export const MODS_FOLDER = 'mods';
+
 /** What a mod is called wherever people read it: its Workshop title, or its folder name while that is unknown. */
 export const modTitle = (mod: Pick<ListedMod, 'name' | 'title'>): string => mod.title ?? mod.name;
 

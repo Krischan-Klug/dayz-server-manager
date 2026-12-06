@@ -39,7 +39,8 @@ What it deliberately is not:
   order.
 
 **Players**
-- Online list, known players, kick, ban (BattlEye), whitelist and priority queue.
+- Online list, chat from the admin log, known players, kick, ban (BattlEye), whitelist and priority
+  queue.
 - Welcome, recurring and direct in-game messages.
 
 **Data**
@@ -61,11 +62,13 @@ more for a modded one), and a Steam account that owns DayZ (with Steam Guard on,
 ```sh
 git clone https://github.com/Krischan-Klug/dayz-server-manager.git
 cd dayz-server-manager
-git checkout v1.0.0     # the latest release (see Releases); stay on main for the newest code
 cp .env.example .env    # optional: UI_PASSWORD, ports, time zone
 docker compose up -d --build
 docker compose logs manager | grep "Setup code"
 ```
+
+This runs `main`, the newest code. To run a release instead, check out its tag
+(`git checkout vX.Y.Z`, see the Releases page) before `docker compose up`.
 
 Open <http://localhost:8080>. The setup wizard asks for the setup code from the manager log (not
 needed with `UI_PASSWORD`), an owner account, the Steam account and an optional Steam Web API key.
@@ -102,7 +105,8 @@ can neither read the secrets nor replace a program the manager runs. See
 | [Getting started](docs/getting-started.md) | Start here: requirements, `.env`, setup wizard, joining. |
 | [Running the server](docs/server.md) | Starts, stops, planned restarts, updates, crashes, logs and monitoring. |
 | [Mods and config](docs/mods-and-config.md) | Mods, game settings, config files, economy files, config check. |
-| [Players](docs/players.md) | Online and known players, bans, whitelist, priority queue, in-game messages. |
+| [Mod modules](docs/mod-modules.md) | Features for particular mods: Expansion chat, COT admins, BaseBuildingPlus settings. |
+| [Players](docs/players.md) | Online and known players, chat, bans, whitelist, priority queue, in-game messages. |
 | [Backups and config packages](docs/backups-and-config-packages.md) | Backups, restores, wipes, moving a setup between instances. |
 | [Hooks](docs/hooks.md) | Discord and webhooks, live status message, kill feed. |
 | [Users and roles](docs/users-and-roles.md) | Roles, the first owner, sessions, audit. |

@@ -147,7 +147,7 @@ describe('SteamCmd', () => {
     expect(runs).toHaveLength(2);
   });
 
-  it('updates the game only when asked or missing, and retries mods', async () => {
+  it('updates the game only when asked, also when it is not installed, and retries mods', async () => {
     const serverDir = tempDir();
     let modRuns = 0;
     const { cmd, runs, kept } = steam(serverDir, (script) => {
@@ -157,15 +157,15 @@ describe('SteamCmd', () => {
       return lines.join('\n');
     });
 
-    // Not installed: the game comes along even when not asked for, with the mission kept.
-    await cmd.update({ game: false, modIds: [] });
-    expect(runs.at(-1)).toEqual(['@NoPromptForPassword 1', expect.stringMatching(/^force_install_dir /), 'login user pass', 'app_update 223350', 'quit']);
-    expect(kept).toEqual(runs);
-
-    installGame(serverDir, '1');
-    runs.length = 0;
+    // Not installed and not asked for: nothing runs. Whether the game is to be installed is the controller's to say.
     await cmd.update({ game: false, modIds: [] });
     expect(runs).toEqual([]);
+
+    // Asked for, with the mission kept.
+    await cmd.update({ game: true, modIds: [] });
+    expect(runs).toEqual([['@NoPromptForPassword 1', expect.stringMatching(/^force_install_dir /), 'login user pass', 'app_update 223350', 'quit']]);
+    expect(kept).toEqual(runs);
+    runs.length = 0;
 
     const steps: SteamEvent[] = [];
     await cmd.update({ game: false, modIds: ['7'] }, { progress: (step) => steps.push(step) });

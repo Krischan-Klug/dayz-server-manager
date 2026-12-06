@@ -2,7 +2,10 @@
 
 # The runner owns the DayZ server process for the manager. It changes almost never, so rebuilding
 # the manager does not touch this image and the game keeps running.
-FROM node:24-bookworm-slim
+# Pinned by digest: builds that pull the newest base image (Coolify always does) would otherwise
+# make a new runner image whenever Node or Debian publish one, and restart the game with the next
+# deployment. Update the digest on purpose, together with a planned restart.
+FROM node:24-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
 # No version label: a new label is a new image, and a new image would restart the game on every
 # manager release. The manager's version is the one that counts.
 LABEL org.opencontainers.image.title="dayz-server-manager-runner" \

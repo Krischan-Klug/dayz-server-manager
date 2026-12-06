@@ -1,5 +1,6 @@
 // API contract shared between the manager backend and the UI.
 import type { EventType } from './events.js';
+import type { ModuleId } from './modules.js';
 import type { Role } from './roles.js';
 import type { CfgValue } from './settings.js';
 
@@ -270,7 +271,8 @@ export const STATE_LABELS: Record<ServerState, string> = {
   running: 'Running',
   stopping: 'Stopping',
 };
-export type ServerAction = 'start' | 'stop' | 'restart';
+export const SERVER_ACTIONS = ['start', 'stop', 'restart'] as const;
+export type ServerAction = (typeof SERVER_ACTIONS)[number];
 export type LogSource = 'manager' | 'steam' | 'server';
 
 /** A player online, with the BattlEye GUID. */
@@ -320,6 +322,35 @@ export interface LogSearch {
   /** Line numbers count from 1 */
   hits: { line: number; text: string }[];
   /** More lines matched than are listed */
+  truncated: boolean;
+}
+
+/** One run of the game in Players → Chat: its admin log. */
+export interface ChatRun {
+  /** The admin log, `*.ADM` in profiles/ */
+  name: string;
+  /** When the run started, in the game's local time (`YYYY-MM-DDTHH:MM:SS`), from the log's first line; null without it */
+  started: string | null;
+  /** Written by the run of the server that is up now */
+  current: boolean;
+}
+
+/** A chat message from the admin log, without the player's ID. */
+export interface ChatMessage {
+  /** The game's local time: `YYYY-MM-DDTHH:MM:SS`, or `HH:MM:SS` in a log that names no date */
+  at: string;
+  /** The channel, for messages a module reads (e.g. Expansion's "Global"); the game's own chat has none */
+  channel?: string;
+  /** The module whose format the line has */
+  module?: ModuleId;
+  name: string;
+  text: string;
+}
+
+/** The chat of one run, oldest first. */
+export interface ChatLog {
+  messages: ChatMessage[];
+  /** There were more messages than are listed: the earliest are left out */
   truncated: boolean;
 }
 
@@ -425,6 +456,10 @@ export interface Status {
   name: string;
   maxPlayers: number;
   mission: string;
+  /** The manager's time zone (IANA name, e.g. "Europe/Berlin"), in which messages to players give times */
+  timeZone: string;
+  /** The mod modules whose mod is in the mod list, see `src/shared/modules.ts` */
+  modules: ModuleId[];
   state: ServerState;
   /** What runs while busy or starting, in one sentence, null when idle */
   operation: string | null;
@@ -592,6 +627,13 @@ export interface SettingChange {
   to: CfgValue | null;
 }
 
+/** A file that importing the staged config package would add, change or remove. */
+export interface FileChange {
+  /** Relative to the server folder */
+  path: string;
+  kind: 'added' | 'changed' | 'removed';
+}
+
 /** What importing the staged config package would change. */
 export interface PackagePreview {
   manifest: PackageManifest;
@@ -602,10 +644,17 @@ export interface PackagePreview {
   mods: ModListChange;
   serverMods: ModListChange;
   settings: SettingChange[];
-  /** Files of the package's mission folder on the server, without runtime data */
-  files: { added: string[]; changed: string[]; removed: string[] };
-  /** Files in profiles/ on the server. Never removed. */
-  profiles: { added: string[]; changed: string[] };
+  /**
+   * What changes in the package's mission folder and in profiles/, sorted by path. An import takes
+   * the ones it names. profiles/ files are never removed.
+   */
+  files: FileChange[];
+  /**
+   * The top-level names of a mission folder that are the game's own (`db`, `init.c`, …), as the
+   * installed stock missions have them; the rest of a mission came with mods or by hand. Empty
+   * before the game is installed.
+   */
+  gameFiles: string[];
 }
 
 /** The package staged for import, null when there is none. */
@@ -615,8 +664,8 @@ export interface StagedPackage {
 
 /** What to take over when the staged package is imported. */
 export interface ImportRequest {
-  /** The profiles/ files to take over */
-  profiles: string[];
+  /** The changes to make, by path: of those the preview lists. The others keep this server's version. */
+  files: string[];
   /** On a mission change on the same map: move the storage_* folders to the new mission */
   keepWorld: boolean;
 }
@@ -707,4 +756,155 @@ export interface VanillaReport {
   references: string[];
   /** Their loot types that the mission does not define */
   missing: string[];
+}
+
+// --- Mod modules (see docs/mod-modules.md) ----------------------------------
+
+/** Where a value lies in a JSON file: keys of objects and indexes of arrays, from the root of the file, a table row or an object field. */
+export type ModPath = (string | number)[];
+export type ModScalar = string | number | boolean;
+
+/** A JSON file of a mod's settings, declared once per module under a short id that its fields name. */
+export interface ModFileDeclaration {
+  /** Relative to the server folder (`profiles/…`); with `mission`, relative to the current mission folder (`expansion/settings/…`) */
+  path: string;
+  mission?: boolean;
+}
+
+/**
+ * A field does something only while the value at `path` of `file` (the field's own file without)
+ * is one of `equals`; a switch's `true` and `1` count as the same. Otherwise it is shown muted with
+ * `reason` and kept as it is.
+ */
+export interface ModCondition {
+  file?: string;
+  path: ModPath;
+  equals: ModScalar[];
+  /** Short, e.g. "Only with raiding by tools" */
+  reason: string;
+}
+
+interface ModFieldBase {
+  /** The id of the file; a section's field takes the section's without. Not set inside tables and objects. */
+  file?: string;
+  path: ModPath;
+  label: string;
+  help?: string;
+  when?: ModCondition;
+  /** Never shown or changed: a value only the mod sets, such as the version of its file. Declared, so it is not "not described" */
+  hidden?: boolean;
+  /** Set by the manager for a value of the file its declaration does not describe (or holds in another form), typed by the value */
+  undescribed?: boolean;
+}
+
+/**
+ * A setting of a mod's file and how it is edited. A switch keeps the file's form (`0`/`1` or
+ * `true`/`false`); a colour is a hex string or an ARGB number; a list holds strings or numbers; an object groups the
+ * fields of a nested object; a table is an array of objects, its columns relative to a row; `json`
+ * edits any value as JSON text of the same type.
+ */
+export type ModField = ModFieldBase &
+  (
+    | { kind: 'switch' }
+    /** Whole numbers when `step` is a whole number, any number without `step` */
+    | { kind: 'number'; min?: number; max?: number; step?: number; unit?: string }
+    | { kind: 'text'; maxLength?: number }
+    | { kind: 'select'; options: { value: ModScalar; label: string }[] }
+    /** A position or direction as the game writes vectors: `[x, height, z]` */
+    | { kind: 'vector'; unit?: string }
+    /** `rgba`: a string `RRGGBBAA`, as Expansion writes most colours; `argb`: a string `AARRGGBB`; `argb-int`: a signed 32-bit number ARGB */
+    | { kind: 'color'; format: ModColorFormat }
+    | { kind: 'list'; items: 'string' | 'number' }
+    | { kind: 'object'; fields: ModField[] }
+    /** A new row is `template`, else a copy of the last row */
+    | { kind: 'table'; columns: ModField[]; template?: Record<string, unknown> }
+    | { kind: 'json' }
+  );
+export type ModFieldKind = ModField['kind'];
+export type ModColorFormat = 'rgba' | 'argb' | 'argb-int';
+
+/** A group of fields under a small heading; its fields are in `file` unless they name another. */
+export interface ModSettingsSection {
+  title: string;
+  help?: string;
+  file?: string;
+  fields: ModField[];
+}
+
+/** A topic of a module's settings: a page of its tab under Config → Mods. */
+export interface ModSettingsPage {
+  /** Unique in the module, part of the address */
+  id: string;
+  title: string;
+  help?: string;
+  /**
+   * Declared: files the page shows whole, their values no field describes in a section "Other".
+   * Read: every file the page shows a value of.
+   */
+  files?: string[];
+  sections: ModSettingsSection[];
+}
+
+/** What a module declares: its files by id and its pages. */
+export interface ModSettingsDeclaration {
+  files: Record<string, ModFileDeclaration>;
+  pages: ModSettingsPage[];
+}
+
+/** A file of a module's settings as read. */
+export interface ModSettingsFile {
+  id: string;
+  /** Relative to the server folder, as Config → Files names it */
+  path: string;
+  /** `missing`: the mod has not written it yet; `invalid`: it holds no valid JSON (see `error`) */
+  state: 'ok' | 'missing' | 'invalid';
+  error?: string;
+  /** What a save is based on */
+  revision?: string;
+  /** The parsed file */
+  data?: unknown;
+}
+
+/**
+ * A module's settings as read: its pages with the fields the files hold (each with its file),
+ * completed by every value the declaration does not describe, and its files.
+ */
+export interface ModSettings {
+  pages: ModSettingsPage[];
+  files: ModSettingsFile[];
+}
+
+/** A new value of a field, by its file id and its path from the root of the file. */
+export interface ModSettingsChange {
+  file: string;
+  path: ModPath;
+  value: unknown;
+}
+
+/** A save of a module's settings: the changed fields, and the revision of each file they are based on, by file id. */
+export interface ModSettingsSave {
+  changes: ModSettingsChange[];
+  revisions: Record<string, string>;
+}
+
+/** A player with a role of Community Online Tools beyond `everyone`. */
+export interface CotAdmin {
+  /** The name of the player's file: the Steam64 ID, or the game's player ID when COT made the file */
+  id: string;
+  steam64: string | null;
+  /** From the known players, null when not seen */
+  name: string | null;
+  /** Without `everyone` */
+  roles: string[];
+}
+
+export interface CotAdmins {
+  admins: CotAdmin[];
+  /** The roles there are, without `everyone` */
+  roles: string[];
+}
+
+export interface CotAdminInput {
+  steam64: string;
+  roles: string[];
 }

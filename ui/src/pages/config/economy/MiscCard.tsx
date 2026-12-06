@@ -6,7 +6,7 @@ import { useAction } from '../../../async';
 import { Badge, Button, Card, Empty, Help } from '../../../components';
 import { useConfirm } from '../../../dialog';
 import { ChestIcon, PlusIcon } from '../../../icons';
-import { AddFilesButton, FileTable, type Reload } from './FileTable';
+import { AddFilesButton, FileTable, type Changed } from './FileTable';
 
 interface MiscCardProps {
   misc: EconomyFolder;
@@ -16,7 +16,7 @@ interface MiscCardProps {
   mods: EconomyMod[];
   /** Keeps a file by its name; the filter of the page */
   matches: (name: string) => boolean;
-  onChanged: Reload;
+  onChanged: Changed;
 }
 
 /**
@@ -70,14 +70,14 @@ interface VanillaCheckProps {
   list: string;
   open: boolean;
   onToggle: () => void;
-  onAdded: Reload;
+  onAdded: Changed;
 }
 
 /** Whether the mission lacks loot types of the installed game version, with the action that adds them. */
 function VanillaCheck({ vanilla: { references, missing }, list, open, onToggle, onAdded }: VanillaCheckProps) {
   const { run, pending } = useAction();
   const add = async () => {
-    if (await run(api.addVanilla, 'Missing vanilla items added')) await onAdded();
+    await run(async () => onAdded(await api.addVanilla()), 'Missing vanilla items added');
   };
 
   let status: ReactNode;
@@ -108,7 +108,7 @@ function VanillaCheck({ vanilla: { references, missing }, list, open, onToggle, 
 }
 
 /** A registered folder that is neither a mod's nor misc, to be moved into one of them. */
-function UnsortedFolder({ folder, misc, mods, onChanged }: { folder: EconomyFolder; misc: string; mods: EconomyMod[]; onChanged: Reload }) {
+function UnsortedFolder({ folder, misc, mods, onChanged }: { folder: EconomyFolder; misc: string; mods: EconomyMod[]; onChanged: Changed }) {
   const [modId, setModId] = useState('');
   const { run, pending } = useAction();
   const confirm = useConfirm();
@@ -124,7 +124,7 @@ function UnsortedFolder({ folder, misc, mods, onChanged }: { folder: EconomyFold
       ),
       action: 'Move',
     });
-    if (confirmed && (await run(() => api.moveEconomyFolder(folder.folder, to.id), `Files moved to ${to.title}`))) await onChanged();
+    if (confirmed) await run(async () => onChanged(await api.moveEconomyFolder(folder.folder, to.id)), `Files moved to ${to.title}`);
   };
 
   return (

@@ -21,23 +21,10 @@
   margin-bottom: var(--space-2);
 }
 
-.log-group + .log-group {
-  margin-top: var(--space-3);
-}
-
-.log-file {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0);
-}
-
-.log-file-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
+/* Wide enough for the longest file name; never wider than the card. */
+.log-picker {
+  min-width: 0;
+  max-width: 100%;
 }
 
 /* Positioned, so absolutely placed content inside is clipped by it (see styles.css). */
@@ -69,6 +56,17 @@
   padding-left: var(--space-1-5);
   color: var(--tone);
   box-shadow: inset 2px 0 0 var(--tone);
+}
+
+/* A log takes the height its card has, its lines scrolling inside; a basis of 0 keeps a long log
+   from making the page taller. Positioned, so absolutely placed content inside is clipped by it
+   (see styles.css). */
+.log {
+  position: relative;
+  flex: 1 1 0;
+  height: auto;
+  min-height: var(--pane-min-h);
+  overflow-y: auto;
 }
 
 /* The live log with its "Jump to latest" button over it; it takes the height of its card. */

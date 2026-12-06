@@ -10,6 +10,27 @@ BattlEye's messages about joins and leaves. A player counts as online once Battl
 GUID, verified or not. Kick, ban and a message to one player first check that the slot still holds
 that player, since slots are reused.
 
+## Chat
+
+What players wrote in game, read from the admin log of each run (`profiles/*.ADM`); one of the two
+exceptions to the rule that the manager does not analyse game logs, see
+[Game logs](architecture.md#game-logs). The admin log must be on (**Write the admin log**, see
+[Logging](server.md#logging)).
+
+- **Runs**: one per admin log the game keeps, the current one first. The chat of the current run
+  is loaded again every 5 seconds while the page is visible; reading goes on from where the last
+  read ended. The newest 5000 messages are listed.
+- **Messages**: time, sender and text, never the player's ID. Times are the game's local time,
+  dated from the first line of the log. The game writes direct chat as `Chat("Name"(id=…)): text`.
+- **Modules** add their own lines while their mod is in the mod list, with a channel and a tag
+  naming the mod. Expansion writes `[Chat - Global]("Name"(id=…)): text` for each of its channels
+  (Direct, Global, Team, Transport, Admin and others), but only with **Write chat to the admin
+  log** on (`"Chat": 1` in its `LogsSettings.json`, the [Expansion module's](mod-modules.md#expansion-chat) Chat card). A message the game and Expansion both wrote,
+  in the same second as Direct, is listed once.
+- **Download** gives the whole chat of a run as text, a line per message
+  (`HH:MM:SS [Channel] Name: text`) and a line in front of each day, for reading with other tools.
+- **Message to everyone in game** sends through the same sender as the Online section.
+
 ## Known players
 
 Every player seen joining or leaving, by BattlEye GUID, with the current name and up to 10 earlier

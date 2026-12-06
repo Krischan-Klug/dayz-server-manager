@@ -1,5 +1,4 @@
 import { HttpError } from '../errors.js';
-import type { RecordEvent } from '../events.js';
 import { every } from '../every.js';
 import type { Announcer } from '../players/announcer.js';
 import type { RestartOptions, RunStatus } from '../server/controller.js';
@@ -20,7 +19,8 @@ export interface MaintainedServer {
   runStatus(): RunStatus;
   start(): Promise<void>;
   stop(): Promise<void>;
-  restart(options?: RestartOptions): Promise<void>;
+  restart(options: RestartOptions): Promise<void>;
+  watchExits(listener: () => void): void;
 }
 
 interface MaintenanceOptions {
@@ -34,7 +34,6 @@ interface MaintenanceOptions {
   steam: Pick<SteamCmd, 'update'>;
   settings: () => InstanceConfig;
   log: (text: string) => void;
-  record: RecordEvent;
   now?: () => Date;
 }
 
@@ -51,15 +50,28 @@ export class Maintenance {
   private pending: [string, string][] = [];
   /** The mod download in progress: the reasons of the restart that waits for it and what aborts it; null while none runs */
   private download: { reasons: RestartReason[]; abort: AbortController } | null = null;
+  /** Why the last tick failed, null after one that went through: logged once, not every tick */
+  private pausedBy: string | null = null;
 
   constructor(private readonly options: MaintenanceOptions) {
     this.now = options.now ?? (() => new Date());
     this.planner = new RestartPlanner(this.now());
+    // A download ahead belongs to the game that runs: once it is down, its start downloads what is left.
+    options.server.watchExits(() => this.endDownload('because the server went down'));
   }
 
   /** Begins to follow the plan; returns what stops it. */
   start(): () => void {
-    return every(TICK_MS, () => this.tick(), (error) => this.options.log(messageOf(error)));
+    const tick = async () => {
+      await this.tick();
+      if (this.pausedBy !== null) this.options.log('Maintenance resumed');
+      this.pausedBy = null;
+    };
+    return every(TICK_MS, tick, (error) => {
+      const problem = messageOf(error);
+      if (problem !== this.pausedBy) this.options.log(`Maintenance paused: ${problem}`);
+      this.pausedBy = problem;
+    });
   }
 
   status(): Pick<Status, 'restart' | 'updates'> {
@@ -86,11 +98,8 @@ export class Maintenance {
 
   /** Start, stop or restart right away, as an operation by hand: see `manual`. */
   act(action: ServerAction): Promise<void> {
-    return this.manual(async () => {
-      if (action !== 'restart') return this.options.server[action]();
-      await this.options.server.restart();
-      this.options.record('restarted', 'Restarted: manual restart');
-    });
+    const { server } = this.options;
+    return this.manual(() => (action === 'restart' ? server.restart({ reason: 'manual restart' }) : server[action]()));
   }
 
   /**
@@ -103,8 +112,7 @@ export class Maintenance {
   manual(operation: () => Promise<void>): Promise<void> {
     if (this.options.server.busy) throw new HttpError(409, 'Another operation is in progress');
     // An operation by hand begins now, whatever SteamCMD is at; a start it leads to downloads what is left.
-    this.download?.abort.abort();
-    this.download = null;
+    this.endDownload('for a manual operation');
     this.planner.reset(this.now());
     return operation();
   }
@@ -125,9 +133,14 @@ export class Maintenance {
     if (cancelled.warned) await this.say('Server restart cancelled.');
   }
 
-  async checkUpdates(): Promise<UpdateState> {
-    if (!(await this.options.watcher.check())) throw new HttpError(409, 'The server is busy, check again once it is done');
-    this.planUpdates(false);
+  /**
+   * Begins a check for updates now, or joins the one that runs, and answers at once with
+   * `checking` set: the check can wait for SteamCMD, behind a mod download for instance, and
+   * plans what it finds when it is done, like a periodic one. Refused while an operation runs.
+   */
+  checkUpdates(): UpdateState {
+    if (this.options.server.busy) throw new HttpError(409, 'The server is busy, check again once it is done');
+    void this.runCheck();
     return this.updates();
   }
 
@@ -184,6 +197,12 @@ export class Maintenance {
     if (plan) this.options.log(`Restart planned for ${clock(plan.at)}: ${reasonText(plan.reasons)}`);
   }
 
+  /** Ends the mod download ahead, if one runs; `why` completes its line in the log. */
+  private endDownload(why: string): void {
+    this.download?.abort.abort(why);
+    this.download = null;
+  }
+
   private runCheck(): Promise<void> {
     return this.options.watcher
       .check()
@@ -226,9 +245,9 @@ export class Maintenance {
    * changed files, the game keeps the ones it linked), then requests the restart. Reasons that
    * join while it downloads are downloaded as well. Without anything to download, the restart is
    * requested at once. A failed download requests it as well: the restart downloads again and
-   * reports a failure itself. A download that a manual operation aborted requests nothing and is
-   * no failure: what it left undone is found again by the next check, or installed by the start
-   * the operation leads to. Never rejects.
+   * reports a failure itself. A download ended for a manual operation or because the game went
+   * down requests nothing and is no failure: what it left undone is found again by the next check,
+   * or installed by the start that follows. Never rejects.
    */
   private async prepare(reasons: RestartReason[]): Promise<void> {
     const download = { reasons, abort: new AbortController() };
@@ -248,7 +267,7 @@ export class Maintenance {
           if (!signal.aborted) this.options.log(`Mod update download failed, the restart tries again: ${messageOf(error)}`);
         }
         if (signal.aborted) {
-          this.options.log(`Mod update download ended for a manual operation: ${titles}`);
+          this.options.log(`Mod update download ended ${String(signal.reason)}: ${titles}`);
           return;
         }
         // A restart or stop in the meantime took care of the updates.
@@ -293,8 +312,7 @@ export class Maintenance {
     const { startedAt } = this.options.server.runStatus();
     this.pending = this.targets(reasons);
     try {
-      await this.options.server.restart({ work: settings.backup.onRestart ? this.options.backup() : undefined, update });
-      this.options.record('restarted', `Restarted: ${text}`);
+      await this.options.server.restart({ reason: text, work: settings.backup.onRestart ? this.options.backup() : undefined, update });
     } catch {
       // The controller reports its own errors.
     }

@@ -31,13 +31,15 @@ Every start, whether from Start, a planned restart or crash recovery, runs these
 1. Delete old logs and dumps, before anything else, so a volume that logs have filled up gets room
    again, see [Log files](#log-files).
 2. Install or update the server and the mods through SteamCMD, as the [update](#updates) settings
-   say. A missing server and missing mods are always downloaded. During a game update the mission
+   say. A missing server and missing mods are always downloaded; the server counts as installed
+   once Steam's manifest names its build. During a game update the mission
    folder is set aside, see [Config files](mods-and-config.md#config-files). The very first
    install only happens on a start someone asks for (**Install and start**): on its own, the
    manager starts an installed server only.
 3. Mirror each mod into the server folder as `@<folder name>` with every path in lowercase (the
-   Linux server cannot resolve mixed-case mod files), copy its `.bikey` files to `keys/`, and
-   remove `@` folders of mods no longer in the list.
+   Linux server cannot resolve mixed-case mod files); a mod whose folder already holds its
+   download is left as it is. Copy each mod's `.bikey` files to `keys/`, remove `@` folders of mods
+   no longer in the list, and remove keys that only those mods or a mod's version before brought.
 4. Run the [config check](mods-and-config.md#config-check) and log its result. It never stops the
    start.
 5. Write `serverDZ.cfg` and `beserver_x64.cfg` (lowercase, as Linux needs), then launch the game
@@ -57,6 +59,12 @@ SIGTERM both make the game save and exit, usually within about 12 seconds. So th
 A large world can take minutes to save, so **Stopping** can last a while. A stop that fails while
 the game still runs leaves the game running and supervised; once a clean request has reached the
 game, its exit counts as the stop, not as a crash.
+
+**Start** on a running server and **Stop** on a stopped one are refused (`409`) and change nothing.
+
+A manager restart while a stop is waiting for the game to save is the one case where a stop is
+lost: the new manager takes the still running game over as wanted, so its exit counts as a crash
+and the game is started again. Stop it once more after the manager is back.
 
 The last end of the game decides whether the next backup is marked unclean: an exit code is clean,
 a signal is not, and so is a run the server container lost with itself (its restart took the game
@@ -99,7 +107,8 @@ are recorded with the user, the restart itself names nobody.
 ## Updates
 
 The manager asks Steam for the latest server build and mod versions every **Check every** minutes
-(at least 2).
+(at least 2). **Check** on the Updates card starts a check at once; the card shows **Checking …**
+until it is done, which can take a while when SteamCMD is busy with a download.
 
 - With **Game updates** or **Mod updates** on, such updates are installed on every start, and a
   new release found by the check plans a restart after **Restart delay**. With them off, updates
@@ -109,7 +118,8 @@ The manager asks Steam for the latest server build and mod versions every **Chec
   failed, and the delay counts from then, so the downtime stays short. Updates found while a
   download runs are downloaded as well before the restart is planned, and any other restart that
   falls due meanwhile waits for the download. A failed download is tried again during the
-  restart, which reports the failure. A download ended for a manual operation is no failure
+  restart, which reports the failure. A download ended for a manual operation, or because the
+  game went down (a crash, so that the start after it does not wait for SteamCMD), is no failure
   and plans nothing. With **Mod updates** on, the start that operation leads to downloads what is
   left, with the game down; if it starts nothing, the next check finds the update again. With
   them off, the update stays available and the item stays as the download left it, which can be
@@ -135,7 +145,8 @@ The manager asks Steam for the latest server build and mod versions every **Chec
 
 While the server is wanted (started and not stopped on purpose), the manager keeps it running:
 
-- A crash is restarted after 10 seconds.
+- A crash is restarted after 10 seconds. A mod download ahead of a planned restart is ended
+  first, so the start does not wait for it; it downloads what is left itself.
 - A start nobody waits for that fails (on boot, after a crash, or when a restart or another
   operation starts the game again) is retried after 10 s, 20 s, 40 s and so on, up to 5 minutes,
   and recorded as `start-failed`.
@@ -153,7 +164,8 @@ When the game exits unexpectedly, the manager writes a Markdown crash report to 
 newest 10 kept. It collects facts without interpreting them: time, uptime, exit code or signal,
 game build, mission, mods with Workshop IDs, the last 300 lines of that run's `.RPT`, its crash log
 if the game wrote one, and the names of dump files written during the run. The `crashed` event in
-the Activity card offers the report while it is kept. The manager does not analyse game logs.
+the Activity card offers the report while it is kept. The manager does not analyse game logs,
+with two exceptions, see [Game logs](architecture.md#game-logs).
 
 ## Logging
 
@@ -161,7 +173,8 @@ the Activity card offers the report while it is kept. The manager does not analy
 launch option it takes effect at the next start (the server shows Restart needed).
 
 - **Write the admin log** (launch argument `-adminlog`, on by default): the `.ADM` file with
-  connections, hits and kills; the [kill feed](hooks.md#kill-feed) needs it. Its details are
+  connections, hits and kills; the [kill feed](hooks.md#kill-feed) and the [chat](players.md#chat)
+  need it. Its details are
   `serverDZ.cfg` entries, written as `1` when on and left out when off: **Player hits only**
   (`adminLogPlayerHitsOnly`, no hits on infected and animals), **Placed items**
   (`adminLogPlacement`), **Base building** (`adminLogBuildActions`: build, dismantle, destroy),
@@ -205,9 +218,10 @@ The values of the accounts, `UI_PASSWORD`, the RCon password and the runner toke
 
 ### Log files
 
-**Log files** lists the game's logs, newest first, those of the running server marked: `.RPT`,
-`.ADM`, `script_*.log` and `crash_*.log` in `profiles/`, and `error_*.log` in the server folder.
-The viewer opens a file at its end and loads up to 20,000 lines; the rest is in the download.
+**Log files** shows one log at a time. The first dropdown picks the kind (`.RPT`, `.ADM`,
+`script_*.log` and `crash_*.log` in `profiles/`, `error_*.log` in the server folder) and opens its
+newest file; the second goes back to earlier files of that kind, those of the running server marked
+"(current)". The newest server log opens first. The viewer opens a file at its end and loads up to 20,000 lines; the rest is in the download.
 Search returns the first 500 matching lines, ignoring case.
 
 The game and mods write new logs and dumps on every start (`.RPT`, `.ADM`, `.log`, `.mdmp` in

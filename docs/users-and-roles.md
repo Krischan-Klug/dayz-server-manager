@@ -42,9 +42,10 @@ in as `owner`. Before removing `UI_PASSWORD` again, make sure a stored user is o
   in lowercase. Passwords are at least 10 characters.
 - There is always an owner: the last one cannot be demoted or removed, and nobody can demote or
   remove themselves.
-- A new password or role, and removing a user, ends that user's sessions in every browser.
-  Changing your own password keeps the current browser signed in. Each user has a random session
-  id that every session cookie carries; these changes replace it. A user created later under the
+- A new password or role, and removing a user, ends that user's sessions in every browser, an
+  open live log included. Your own password you change with the current one (user menu → Change
+  password), which keeps the current browser signed in; the users list does not reset it. Each
+  user has a random session id that every session cookie carries; these changes replace it. A user created later under the
   name of a removed one gets a new id, so the removed user's cookies never work for it.
 - A session lasts 30 days. **Sign out** removes the cookie from this browser only; a copy of it
   elsewhere stays valid until it expires. **Sign out everywhere** ends every session of the user.

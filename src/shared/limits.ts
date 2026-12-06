@@ -1,7 +1,7 @@
 // Bounds of the numbers people enter: the API refuses what lies outside them, the UI's inputs offer no more.
 
 /** Smallest and, where there is one, largest value of a whole number. */
-export interface Bounds {
+interface Bounds {
   min: number;
   max?: number;
 }
@@ -31,3 +31,6 @@ export const RESTART_PLAN_MINUTES = { min: 1, max: MINUTES_PER_DAY } satisfies B
 export const WORKSHOP_PAGE_SIZE = 20;
 /** The last page of a Workshop search that can be asked for. */
 export const WORKSHOP_MAX_PAGE = 500;
+
+/** The most characters of the name a person gives a config package. */
+export const PACKAGE_LABEL_MAX = 40;

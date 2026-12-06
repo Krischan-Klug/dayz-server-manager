@@ -1,6 +1,6 @@
 // Modal dialogs: the one dialog element, its form and compare variants, and confirm and prompt.
 import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Button, Field } from './components';
+import { Banner, Button, Field } from './components';
 import { hasUnsaved } from './navigation';
 
 interface ConfirmRequest {
@@ -19,6 +19,8 @@ interface PromptRequest extends ConfirmRequest {
   placeholder?: string;
   /** The field must not be empty */
   required?: boolean;
+  /** The most characters the field takes */
+  maxLength?: number;
   /** What is wrong with the trimmed text, shown at the field; the action waits for it */
   problem?: (text: string) => string | undefined;
 }
@@ -155,6 +157,8 @@ interface FormDialogProps {
   valid: boolean;
   /** The submit runs; the button waits for it */
   pending?: boolean;
+  /** Why the last submit failed, shown below the fields: a toast would be behind the modal dialog */
+  error?: string;
   onSubmit: () => void;
   onClose: () => void;
   /** The fields; the one marked `data-autofocus` gets the focus */
@@ -162,7 +166,7 @@ interface FormDialogProps {
 }
 
 /** A dialog that asks for a few fields: Cancel, and the submit button that Enter presses too. */
-export function FormDialog({ title, message, action, danger = false, valid, pending = false, onSubmit, onClose, children }: FormDialogProps) {
+export function FormDialog({ title, message, action, danger = false, valid, pending = false, error, onSubmit, onClose, children }: FormDialogProps) {
   return (
     <Dialog title={title} onClose={onClose}>
       {message && <div className="dialog-message">{message}</div>}
@@ -174,6 +178,7 @@ export function FormDialog({ title, message, action, danger = false, valid, pend
         }}
       >
         {children}
+        {error && <Banner kind="error">{error}</Banner>}
         <div className="row right">
           <Button onClick={onClose}>Cancel</Button>
           <Button type="submit" variant={danger ? 'danger' : 'primary'} disabled={!valid || pending}>
@@ -245,7 +250,7 @@ function PromptDialog({ request, onClose }: { request: PromptRequest; onClose: (
       onClose={() => onClose(null)}
     >
       <Field label={request.label} help={request.help} error={problem}>
-        <input data-autofocus autoComplete="off" placeholder={request.placeholder} value={text} onChange={(event) => setText(event.target.value)} />
+        <input data-autofocus autoComplete="off" placeholder={request.placeholder} maxLength={request.maxLength} value={text} onChange={(event) => setText(event.target.value)} />
       </Field>
     </FormDialog>
   );

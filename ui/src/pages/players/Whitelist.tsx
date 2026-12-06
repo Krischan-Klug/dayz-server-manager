@@ -50,7 +50,7 @@ export function Whitelist() {
                     </td>
                     <td>{entry.note || '–'}</td>
                     <td className="actions">
-                      <IconButton icon={TrashIcon} label="Remove" disabled={pending} onClick={() => void remove(entry)} />
+                      <IconButton icon={TrashIcon} label={`Remove ${entry.steam64 ?? entry.id}`} disabled={pending} onClick={() => void remove(entry)} />
                     </td>
                   </tr>
                 ))}

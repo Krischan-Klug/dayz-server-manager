@@ -938,8 +938,6 @@ fieldset:disabled .toggle,
 .names,
 .compare,
 .editor,
-.file-list,
-.log,
 .output {
   position: relative;
 }
@@ -1256,6 +1254,12 @@ fieldset:disabled .toggle,
   padding: 1px var(--space-2);
 }
 
+/* The mod a feature of a mod module comes with, e.g. next to a card title. */
+.mod-tag {
+  font-weight: normal;
+  white-space: nowrap;
+}
+
 .chip {
   display: inline-flex;
   align-items: center;
@@ -1431,7 +1435,7 @@ summary {
   padding: 0 var(--space-2) var(--space-1);
 }
 
-/* An editor in a form; where it fills a card (.files), it takes the card's height instead. */
+/* An editor in a form; where it fills a card (Config → Files), it takes the card's height instead. */
 .editor {
   height: max(var(--pane-min-h), 60dvh);
   overflow: hidden;
@@ -1443,58 +1447,6 @@ summary {
 .editor-host {
   position: absolute;
   inset: 0;
-}
-
-/* A list of files on the left and the open one on the right, both as tall as the page. */
-.files {
-  display: grid;
-  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
-  gap: var(--space-4);
-}
-
-/* The list, the editor and a log take the height their cards have, their content scrolling
-   inside. A basis of 0 keeps a long list or log from making the page taller. */
-.file-list,
-.files .editor,
-.log {
-  flex: 1 1 0;
-}
-
-.file-list,
-.log {
-  overflow-y: auto;
-}
-
-.file-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-0);
-  min-height: 200px;
-}
-
-.files .editor,
-.log {
-  height: auto;
-  min-height: var(--pane-min-h);
-}
-
-.file {
-  width: 100%;
-  padding: var(--space-1) var(--space-2);
-  font-family: var(--mono);
-  font-size: var(--fs-small);
-  color: var(--text);
-  text-align: left;
-  overflow-wrap: anywhere;
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-small);
-  cursor: pointer;
-}
-
-.file:hover,
-.file.on {
-  background: var(--panel-raised);
 }
 
 .output {
@@ -1549,20 +1501,6 @@ summary {
 }
 
 /* --- Narrow screens ------------------------------------------------------ */
-
-/* One column: the list goes above the open file, which takes the rest of the height. */
-@media (max-width: 1100px) {
-  .files {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
-  }
-
-  .file-list {
-    flex: none;
-    min-height: 0;
-    max-height: 40vh;
-  }
-}
 
 @media (max-width: 900px) {
   /* The sidebar is a menu behind a button (see MainMenu.tsx); the page has the whole width. */

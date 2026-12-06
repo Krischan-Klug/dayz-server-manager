@@ -1,11 +1,15 @@
 import { useEffect, useRef, type ComponentType } from 'react';
-import { can, type Permission } from '../../src/shared/roles';
+import type { ModuleId } from '../../src/shared/modules';
+import { can, type Permission, type Role } from '../../src/shared/roles';
 import { NotAllowed } from './components';
 import type { Icon } from './icons';
 import { useRoute } from './navigation';
 import { useUser } from './session';
+import { useStatusOf } from './status';
 
-interface Section {
+const NO_MODULES: ModuleId[] = [];
+
+export interface Section {
   id: string;
   label: string;
   /** In front of the label in the navigation */
@@ -13,6 +17,8 @@ interface Section {
   component: ComponentType;
   /** Shown only to roles with this permission beyond the page's own; of several, one is enough */
   permission?: Permission | Permission[];
+  /** Shown only while this mod module is active, its mod in the mod list */
+  module?: ModuleId;
 }
 
 export interface SectionGroup {
@@ -29,18 +35,28 @@ interface SectionsProps {
   groups: SectionGroup[];
 }
 
+/** Whether a role may see a section; of several permissions, one is enough. */
+const allowedFor = (role: Role, section: Section) => !section.permission || [section.permission].flat().some((permission) => can(role, permission));
+
+/** The groups as the navigation shows them: the sections the role allows and whose module is active, and no empty group. */
+export function visibleGroups(groups: SectionGroup[], role: Role, modules: readonly ModuleId[]): SectionGroup[] {
+  const shown = (section: Section) => allowedFor(role, section) && (!section.module || modules.includes(section.module));
+  return groups.map((group) => ({ ...group, sections: group.sections.filter(shown) })).filter((group) => group.sections.length > 0);
+}
+
 /**
  * A page of sections: their navigation on the left, as a row of tabs above in a narrow window, and
- * the section of the route. Sections the user's role does not allow are left out.
+ * the section of the route. Sections the user's role does not allow, and those of a mod module
+ * that is not active, are left out; an inactive module's address shows the first section.
  */
 export function Sections({ page, name, groups: allGroups }: SectionsProps) {
   const [, id] = useRoute();
   const { role } = useUser();
-  const allowed = (section: Section) => !section.permission || [section.permission].flat().some((permission) => can(role, permission));
-  const groups = allGroups.map((group) => ({ ...group, sections: group.sections.filter(allowed) })).filter((group) => group.sections.length > 0);
+  const modules = useStatusOf(({ status }) => status?.modules ?? NO_MODULES);
+  const groups = visibleGroups(allGroups, role, modules);
   const all = groups.flatMap((group) => group.sections);
   const section = all.find((candidate) => candidate.id === id) ?? all[0]!;
-  const forbidden = allGroups.some((group) => group.sections.some((candidate) => candidate.id === id && !allowed(candidate)));
+  const forbidden = allGroups.some((group) => group.sections.some((candidate) => candidate.id === id && !allowedFor(role, candidate)));
   const Section = forbidden ? NotAllowed : section.component;
   const nav = useRef<HTMLElement>(null);
 

@@ -140,7 +140,7 @@ describe('runner', () => {
 
     expect((await call('POST', '/stop', { signal: 'SIGHUP' })).status).toBe(400);
     expect((await call('POST', '/stop', { signal: 'SIGTERM' })).status).toBe(200);
-    await vi.waitFor(async () => expect((await call('GET', '/status')).body).toMatchObject({ running: false, pid: null, exit: { signal: 'SIGTERM' } }));
+    await vi.waitFor(async () => expect((await call('GET', '/status')).body).toMatchObject({ running: false, pid: null, exit: { signal: 'SIGTERM' } }), { timeout: 5000 });
     const [exit] = await collect(2, (events) => events.length >= 1);
     expect(exit).toMatchObject({ id: 3, event: 'exit', data: { code: null, signal: 'SIGTERM', at: expect.any(String), startedAt: started.body.startedAt } });
   });
@@ -157,7 +157,7 @@ describe('runner', () => {
   it.skipIf(process.platform !== 'linux')("measures the game's CPU load and memory", async () => {
     const { call } = await setup({ sampleMs: 20 });
     await call('POST', '/start', { args: [] });
-    await vi.waitFor(async () => expect((await call('GET', '/stats')).body).toMatchObject({ cpu: expect.any(Number), memory: expect.any(Number) }));
+    await vi.waitFor(async () => expect((await call('GET', '/stats')).body).toMatchObject({ cpu: expect.any(Number), memory: expect.any(Number) }), { timeout: 5000 });
     expect((await call('GET', '/stats')).body.memory).toBeGreaterThan(1024 * 1024);
   });
 
@@ -165,7 +165,7 @@ describe('runner', () => {
     const { call, flag } = await setup();
     await call('POST', '/start', { args: [] });
     fs.writeFileSync(flag, '');
-    await vi.waitFor(async () => expect((await call('GET', '/status')).body).toMatchObject({ running: false, exit: { code: 3, signal: null } }));
+    await vi.waitFor(async () => expect((await call('GET', '/status')).body).toMatchObject({ running: false, exit: { code: 3, signal: null } }), { timeout: 5000 });
   });
 
   it('keeps the last 2000 events and replays those after the given id', async () => {

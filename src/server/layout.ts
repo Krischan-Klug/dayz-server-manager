@@ -4,14 +4,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-/** The game server's executable: there once the game is installed. */
-export const GAME_BINARY = 'DayZServer';
 /** The folder of all mission folders. */
 export const MISSIONS = 'mpmissions';
 /** The game's profile folder: logs, dumps and what mods keep there, config and data. */
 export const PROFILES = 'profiles';
 /** BattlEye's folder: its config, which every start writes, and its ban list. */
 export const BATTLEYE = 'battleye';
+
+/** The missions SteamCMD installs with the server, in the order they serve as vanilla reference. */
+export const STOCK_MISSIONS = ['dayzOffline.chernarusplus', 'dayzOffline.enoch', 'dayzOffline.sakhal', 'dayzOffline.nasdara'];
 
 /** `mpmissions/<mission>/<parts>`: a path in a mission folder, relative to the server folder. */
 export const missionPath = (mission: string, ...parts: string[]) => [MISSIONS, mission, ...parts].join('/');
@@ -52,6 +53,14 @@ export const ACCESS_FILES = {
 const RUNTIME_FILE = /\.(log|rpt|adm|mdmp)$/i;
 /** Logs and dumps the game and mods write at runtime, by name. Never configuration, never worth keeping long. */
 export const isRuntimeFile = (relative: string) => RUNTIME_FILE.test(relative);
+
+const GAME_DATA = ['DataCache', 'users'].map((folder) => `${PROFILES}/${folder}/`);
+/**
+ * What the game itself keeps in profiles/ besides logs and dumps: its cache and its own profile.
+ * Every server writes its own, so a config package leaves them out; everything else in profiles/
+ * is a mod's and travels with the configuration, settings and data alike.
+ */
+export const isGameData = (relative: string) => GAME_DATA.some((folder) => relative.startsWith(folder));
 
 const NATIVE_CODE = /\.(so|dll|exe|dylib|sh|bat|cmd|ps1|msi|scr|com)(\.\d+)*$/i;
 /**

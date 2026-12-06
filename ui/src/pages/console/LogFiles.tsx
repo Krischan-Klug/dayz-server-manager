@@ -1,9 +1,9 @@
-import { memo, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { memo, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { formatBytes, plural } from '../../../../src/shared/format';
 import { LOG_KINDS, type LogFile, type LogKind, type LogSearch } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useAction, useLoad } from '../../async';
-import { Badge, Button, ButtonLink, Card, Empty, IconButton, Loaded } from '../../components';
+import { Button, ButtonLink, Card, Loaded, RetryBanner } from '../../components';
 import { formatWhen } from '../../format';
 import { DownloadIcon, LogFileIcon, RefreshIcon, SearchIcon } from '../../icons';
 
@@ -18,59 +18,62 @@ const KIND_LABELS: Record<LogKind, string> = {
 /** The viewer holds at most this many lines; earlier ones are in the download. */
 const MAX_LINES = 20_000;
 
-/** The game's log files by kind on the left, the chosen one on the right. The newest server log opens first. */
+/**
+ * One card: the kind of log in a dropdown at its top, its newest file opens; a second dropdown
+ * goes back to earlier files of that kind. The server log opens first.
+ */
 export function LogFiles() {
   const list = useLoad(api.logFiles);
-  const { data: files, reload } = list;
+  const [kind, setKind] = useState<LogKind>('rpt');
   const [selected, setSelected] = useState<string>();
-  const shown = selected ?? files?.find((file) => file.kind === 'rpt')?.name;
-  const current = files?.find((file) => file.name === shown);
+  const files = list.data ?? [];
+  const kinds = LOG_KINDS.filter((candidate) => files.some((file) => file.kind === candidate));
+  const shownKind = kinds.includes(kind) ? kind : kinds[0];
+  const ofKind = files.filter((file) => file.kind === shownKind);
+  const current = ofKind.find((file) => file.name === selected) ?? ofKind[0];
 
-  return (
-    <div className="files fill">
-      <Card title="Log files" icon={LogFileIcon} actions={<IconButton icon={RefreshIcon} label="Refresh the list" onClick={() => void reload()} />}>
-        <Loaded state={list} empty="No log files" className="file-list">
-          {(all) =>
-            LOG_KINDS.map((kind) => {
-              const ofKind = all.filter((file) => file.kind === kind);
-              return (
-                ofKind.length > 0 && (
-                  <section key={kind} className="log-group stack hairline">
-                    <h3 className="group-label">
-                      {KIND_LABELS[kind]} <span className="count">{ofKind.length}</span>
-                    </h3>
-                    {ofKind.map((file) => (
-                      <button
-                        key={file.name}
-                        type="button"
-                        className={`file log-file ${file.name === shown ? 'on' : ''}`}
-                        aria-current={file.name === shown ? 'true' : undefined}
-                        onClick={() => setSelected(file.name)}
-                      >
-                        <span>{file.name}</span>
-                        <span className="log-file-meta">
-                          <time dateTime={file.modified}>{formatWhen(file.modified)}</time>
-                          <span>{formatBytes(file.size)}</span>
-                          {file.current && <Badge tone="ok">current</Badge>}
-                        </span>
-                      </button>
-                    ))}
-                  </section>
-                )
-              );
-            })
-          }
+  if (!current) {
+    return (
+      <Card title="Log files" icon={LogFileIcon} className="fill">
+        <Loaded state={list} empty="No log files">
+          {() => null}
         </Loaded>
       </Card>
-
-      {current ? (
-        <Viewer key={current.name} file={current} />
-      ) : (
-        <Card>
-          <Empty>No file selected</Empty>
-        </Card>
-      )}
-    </div>
+    );
+  }
+  return (
+    <Viewer
+      key={current.name}
+      file={current}
+      picker={
+        <>
+          <select
+            aria-label="Kind of log"
+            value={shownKind}
+            onChange={(event) => {
+              setKind(event.target.value as LogKind);
+              setSelected(undefined);
+            }}
+          >
+            {kinds.map((candidate) => (
+              <option key={candidate} value={candidate}>
+                {KIND_LABELS[candidate]}
+              </option>
+            ))}
+          </select>
+          <select className="mono log-picker" aria-label="File" value={current.name} onChange={(event) => setSelected(event.target.value)}>
+            {ofKind.map((file) => (
+              <option key={file.name} value={file.name}>
+                {file.name}
+                {file.current ? ' (current)' : ''}
+              </option>
+            ))}
+          </select>
+        </>
+      }
+      listError={list.error}
+      onRefresh={() => void list.reload()}
+    />
   );
 }
 
@@ -79,8 +82,18 @@ const Line = memo(function Line({ text }: { text: string }) {
   return <div className="log-text">{text || ' '}</div>;
 });
 
+interface ViewerProps {
+  file: LogFile;
+  /** Switches to another file */
+  picker: ReactNode;
+  /** Why the list of files failed to load again; the files known before stay in the picker */
+  listError: string | undefined;
+  /** Reloads the list of files, for files that came since */
+  onRefresh: () => void;
+}
+
 /** The end of a log file, earlier parts on request, a search and the download. */
-function Viewer({ file }: { file: LogFile }) {
+function Viewer({ file, picker, listError, onRefresh }: ViewerProps) {
   const view = useRef<HTMLDivElement>(null);
   /** Where the view goes after new lines: to the end, or as far from the end as it was before earlier lines came in */
   const keep = useRef<'end' | number>('end');
@@ -117,11 +130,19 @@ function Viewer({ file }: { file: LogFile }) {
 
   return (
     <Card
-      title={<span className="mono">{file.name}</span>}
+      title="Log files"
+      icon={LogFileIcon}
+      className="fill"
       actions={
         <>
-          <span className="hint">{formatBytes(loaded?.size ?? file.size)}</span>
-          <Button variant="ghost" icon={RefreshIcon} onClick={() => void chunk.reload()}>
+          <Button
+            variant="ghost"
+            icon={RefreshIcon}
+            onClick={() => {
+              onRefresh();
+              void chunk.reload();
+            }}
+          >
             Refresh
           </Button>
           <ButtonLink variant="ghost" icon={DownloadIcon} href={api.logUrl(file.name)} download>
@@ -130,6 +151,13 @@ function Viewer({ file }: { file: LogFile }) {
         </>
       }
     >
+      {listError && <RetryBanner error={listError} onRetry={onRefresh} />}
+      <div className="row wrap">
+        {picker}
+        <span className="hint">
+          <time dateTime={file.modified}>{formatWhen(file.modified)}</time> · {formatBytes(loaded?.size ?? file.size)}
+        </span>
+      </div>
       <form className="row" role="search" onSubmit={find}>
         <input
           type="search"

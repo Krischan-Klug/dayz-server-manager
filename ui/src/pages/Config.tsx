@@ -8,11 +8,15 @@ import { Files } from './config/Files';
 import { GameSettings } from './config/GameSettings';
 import { Hooks } from './config/Hooks';
 import { Messages } from './config/Messages';
+import { MODULE_SECTIONS } from './config/mods/modules';
 import { Restarts } from './config/Restarts';
 import { Updates } from './config/Updates';
 import './Config.css';
 
-/** How the server runs first, then the content: its files, and the config packages that carry it between instances. */
+/**
+ * How the server runs first, then the content: its files, and the config packages that carry it between
+ * instances; last the mod modules, each only while its mod is in the mod list.
+ */
 const GROUPS: SectionGroup[] = [
   {
     label: 'Server',
@@ -34,6 +38,7 @@ const GROUPS: SectionGroup[] = [
       { id: 'export-import', label: 'Export / Import', icon: TransferIcon, component: ExportImport, permission: 'data' },
     ],
   },
+  { label: 'Mods', sections: MODULE_SECTIONS },
 ];
 
 export function Config() {

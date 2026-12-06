@@ -1,0 +1,56 @@
+/* The chat. */
+
+/* Wide enough for the longest run; never wider than the card. */
+.chat-picker {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* The messages take the height their card has, scrolling inside; a basis of 0 keeps a long chat
+   from making the page taller. Positioned, so absolutely placed content inside is clipped by it
+   (see styles.css). */
+.chat {
+  position: relative;
+  flex: 1 1 0;
+  min-height: var(--pane-min-h);
+  overflow-y: auto;
+  font-family: inherit;
+}
+
+.chat-line {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: 1px 0;
+}
+
+.chat-line time {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-from {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1-5);
+}
+
+.chat-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  /* Time and sender in a line of their own, the text below it over the whole width. */
+  .chat-line {
+    grid-template-columns: auto 1fr;
+    gap: 0 var(--space-2);
+    padding-bottom: var(--space-1);
+  }
+
+  .chat-text {
+    grid-column: 1 / -1;
+  }
+}

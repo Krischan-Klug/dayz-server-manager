@@ -3,8 +3,8 @@ import path from 'node:path';
 import { copyAtomic, isLeftover, writeAtomic } from '../atomic.js';
 import { HttpError } from '../errors.js';
 import { resolveInside, walk } from '../paths.js';
-import { isNativeCode, isRuntimeFile, isWorldFolder, MISSIONS, missionPath, PROFILES } from '../server/layout.js';
-import type { ConfigFile, FileComparison, FileText, PackagePreview } from '../shared/types.js';
+import { isGameData, isNativeCode, isRuntimeFile, isWorldFolder, missionDir, MISSIONS, missionPath, PROFILES, STOCK_MISSIONS } from '../server/layout.js';
+import type { ConfigFile, FileChange, FileComparison, FileText } from '../shared/types.js';
 import { revisionOf } from './store.js';
 
 /** `.map` is the object and trader placement format of mods such as Expansion; the game's own binary `areaflags.map` is far above the size limit */
@@ -69,6 +69,9 @@ const filesIn = (root: string, folder: string) =>
     .map((relative) => `${folder}/${relative}`)
     .filter((relative) => !isHidden(relative));
 
+/** The files below `folder` of `root` that a config package carries: all but what the game itself keeps in profiles/. */
+const packaged = (root: string, folder: string) => filesIn(root, folder).filter((relative) => !isGameData(relative));
+
 const normalize = (relative: string) => path.posix.normalize(relative.replaceAll('\\', '/'));
 
 /**
@@ -108,10 +111,13 @@ export class ConfigFiles {
    */
   private locate(relative: string, change = false): { file: string; folder: string } {
     const { clean, folder } = this.allowed(relative, false);
-    if (change && folder !== PROFILES && fs.existsSync(path.join(this.serverDir, ASIDE))) {
-      throw new HttpError(409, 'The game is being updated, try again in a moment');
-    }
+    if (change && folder !== PROFILES) this.ensureMissionInPlace();
     return { file: resolveWithoutLinks(this.serverDir, clean), folder };
+  }
+
+  /** Refuses while the mission folder is set aside for a game update. */
+  private ensureMissionInPlace(): void {
+    if (fs.existsSync(path.join(this.serverDir, ASIDE))) throw new HttpError(409, 'The game is being updated, try again in a moment');
   }
 
   /** The whole tree: the current mission and profiles/. */
@@ -167,6 +173,17 @@ export class ConfigFiles {
   /** Text of a file in any mission folder or in profiles/, or null. Other missions serve as reference. */
   text(relative: string): string | null {
     return readText(resolveWithoutLinks(this.serverDir, this.allowed(relative, true).clean));
+  }
+
+  /** The names of the files right in a folder of profiles/ or the current mission, sorted; null when there is no such folder. */
+  namesIn(relative: string): string[] | null {
+    const dir = resolveWithoutLinks(this.serverDir, this.allowed(`${relative}/`, false).clean);
+    if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return null;
+    return fs
+      .readdirSync(dir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && !isLeftover(entry.name))
+      .map((entry) => entry.name)
+      .sort();
   }
 
   /** Mission folders below mpmissions/. */
@@ -244,26 +261,51 @@ export class ConfigFiles {
     return missions;
   }
 
-  /** Copies the configuration into `target`, laid out like the server folder: the current mission and profiles/, without runtime data. */
+  /**
+   * Copies what a config package carries into `target`, laid out like the server folder: the
+   * current mission and profiles/. Refused while the mission is set aside for a game update: the
+   * package would lack it, and importing it would remove every file of the mission.
+   */
   copyInto(target: string): void {
-    for (const relative of [this.missionRoot(), PROFILES].flatMap((folder) => filesIn(this.serverDir, folder))) {
+    this.ensureMissionInPlace();
+    for (const relative of [this.missionRoot(), PROFILES].flatMap((folder) => packaged(this.serverDir, folder))) {
       copyAtomic(path.join(this.serverDir, relative), path.join(target, relative));
     }
   }
 
-  /** What `restore(source, mission)` would change. profiles/ files are only ever added or changed. */
-  diff(source: string, mission: string): Pick<PackagePreview, 'files' | 'profiles'> {
-    const changes = (folder: string) => {
-      const current = new Set(filesIn(this.serverDir, folder));
-      const next = filesIn(source, folder);
-      return {
-        added: next.filter((file) => !current.has(file)),
-        changed: next.filter((file) => current.has(file) && !sameContent(path.join(source, file), path.join(this.serverDir, file))),
-        removed: [...current].filter((file) => !next.includes(file)),
+  /**
+   * What taking over all of `source`, a configuration laid out like the server folder, would
+   * change, sorted by path. The folder of `mission` would become the source's, so files there are
+   * added, changed and removed. profiles/ files are only added or changed: the others are what the
+   * server's mods and admins created.
+   */
+  diff(source: string, mission: string): FileChange[] {
+    const changes = (folder: string, removes: boolean): FileChange[] => {
+      const current = new Set(packaged(this.serverDir, folder));
+      const next = new Set(packaged(source, folder));
+      const kindOf = (file: string): FileChange['kind'] | null => {
+        if (!current.has(file)) return 'added';
+        if (!next.has(file)) return removes ? 'removed' : null;
+        return sameContent(path.join(source, file), path.join(this.serverDir, file)) ? null : 'changed';
       };
+      return [...new Set([...current, ...next])].sort().flatMap((file) => {
+        const kind = kindOf(file);
+        return kind ? [{ path: file, kind }] : [];
+      });
     };
-    const { added, changed } = changes(PROFILES);
-    return { files: changes(this.missionRoot(mission)), profiles: { added, changed } };
+    return [...changes(this.missionRoot(mission), true), ...changes(PROFILES, false)];
+  }
+
+  /**
+   * The top-level names of a mission folder that are the game's own, as the installed stock
+   * missions other than `mission` have them. What else a mission holds came with mods or by hand.
+   */
+  gameFiles(mission: string): string[] {
+    const names = STOCK_MISSIONS.filter((stock) => stock !== mission).flatMap((stock) => {
+      const dir = missionDir(this.serverDir, stock);
+      return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+    });
+    return [...new Set(names)].filter((name) => !isWorldFolder(name)).sort();
   }
 
   /** The current and the `source` version of a text file that both have, for a side-by-side view. */
@@ -278,21 +320,20 @@ export class ConfigFiles {
   }
 
   /**
-   * Takes over a configuration laid out like the server folder. The folder of `mission` becomes
-   * equal to the source's; its runtime data stays untouched. Of the source's profiles/ files,
-   * those listed are written onto the server; other profiles/ files stay, since the server's mods
-   * and admins created them.
+   * Takes over the named files of `source`, a configuration laid out like the server folder: the
+   * ones it has are written onto the server, and files of the folder of `mission` that it does
+   * not have are removed. Nothing in profiles/ is ever removed, and whatever is not named stays as
+   * it is, runtime data too.
    */
-  restore(source: string, mission: string, profiles: string[]): void {
-    const available = new Set(filesIn(source, PROFILES));
-    const missing = profiles.find((relative) => !available.has(relative));
-    if (missing) throw new HttpError(400, `${missing}: not in the package`);
+  restore(source: string, mission: string, paths: string[]): void {
     const folder = this.missionRoot(mission);
-    const next = new Set(filesIn(source, folder));
+    const carried = new Set([folder, PROFILES].flatMap((area) => packaged(source, area)));
+    const obsolete = paths.filter((file) => !carried.has(file));
+    const foreign = obsolete.find((file) => normalize(file) !== file || !file.startsWith(`${folder}/`) || isHidden(file));
+    if (foreign) throw new HttpError(400, `${foreign}: neither in the package nor a file of its mission folder`);
     const root = resolveWithoutLinks(this.serverDir, folder);
-    const obsolete = filesIn(this.serverDir, folder).filter((relative) => !next.has(relative));
     // The new files first, each in one step; only then go the files the package does not have.
-    for (const relative of [...next, ...profiles]) copyAtomic(path.join(source, relative), resolveWithoutLinks(this.serverDir, relative));
-    for (const relative of obsolete) removeFile(root, resolveWithoutLinks(this.serverDir, relative));
+    for (const file of paths.filter((candidate) => carried.has(candidate))) copyAtomic(path.join(source, file), resolveWithoutLinks(this.serverDir, file));
+    for (const file of obsolete) removeFile(root, resolveWithoutLinks(this.serverDir, file));
   }
 }

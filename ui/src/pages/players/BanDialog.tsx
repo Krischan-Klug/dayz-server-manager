@@ -26,7 +26,7 @@ export function BanDialog({ player, onClose, onBanned }: BanDialogProps) {
   const [id, setId] = useState('');
   const [minutes, setMinutes] = useState(DURATIONS[1]!.minutes);
   const [reason, setReason] = useState('');
-  const { run, pending } = useAction();
+  const { run, pending, error } = useAction({ inline: true });
   const target = player?.guid ?? id.trim();
   const valid = STEAM64.test(target) || BE_GUID.test(target.toLowerCase());
 
@@ -44,6 +44,7 @@ export function BanDialog({ player, onClose, onBanned }: BanDialogProps) {
       danger
       valid={valid}
       pending={pending}
+      error={error}
       onSubmit={() => void submit()}
       onClose={onClose}
     >

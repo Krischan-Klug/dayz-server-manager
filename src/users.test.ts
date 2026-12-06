@@ -1,13 +1,12 @@
 import fs from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { tempFile } from './testing.js';
+import { CHEAP_PASSWORDS, tempFile } from './testing.js';
 import { UserStore } from './users.js';
-
 
 /** A store with an owner `boss`. */
 async function withOwner(envPassword = '') {
   const file = tempFile('users.json');
-  const users = new UserStore(file, envPassword);
+  const users = new UserStore(file, envPassword, CHEAP_PASSWORDS);
   await users.create({ name: 'boss', role: 'owner', password: 'owner-pass-1' });
   return { file, users };
 }
@@ -94,6 +93,10 @@ describe('UserStore', () => {
       expect(seen).not.toContain(session);
       seen.push(session);
     };
+    // A request that changes nothing keeps the sessions.
+    await users.update('mia', {}, 'boss');
+    await users.update('mia', { role: 'moderator' }, 'boss');
+    expect(users.find('mia')!.session).toBe(seen[0]);
     await users.update('mia', { role: 'admin' }, 'boss');
     expect(users.find('mia')?.role).toBe('admin');
     changed();

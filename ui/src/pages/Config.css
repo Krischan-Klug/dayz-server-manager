@@ -81,34 +81,65 @@ fieldset.checks.hook-event-list {
   --tone: var(--ok);
 }
 
-.diff .changed {
-  --tone: var(--warn);
-}
-
 .diff .removed {
   --tone: var(--danger);
 }
 
-/* Row actions inside lists stay as low as the text. */
-.diff .button,
-.profile-folder .button {
-  height: var(--row-button-h);
-  padding: 0 var(--space-2);
-}
-
-/* The files of a folder, their checkboxes under the folder's label. */
-.profile-folder ul {
+/* The changed files of a package by origin: a line per group that opens to its files. */
+.change-groups {
   display: flex;
   flex-direction: column;
-  gap: var(--space-0);
-  padding-left: var(--space-5);
+  align-self: stretch;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
 }
 
-.profile-folder li {
+.change-groups details + details {
+  border-top: 1px solid var(--line);
+}
+
+.change-groups summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  font-weight: 400;
+}
+
+/* The mark that shows whether the group is open: the line is a flex row, which has no marker of its own. */
+.change-groups summary::before {
+  width: 1em;
+  color: var(--muted);
+  content: '▸';
+}
+
+.change-groups details[open] > summary::before {
+  content: '▾';
+}
+
+.change-groups summary:hover {
+  background: var(--panel-raised);
+}
+
+.change-groups ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0);
+  padding: 0 var(--space-3) var(--space-2) calc(var(--space-3) + 1em + var(--space-2));
+}
+
+.change-groups li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Row actions inside the list stay as low as the text. */
+.change-groups .button {
+  height: var(--row-button-h);
+  padding: 0 var(--space-2);
 }
 
 .tree-children {
@@ -159,6 +190,65 @@ fieldset.checks.hook-event-list {
 .strip select,
 .strip .button:not(.ghost) {
   background: var(--panel);
+}
+
+/* Files: a list of files on the left and the open one on the right, both as tall as the page. */
+.files {
+  display: grid;
+  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+/* The list and the editor take the height their cards have, their content scrolling inside. A
+   basis of 0 keeps a long list from making the page taller. Positioned, so absolutely placed
+   content inside is clipped by the list (see styles.css). */
+.file-list {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--space-0);
+  min-height: 200px;
+  overflow-y: auto;
+}
+
+.files .editor {
+  flex: 1 1 0;
+  height: auto;
+  min-height: var(--pane-min-h);
+}
+
+.file {
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  font-family: var(--mono);
+  font-size: var(--fs-small);
+  color: var(--text);
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-small);
+  cursor: pointer;
+}
+
+.file:hover,
+.file.on {
+  background: var(--panel-raised);
+}
+
+/* One column: the list goes above the open file, which takes the rest of the height. */
+@media (max-width: 1100px) {
+  .files {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .file-list {
+    flex: none;
+    min-height: 0;
+    max-height: 40vh;
+  }
 }
 
 @media (max-width: 600px) {

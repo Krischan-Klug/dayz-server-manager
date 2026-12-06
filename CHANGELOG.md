@@ -20,9 +20,13 @@ The first release. Everything before it was pre-release development (0.1.0).
 - Mods and config: Workshop mods in load order, collections, Workshop search and required mods;
   an editor for the mission and `profiles/` files that never overwrites a change made elsewhere;
   economy files per mod, missing vanilla items; a read-only config check.
-- Players: online list, known players, kick, ban (BattlEye), whitelist and priority queue; welcome,
-  recurring and direct in-game messages. Every action that stops the server names the players
-  online first.
+- Mod modules: features for particular mods, shown only while the mod is in the mod list and tagged
+  with its title: Expansion's chat settings, Community Online Tools' admins and roles, and the
+  settings of BaseBuildingPlus. A save changes only the values it names in the mod's own file and
+  restarts a running server.
+- Players: online list, chat from the admin log, known players, kick, ban (BattlEye), whitelist and
+  priority queue; welcome, recurring and direct in-game messages. Every action that stops the
+  server names the players online first.
 - Data: world backups and restores by part, with uploads and downloads; wipes; config packages to
   move a tested setup from a test to a live instance, with a diff preview. Failed backups,
   restores, wipes and imports are events (`backup-failed`, `operation-failed`) that hooks can send.

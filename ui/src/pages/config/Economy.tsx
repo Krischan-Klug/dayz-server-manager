@@ -1,10 +1,10 @@
-import type { EconomyMod } from '../../../../src/shared/types';
+import type { EconomyMod, EconomyOverview } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useLoad } from '../../async';
-import { Badge, Card, Empty, Field, LoadingCard, RetryBanner } from '../../components';
+import { Badge, Card, Empty, Field, Loaded } from '../../components';
 import { ChestIcon } from '../../icons';
 import { replaceRouteQuery, useRouteQuery } from '../../navigation';
-import { AddFilesButton, FileTable, isReplaced, type Reload } from './economy/FileTable';
+import { AddFilesButton, FileTable, isReplaced, type Changed } from './economy/FileTable';
 import { MiscCard } from './economy/MiscCard';
 
 /** The name filter lives in the route query, so it is still set after opening a file and going back. */
@@ -25,10 +25,20 @@ const attentionOf = (mod: EconomyMod) => mod.shipped.filter((file) => !isReplace
  * for the files of no mod and the folders that are not sorted yet.
  */
 export function Economy() {
-  const { data, error, reload } = useLoad(api.economy);
-  const [name, setName] = useNameFilter();
+  const economy = useLoad(api.economy);
+  const { setData, reload } = economy;
+  // Most changes answer with the new overview; one that does not is followed by a reload.
+  const changed: Changed = (overview) => (overview ? setData(overview) : void reload());
 
-  if (!data) return <LoadingCard error={error} onRetry={() => void reload()} />;
+  return (
+    <div className="stack">
+      <Loaded state={economy}>{(data) => <EconomyFiles data={data} onChanged={changed} />}</Loaded>
+    </div>
+  );
+}
+
+function EconomyFiles({ data, onChanged }: { data: EconomyOverview; onChanged: Changed }) {
+  const [name, setName] = useNameFilter();
   const filter = name.trim().toLowerCase();
   const matches = (file: string) => file.toLowerCase().includes(filter);
   const withFiles = data.mods.filter((mod) => mod.files.length > 0 || mod.shipped.length > 0);
@@ -38,27 +48,26 @@ export function Economy() {
     .filter((mod) => mod.files.length > 0 || mod.shipped.length > 0);
 
   return (
-    <div className="stack">
-      {error && <RetryBanner error={error} onRetry={() => void reload()} />}
+    <>
       <Field label="Filter files" width="m">
         <input type="search" placeholder="File name" value={name} onChange={(event) => setName(event.target.value)} />
       </Field>
       {shown.map((mod) => (
-        <ModCard key={mod.id} mod={mod} attention={attentionOf(withFiles.find((candidate) => candidate.id === mod.id)!)} onChanged={reload} />
+        <ModCard key={mod.id} mod={mod} attention={attentionOf(withFiles.find((candidate) => candidate.id === mod.id)!)} onChanged={onChanged} />
       ))}
       {filter && withFiles.length > 0 && shown.length === 0 && (
         <Card>
           <Empty>No mod has a matching file</Empty>
         </Card>
       )}
-      <MiscCard misc={data.misc} unsorted={data.unsorted} vanilla={data.vanilla} mods={data.mods} matches={matches} onChanged={reload} />
+      <MiscCard misc={data.misc} unsorted={data.unsorted} vanilla={data.vanilla} mods={data.mods} matches={matches} onChanged={onChanged} />
       {!filter && without.length > 0 && <p className="hint">No economy files: {without.map((mod) => mod.title).join(', ')}</p>}
-    </div>
+    </>
   );
 }
 
 /** A mod's files and what its download ships, with the count of what needs attention in the header. */
-function ModCard({ mod, attention, onChanged }: { mod: EconomyMod; attention: number; onChanged: Reload }) {
+function ModCard({ mod, attention, onChanged }: { mod: EconomyMod; attention: number; onChanged: Changed }) {
   return (
     <Card
       title={

@@ -187,7 +187,7 @@ function AddUser({ onClose, onSaved }: DialogProps) {
   const [name, setName] = useState('');
   const [role, setRole] = useState<Role>('moderator');
   const [password, setPassword] = useState('');
-  const { run, pending } = useAction();
+  const { run, pending, error } = useAction({ inline: true });
   const key = name.trim().toLowerCase();
 
   const submit = async () => {
@@ -200,6 +200,7 @@ function AddUser({ onClose, onSaved }: DialogProps) {
       action="Add user"
       valid={USER_NAME.test(key) && password.length >= MIN_PASSWORD_LENGTH}
       pending={pending}
+      error={error}
       onSubmit={() => void submit()}
       onClose={onClose}
     >
@@ -214,7 +215,7 @@ function AddUser({ onClose, onSaved }: DialogProps) {
 
 function ResetPassword({ user, onClose, onSaved }: DialogProps & { user: User }) {
   const [password, setPassword] = useState('');
-  const { run, pending } = useAction();
+  const { run, pending, error } = useAction({ inline: true });
 
   const submit = async () => {
     if (await run(() => api.updateUser(user.name, { password }).then(onSaved), `Password of ${user.name} reset`)) onClose();
@@ -226,6 +227,7 @@ function ResetPassword({ user, onClose, onSaved }: DialogProps & { user: User })
       action="Reset password"
       valid={password.length >= MIN_PASSWORD_LENGTH}
       pending={pending}
+      error={error}
       onSubmit={() => void submit()}
       onClose={onClose}
     >
@@ -237,7 +239,7 @@ function ResetPassword({ user, onClose, onSaved }: DialogProps & { user: User })
 /** Another role for a user; saved only with the button, so moving through the select changes nothing yet. */
 function ChangeRole({ user, onClose, onSaved }: DialogProps & { user: User }) {
   const [role, setRole] = useState(user.role);
-  const { run, pending } = useAction();
+  const { run, pending, error } = useAction({ inline: true });
 
   const submit = async () => {
     if (await run(() => api.updateUser(user.name, { role }).then(onSaved), `${user.name} is now ${withArticle(role)}`)) onClose();
@@ -250,6 +252,7 @@ function ChangeRole({ user, onClose, onSaved }: DialogProps & { user: User }) {
       action="Change role"
       valid={role !== user.role}
       pending={pending}
+      error={error}
       onSubmit={() => void submit()}
       onClose={onClose}
     >

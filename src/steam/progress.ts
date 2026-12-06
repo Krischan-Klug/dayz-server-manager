@@ -3,7 +3,7 @@ import type { Progress } from '../shared/types.js';
 type Bytes = NonNullable<Progress['bytes']>;
 
 /** What one line of SteamCMD's output says about where it is. */
-export type SteamStep =
+type SteamStep =
   /** SteamCMD replaces itself with a newer version, before it does anything else */
   | { kind: 'self-update'; percent?: number; bytes?: Bytes }
   | { kind: 'login' }
@@ -60,7 +60,7 @@ function gameStep(phase: string): string {
 }
 
 /** A mod of a run, with the name its step shows. */
-export interface StepMod {
+interface StepMod {
   id: string;
   title: string;
 }

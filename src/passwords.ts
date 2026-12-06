@@ -1,23 +1,36 @@
 import { randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from 'node:crypto';
 
+/** scrypt's cost: memory and time grow with `N · r`, time with `p` too. */
+export interface ScryptCost {
+  N: number;
+  r: number;
+  p: number;
+}
+
 /**
- * scrypt with 32 MiB of memory per hash (N = 2^15, r = 8, p = 3), one of OWASP's recommended
- * settings. Kept small in memory on purpose: hashes run in parallel on Node's thread pool, beside
- * the game on the same machine. `maxmem` must exceed 128 · N · r.
+ * The cost of new hashes: 32 MiB of memory per hash (N = 2^15, r = 8, p = 3), one of OWASP's
+ * recommended settings. Kept small in memory on purpose: hashes run in parallel on Node's thread
+ * pool, beside the game on the same machine.
  */
-const SCRYPT = { N: 2 ** 15, r: 8, p: 3, maxmem: 64 * 1024 ** 2 } as const;
+export const PASSWORD_COST: ScryptCost = { N: 2 ** 15, r: 8, p: 3 };
 const KEY_LENGTH = 32;
 /** The largest cost a stored hash may ask for, so a planted hash cannot exhaust the memory */
 const MAX_COST = 2 ** 17;
 
-const derive = (password: string, salt: Buffer, length: number, options: ScryptOptions) =>
-  new Promise<Buffer>((resolve, reject) => scrypt(password, salt, length, options, (error, key) => (error ? reject(error) : resolve(key))));
+/** `maxmem` must exceed 128 · N · r. */
+const derive = (password: string, salt: Buffer, length: number, { N, r, p }: ScryptCost) =>
+  new Promise<Buffer>((resolve, reject) =>
+    scrypt(password, salt, length, { N, r, p, maxmem: 256 * N * r } satisfies ScryptOptions, (error, key) => (error ? reject(error) : resolve(key))),
+  );
 
-/** A salted scrypt hash of a user's password with its parameters: `scrypt$<N>$<r>$<p>$<salt hex>$<key hex>`. */
-export async function hashPassword(password: string): Promise<string> {
+/**
+ * A salted scrypt hash of a user's password with its parameters: `scrypt$<N>$<r>$<p>$<salt hex>$<key hex>`.
+ * Only tests pass a lower `cost`.
+ */
+export async function hashPassword(password: string, cost = PASSWORD_COST): Promise<string> {
   const salt = randomBytes(16);
-  const key = await derive(password, salt, KEY_LENGTH, SCRYPT);
-  return ['scrypt', SCRYPT.N, SCRYPT.r, SCRYPT.p, salt.toString('hex'), key.toString('hex')].join('$');
+  const key = await derive(password, salt, KEY_LENGTH, cost);
+  return ['scrypt', cost.N, cost.r, cost.p, salt.toString('hex'), key.toString('hex')].join('$');
 }
 
 /** Whether `candidate` matches the hash, with the parameters the hash was made with. */
@@ -29,6 +42,6 @@ export async function verifyPassword(candidate: string, hash: string): Promise<b
     return false;
   }
   const expected = Buffer.from(key, 'hex');
-  const derived = await derive(candidate, Buffer.from(salt, 'hex'), expected.length, { N, r, p, maxmem: 256 * N * r });
+  const derived = await derive(candidate, Buffer.from(salt, 'hex'), expected.length, { N, r, p });
   return timingSafeEqual(derived, expected);
 }

@@ -5,15 +5,20 @@ import { ConfigChangedError, saveConfig } from './session';
 
 const config = (instance: string) => ({ revisions: { instance, content: 'c1' } }) as ConfigState;
 
-/** A held config that every answer replaces at once, as the provider does. */
-function saving(initial: ConfigState | undefined) {
+const stale = () => new ApiError(409, 'Changed', { error: 'Changed', stale: true });
+
+/** A held config that every answer replaces at once, as the provider does; a reload brings `onServer`. */
+function saving(initial: ConfigState | undefined, onServer = config('elsewhere')) {
   let held = initial;
   return {
     latest: () => held,
     apply: vi.fn((next: ConfigState) => {
       held = next;
     }),
-    reload: vi.fn(async () => {}),
+    reload: vi.fn(async () => {
+      held = onServer;
+      return onServer;
+    }),
   };
 }
 
@@ -39,11 +44,33 @@ describe('saveConfig', () => {
   it('reloads and fails with ConfigChangedError when the save is refused as outdated', async () => {
     const options = saving(config('i1'));
     const send = vi.fn(async () => {
-      throw new ApiError(409, 'Changed', { error: 'Changed', stale: true });
+      throw stale();
     });
     await expect(saveConfig(options, send)).rejects.toBeInstanceOf(ConfigChangedError);
+    expect(send).toHaveBeenCalledOnce();
     expect(options.reload).toHaveBeenCalledOnce();
     expect(options.apply).not.toHaveBeenCalled();
+  });
+
+  it('with retry builds the refused save once more on the reloaded config', async () => {
+    const options = saving(config('i1'), config('i2'));
+    const send = vi.fn(async (held: ConfigState) => {
+      if (held.revisions.instance === 'i1') throw stale();
+      return config(`${held.revisions.instance}+`);
+    });
+    await saveConfig(options, send, { retry: true });
+    expect(send).toHaveBeenLastCalledWith(config('i2'));
+    expect(options.latest()).toEqual(config('i2+'));
+  });
+
+  it('with retry fails when the second save is refused too', async () => {
+    const options = saving(config('i1'));
+    const send = vi.fn(async () => {
+      throw stale();
+    });
+    await expect(saveConfig(options, send, { retry: true })).rejects.toThrow('keeps changing');
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(options.reload).toHaveBeenCalledTimes(2);
   });
 
   it('passes other failures on without reloading', async () => {
