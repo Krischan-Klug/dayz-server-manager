@@ -9,9 +9,9 @@ const DETAILS_URL = `${API}/ISteamRemoteStorage/GetPublishedFileDetails/v1/`;
 const COLLECTION_URL = `${API}/ISteamRemoteStorage/GetCollectionDetails/v1/`;
 const QUERY_URL = `${API}/IPublishedFileService/QueryFiles/v1/`;
 const GET_DETAILS_URL = `${API}/IPublishedFileService/GetDetails/v1/`;
-// EPublishedFileQueryType
-const RANKED_BY_TEXT_SEARCH = 11;
-const RANKED_BY_SUBSCRIPTIONS = 12;
+// EPublishedFileQueryType: 9 is RankedByTotalUniqueSubscriptions, 12 is RankedByTextSearch
+const RANKED_BY_TEXT_SEARCH = 12;
+const RANKED_BY_SUBSCRIPTIONS = 9;
 
 /** What Steam reports about one Workshop item. */
 interface WorkshopDetails {
