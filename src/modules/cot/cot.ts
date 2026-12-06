@@ -15,7 +15,7 @@ import { MODULES } from '../../shared/modules.js';
 import { STEAM64 } from '../../shared/players.js';
 import type { CotAdmin, CotAdminInput, CotAdmins } from '../../shared/types.js';
 import { parseObject, withChanges } from '../jsonedit.js';
-import { changeModFiles, ensureActive } from '../module.js';
+import { changeModFiles, ensureActive, type ModuleDefinition } from '../module.js';
 
 const PLAYERS = 'profiles/PermissionsFramework/Players';
 const ROLES = 'profiles/PermissionsFramework/Roles';
@@ -94,7 +94,7 @@ function list(files: ConfigFiles, known: KnownPlayers): CotAdmins {
 }
 
 /** The admins of COT: list, add, change roles, remove. */
-export function cotRoutes(app: FastifyInstance, services: Services): void {
+function cotRoutes(app: FastifyInstance, services: Services): void {
   const { files, events, players } = services;
   const answer = () => list(files, players.known);
   /** A player in the history: the name when known, else the ID */
@@ -157,3 +157,5 @@ export function cotRoutes(app: FastifyInstance, services: Services): void {
     return setRoles(reply, id, [], `${who(id)} has no role anymore`);
   });
 }
+
+export const COT_MODULE: ModuleDefinition = { routes: cotRoutes };

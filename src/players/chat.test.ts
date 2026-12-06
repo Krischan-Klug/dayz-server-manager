@@ -5,8 +5,12 @@ import { describe, expect, it } from 'vitest';
 import { LogFiles } from '../logfiles.js';
 import type { ModuleId } from '../shared/modules.js';
 import type { ChatMessage } from '../shared/types.js';
+import { expansionChat } from '../modules/expansion/chat.js';
 import { tempDir } from '../testing.js';
-import { CHAT_LIMIT, ChatLogs, ChatParser } from './chat.js';
+import { CHAT_LIMIT, ChatLogs, ChatParser, type ModuleChat } from './chat.js';
+
+/** The chat formats of these modules */
+const formatsOf = (modules: ModuleId[]): ModuleChat[] => (modules.includes('expansion') ? [{ module: 'expansion', read: expansionChat }] : []);
 
 const ID = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcde=';
 const HEADER = ['', '', '*'.repeat(48), 'AdminLog started on 2026-12-05 at 23:59:58'];
@@ -14,7 +18,7 @@ const HEADER = ['', '', '*'.repeat(48), 'AdminLog started on 2026-12-05 at 23:59
 /** The messages of these lines, read with these modules active. */
 function parse(lines: string[], modules: ModuleId[] = ['expansion']): ChatMessage[] {
   const messages: ChatMessage[] = [];
-  const parser = new ChatParser(modules, (message) => messages.push(message));
+  const parser = new ChatParser(formatsOf(modules), (message) => messages.push(message));
   lines.forEach((line) => parser.line(line));
   parser.flush();
   return messages;
@@ -68,7 +72,7 @@ describe('ChatLogs', () => {
     const profiles = path.join(serverDir, 'profiles');
     fs.mkdirSync(profiles);
     let modules: ModuleId[] = ['expansion'];
-    const chat = new ChatLogs(new LogFiles(serverDir, () => new Date(Date.now() - 60_000).toISOString()), () => modules);
+    const chat = new ChatLogs(new LogFiles(serverDir, () => new Date(Date.now() - 60_000).toISOString()), () => formatsOf(modules));
     const file = (name: string) => path.join(profiles, name);
     return { chat, file, setModules: (ids: ModuleId[]) => (modules = ids) };
   }

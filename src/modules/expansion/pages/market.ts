@@ -137,11 +137,8 @@ export const MARKET_PAGES: ExpansionPage[] = [
       SZVehicleParkingFineUseKey: { label: 'Paying needs the key', help: 'Only someone with the vehicle’s key can pay the fine.' },
 
       CurrencyIcon: { label: 'Currency icon', help: 'Image path of the icon shown next to prices.' },
-      NetworkCategories: {
-        label: 'Categories',
-        readOnly: true,
-        help: 'Expansion fills this from the market category files at each start and saves it empty.',
-      },
+      // Expansion fills this from the market category files at each start and saves it empty.
+      NetworkCategories: { label: 'Categories', hidden: true },
       'NetworkCategories[].DisplayName': { label: 'Name' },
       'NetworkCategories[].Icon': { label: 'Icon' },
       'NetworkCategories[].Color': { label: 'Colour' },

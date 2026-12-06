@@ -46,7 +46,7 @@ describe('Expansion pages from the catalogue', () => {
 
   it('declare every file of the catalogue whole, each value typed once', () => {
     const declaration = expansionPages(catalog.files.map((file) => ({ id: name(file.path), title: name(file.path), file: name(file.path) })));
-    expect(() => modSettings('expansion', declaration)).not.toThrow();
+    expect(() => modSettings(declaration)).not.toThrow();
     const fields = declaration.pages.flatMap((page) => page.sections.flatMap((section) => section.fields));
     const all = (list: ModField[]): ModField[] => list.flatMap((field) => [field, ...(field.kind === 'object' ? all(field.fields) : field.kind === 'table' ? field.columns : [])]);
     const kinds = new Set(all(fields).map((field) => field.kind));
@@ -65,13 +65,13 @@ describe('Expansion pages from the catalogue', () => {
     // Pages of files the mod has not written yet stay, to say so; these two show their sections.
     const shown = settings.pages.filter((page) => page.sections.length > 0).map((page) => [page.title, page.sections.map((section) => section.title)]);
     expect(shown).toEqual([
-      ['Chat & notifications', ['Channels', 'Colours', 'File']],
-      ['Logs', ['Players', 'File']],
+      ['Chat & notifications', ['Channels', 'Colours']],
+      ['Logs', ['Players']],
     ]);
     const leaves = settingLeaves(settings.pages);
     expect(leaves.filter((leaf) => leaf.file === 'ChatSettings.json' && leaf.field.undescribed)).toEqual([]);
     expect(leaves.find((leaf) => leaf.path.join('.') === 'ChatColors.DirectChatColor')!.field).toMatchObject({ label: 'Direct chat', kind: 'color', format: 'rgba' });
     expect(leaves.find((leaf) => leaf.file === 'LogsSettings.json' && leaf.path[0] === 'Chat')!.field).toMatchObject({ label: 'Write chat to the admin log', kind: 'switch' });
-    expect(leaves.find((leaf) => leaf.path[0] === 'm_Version' && leaf.file === 'ChatSettings.json')!.field).toMatchObject({ readOnly: true });
+    expect(leaves.some((leaf) => leaf.path[0] === 'm_Version')).toBe(false);
   });
 });

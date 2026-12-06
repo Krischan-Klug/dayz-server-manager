@@ -7,7 +7,7 @@ import { ConfigFiles } from '../config/files.js';
 import { conditionHolds, settingLeaves, valueAt } from '../shared/modSettings.js';
 import type { ModField, ModSettings } from '../shared/types.js';
 import { testFolder } from '../testing.js';
-import { BBP_SETTINGS } from './bbp/bbp.js';
+import { BBP_MODULE } from './bbp/bbp.js';
 import { modSettings, plannedChanges, readSettings } from './settings.js';
 
 const { at, put } = testFolder();
@@ -42,7 +42,9 @@ const GENERAL = [
   '}',
 ].join('\n');
 
-const SETTINGS = modSettings('expansion', {
+const BBP_SETTINGS = BBP_MODULE.settings!;
+
+const SETTINGS = modSettings({
   files: { general: { path: 'expansion/settings/General.json', mission: true }, other: { path: 'profiles/Mod/Other.json' } },
   pages: [
     {
@@ -63,7 +65,7 @@ const SETTINGS = modSettings('expansion', {
             { path: ['Spots'], label: 'Spots', kind: 'table', columns: [{ path: ['Name'], label: 'Name', kind: 'text' }, { path: ['Weight'], label: 'Weight', kind: 'number', min: 0 }] },
             { path: ['Missing'], label: 'Missing', kind: 'switch' },
             { path: ['Flags'], label: 'Flags', kind: 'switch' },
-            { path: ['m_Version'], label: 'Version', kind: 'number', readOnly: true },
+            { path: ['m_Version'], label: 'Version', kind: 'number', hidden: true },
           ],
         },
       ],
@@ -179,7 +181,7 @@ describe('mod settings', () => {
     expect(save('general', ['Spots'], [{ Name: 'B' }])).toThrow(refused(400, 'Row 1: Weight is missing'));
     expect(save('general', ['Later'], 'five')).toThrow(refused(400, 'A number'));
     expect(save('general', ['Odd'], { a: 1 })).toThrow(refused(400, 'same type'));
-    expect(save('general', ['m_Version'], 4)).toThrow(refused(400, 'set by the mod'));
+    expect(save('general', ['m_Version'], 4)).toThrow(refused(400, 'Unknown setting'));
     expect(save('general', ['Flags'], {})).toThrow(refused(400, 'Unknown setting'));
     expect(save('general', ['Missing'], 1)).toThrow(refused(400, 'Unknown setting'));
     expect(save('other', ['Level'], 1.5)).toThrow(refused(400, 'A whole number'));
@@ -201,9 +203,9 @@ describe('mod settings', () => {
   it('refuses declarations a save could not name for sure', () => {
     const page = (fields: ModField[]) => ({ id: 'p', title: 'P', sections: [{ title: 'S', file: 'f', fields }] });
     const files = { f: { path: 'profiles/f.json' } };
-    expect(() => modSettings('bbp', { files, pages: [page([{ path: ['A'], label: 'A', kind: 'json' }, { path: ['A', 'B'], label: 'B', kind: 'switch' }])] })).toThrow('declared twice');
-    expect(() => modSettings('bbp', { files, pages: [page([{ file: 'g', path: ['A'], label: 'A', kind: 'json' }])] })).toThrow('no known file');
-    expect(() => modSettings('bbp', { files, pages: [page([]), page([])] })).toThrow('same id');
+    expect(() => modSettings({ files, pages: [page([{ path: ['A'], label: 'A', kind: 'json' }, { path: ['A', 'B'], label: 'B', kind: 'switch' }])] })).toThrow('declared twice');
+    expect(() => modSettings({ files, pages: [page([{ file: 'g', path: ['A'], label: 'A', kind: 'json' }])] })).toThrow('no known file');
+    expect(() => modSettings({ files, pages: [page([]), page([])] })).toThrow('same id');
   });
 });
 

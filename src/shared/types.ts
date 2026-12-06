@@ -790,8 +790,8 @@ interface ModFieldBase {
   label: string;
   help?: string;
   when?: ModCondition;
-  /** Shown, never changed: a value only the mod sets, such as the version of its file */
-  readOnly?: boolean;
+  /** Never shown or changed: a value only the mod sets, such as the version of its file. Declared, so it is not "not described" */
+  hidden?: boolean;
   /** Set by the manager for a value of the file its declaration does not describe (or holds in another form), typed by the value */
   undescribed?: boolean;
 }

@@ -9,7 +9,7 @@ import { useStatusOf } from './status';
 
 const NO_MODULES: ModuleId[] = [];
 
-interface Section {
+export interface Section {
   id: string;
   label: string;
   /** In front of the label in the navigation */

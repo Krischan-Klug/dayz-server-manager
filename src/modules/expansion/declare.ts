@@ -57,7 +57,7 @@ export interface FieldOverride {
   min?: number;
   max?: number;
   step?: number;
-  readOnly?: boolean;
+  hidden?: boolean;
   when?: { path: string; equals: (string | number | boolean)[]; reason: string };
   /** A number or enum as a select with these choices (also: readable labels for an enum's values) */
   options?: { value: ModScalar; label: string }[];
@@ -92,7 +92,7 @@ function typed(file: CatalogFile, field: CatalogField, parent: string, overrides
   const base = {
     path: keysOf(key) as ModPath,
     label: labelOf(key),
-    ...(field.path === 'm_Version' ? { readOnly: true, help: 'Expansion sets it when it updates the file.' } : {}),
+    ...(field.path === 'm_Version' ? { hidden: true } : {}),
     ...rest,
     ...(when ? { when: conditionOf(when, fileId) } : {}),
   };

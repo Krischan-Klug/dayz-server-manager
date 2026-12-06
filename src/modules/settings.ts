@@ -18,11 +18,6 @@ import { describe, present, problemOf, uncovered } from './fields.js';
 import { parseJson, withChanges } from './jsonedit.js';
 import { changeModFiles, ensureActive } from './module.js';
 
-/** The settings a module declares, at `/api/modules/<module>/settings`. */
-export interface ModuleSettings extends ModSettingsDeclaration {
-  module: ModuleId;
-}
-
 /** The file a field of a section is in. */
 const fileOfField = (field: ModField, section: ModSettingsSection) => field.file ?? section.file;
 
@@ -36,9 +31,9 @@ const ownerOf = (pages: ModSettingsPage[], file: string) => pages.find((page) =>
  * Declares a module's settings. Refuses what a save could not name for sure: a field without a known
  * file, a value declared twice or inside another, pages with the same id, a file two pages show whole.
  */
-export function modSettings(module: ModuleId, declaration: ModSettingsDeclaration): ModuleSettings {
+export function modSettings(declaration: ModSettingsDeclaration): ModSettingsDeclaration {
   const fail = (problem: string) => {
-    throw new Error(`${module} settings: ${problem}`);
+    throw new Error(`Mod settings: ${problem}`);
   };
   const { files, pages } = declaration;
   const ids = pages.map((page) => page.id);
@@ -57,11 +52,11 @@ export function modSettings(module: ModuleId, declaration: ModSettingsDeclaratio
       declared.set(file!, [...paths, field.path]);
     }
   }
-  return { module, files, pages };
+  return declaration;
 }
 
 /** A file of the settings as it is now. */
-function readFile(files: ConfigFiles, mission: string, id: string, declaration: ModuleSettings['files'][string]): ModSettingsFile {
+function readFile(files: ConfigFiles, mission: string, id: string, declaration: ModSettingsDeclaration['files'][string]): ModSettingsFile {
   const where = declaration.mission ? missionPath(mission, declaration.path) : declaration.path;
   const text = files.text(where);
   if (text === null) return { id, path: where, state: 'missing' };
@@ -88,7 +83,7 @@ function otherSection(file: ModSettingsFile, declared: ModPath[], several: boole
  * A module's settings as they are: the declared fields the files hold, each with its file, and the
  * values no field describes on the page that shows their file whole, or on a page of their own.
  */
-export function readSettings(files: ConfigFiles, mission: string, settings: ModuleSettings): ModSettings {
+export function readSettings(files: ConfigFiles, mission: string, settings: ModSettingsDeclaration): ModSettings {
   const read = Object.entries(settings.files).map(([id, declaration]) => readFile(files, mission, id, declaration));
   const byId = new Map(read.map((file) => [file.id, file]));
   const declared = (id: string) => settings.pages.flatMap((page) => pageFields(page).filter(({ file }) => file === id).map(({ field }) => field.path));
@@ -102,7 +97,7 @@ export function readSettings(files: ConfigFiles, mission: string, settings: Modu
     const sections = page.sections.flatMap((section): ModSettingsSection[] => {
       const fields = section.fields.flatMap((declaredField) => {
         const file = byId.get(fileOfField(declaredField, section)!)!;
-        if (file.state !== 'ok') return [];
+        if (file.state !== 'ok' || declaredField.hidden) return [];
         return present({ ...declaredField, file: file.id }, valueAt(file.data, declaredField.path)) ?? [];
       });
       return fields.length > 0 ? [{ ...section, fields }] : [];
@@ -134,7 +129,7 @@ type Planned = Map<string, { path: string; changes: { path: ModPath; value: unkn
  * checked by it, each file at the revision the save is based on. Values equal to the file's are left
  * out; an empty map changes nothing.
  */
-export function plannedChanges(files: ConfigFiles, mission: string, settings: ModuleSettings, save: SaveRequest): Planned {
+export function plannedChanges(files: ConfigFiles, mission: string, settings: ModSettingsDeclaration, save: SaveRequest): Planned {
   const current = readSettings(files, mission, settings);
   const leaves = new Map(settingLeaves(current.pages).map((leaf) => [leaf.key, leaf]));
   const byId = new Map(current.files.map((file) => [file.id, file]));
@@ -146,7 +141,6 @@ export function plannedChanges(files: ConfigFiles, mission: string, settings: Mo
     seen.add(key);
     const leaf = leaves.get(key);
     if (!leaf) throw new HttpError(400, `Unknown setting: ${at.join('.')} of ${id}`);
-    if (leaf.field.readOnly) throw new HttpError(400, `${leaf.field.label} is set by the mod itself`);
     const file = byId.get(id)!;
     const old = valueAt(file.data, at);
     const problem = problemOf(leaf.field, value, old);
@@ -166,24 +160,24 @@ export function plannedChanges(files: ConfigFiles, mission: string, settings: Mo
  * The routes of the modules' settings, at `/api/modules/<module>/settings`: `GET` the settings, `PUT`
  * a save (`ModSettingsSave`) of any of its pages; see `changeModFiles` for when it answers `202`.
  */
-export function settingsRoutes(all: ModuleSettings[]): Routes {
+export function settingsRoutes(all: Partial<Record<ModuleId, ModSettingsDeclaration>>): Routes {
   return (app: FastifyInstance, services: Services) => {
     const { files, events, store } = services;
     const mission = () => store.load().content.mission;
     /** The settings a request names, refused while their module is not active */
-    const settingsOf = (params: unknown): ModuleSettings => {
+    const settingsOf = (params: unknown) => {
       const { module } = z.object({ module: z.string() }).parse(params);
-      const settings = all.find((candidate) => candidate.module === module);
+      const settings = Object.hasOwn(all, module) ? all[module as ModuleId] : undefined;
       if (!settings) throw new HttpError(404, 'No such settings');
-      ensureActive(services, settings.module);
-      return settings;
+      ensureActive(services, module as ModuleId);
+      return { module: module as ModuleId, settings };
     };
 
-    app.get('/api/modules/:module/settings', allow('config'), async (request): Promise<ModSettings> => readSettings(files, mission(), settingsOf(request.params)));
+    app.get('/api/modules/:module/settings', allow('config'), async (request): Promise<ModSettings> => readSettings(files, mission(), settingsOf(request.params).settings));
 
     app.put('/api/modules/:module/settings', allow('config'), async (request, reply) => {
-      const settings = settingsOf(request.params);
-      const { title } = MODULES[settings.module];
+      const { module, settings } = settingsOf(request.params);
+      const { title } = MODULES[module];
       const planned = plannedChanges(files, mission(), settings, saveRequest.parse(request.body));
       if (planned.size === 0) return readSettings(files, mission(), settings);
       const write = (changing: () => void) => {

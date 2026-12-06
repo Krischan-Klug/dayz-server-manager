@@ -1,6 +1,7 @@
 // BaseBuildingPlus: every value of its settings file, BBP_Settings.json. What each does and what
 // depends on what is read from BBP's scripts (`BBPConfig` and the actions that read it).
 import type { ModCondition, ModField } from '../../shared/types.js';
+import type { ModuleDefinition } from '../module.js';
 import { modSettings } from '../settings.js';
 
 const key = (name: string) => [`BBP_${name}`];
@@ -56,7 +57,7 @@ const tier = (tier: 1 | 2 | 3) => ({
 /** A mixer's position (x, height, z) and orientation (yaw, pitch, roll), as BBP writes the vectors */
 const coordinate = (vector: 'position' | 'orientation', index: number, label: string, unit?: string): ModField => ({ path: [vector, index], label, kind: 'number', unit });
 
-export const BBP_SETTINGS = modSettings('bbp', {
+const SETTINGS = modSettings({
   files: { settings: { path: 'profiles/BaseBuildingPlus/BBP_Settings.json' } },
   pages: [
     {
@@ -186,3 +187,5 @@ export const BBP_SETTINGS = modSettings('bbp', {
     },
   ],
 });
+
+export const BBP_MODULE: ModuleDefinition = { settings: SETTINGS };

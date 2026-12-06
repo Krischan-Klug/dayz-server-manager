@@ -1,13 +1,12 @@
 import { useState } from 'react';
-import { STEAM64 } from '../../../../src/shared/players';
-import type { CotAdmin } from '../../../../src/shared/types';
-import { api } from '../../api';
-import { useAction, useLoad } from '../../async';
-import { Badge, Button, Card, Check, Field, Help, Loaded, ModTag } from '../../components';
-import { FormDialog, useConfirm } from '../../dialog';
-import { PlusIcon, ShieldIcon } from '../../icons';
-import { StopNotice, usePlayersOnline, useServerOperation } from '../../status';
-import { ModTab } from './mods/ModTab';
+import { STEAM64 } from '../../../../../../src/shared/players';
+import type { CotAdmin } from '../../../../../../src/shared/types';
+import { api } from '../../../../api';
+import { useAction, useLoad } from '../../../../async';
+import { Badge, Button, Card, Check, Field, Help, Loaded, ModTag } from '../../../../components';
+import { FormDialog, useConfirm } from '../../../../dialog';
+import { PlusIcon, ShieldIcon } from '../../../../icons';
+import { StopNotice, usePlayersOnline, useServerOperation } from '../../../../status';
 
 /** A player as the list shows them: the name when known, else the Steam64 or player ID. */
 const nameOf = (admin: CotAdmin) => admin.name ?? admin.steam64 ?? admin.id;
@@ -15,13 +14,8 @@ const nameOf = (admin: CotAdmin) => admin.name ?? admin.steam64 ?? admin.id;
 /** What a change does while the server runs, for the dialogs. */
 const RESTART_NOTE = 'The server stops, the change is saved, and it starts again: COT reads and writes these files while it runs.';
 
-/** The Community Online Tools module: one page, its admins. */
-export function CommunityOnlineTools() {
-  return <ModTab module="cot" settings={false} custom={[{ id: 'admins', title: 'Admins', component: Admins }]} />;
-}
-
-/** Who holds which of COT's roles. */
-function Admins() {
+/** Who holds which of COT's roles: the one page of the Community Online Tools module. */
+export function CotAdmins() {
   const admins = useLoad(api.cotAdmins);
   const { reload } = admins;
   const { run, follow, locked, up } = useServerOperation(() => void reload());

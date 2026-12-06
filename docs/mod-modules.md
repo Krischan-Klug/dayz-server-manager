@@ -30,8 +30,8 @@ units, conditions, `options` (a select with readable choices) and `switch` (an i
 Every other field of a file follows in a last section of the page that shows it, in catalogue order.
 Types come from the catalogue: bools and 0/1 ints are switches (written as the file has them), enums
 selects, colours colour fields (hex `rrggbbaa` or a signed ARGB int), arrays of scalars lists, arrays
-of flat rows tables; deeper or recursive structures and maps are JSON. `m_Version` is shown, never
-changed. Units, modes and dependencies are read from Expansion's scripts.
+of flat rows tables; deeper or recursive structures and maps are JSON. `m_Version` and `NetworkCategories` are
+hidden: Expansion sets them itself. Units, modes and dependencies are read from Expansion's scripts.
 
 The pages: **General** (General, Core, Monitoring, SocialMedia), **Chat & notifications** (Chat with
 `LogsSettings.json` `Chat`, Notification, NotificationScheduler), **Map & party** (Map, NameTags,
@@ -89,7 +89,7 @@ section's) and its path in the file, a label and optional help, and a kind:
 | `json` | anything else, edited as JSON |
 
 A field may have `when` (`{ file?, path, equals, reason }`): while the value there is none of
-`equals`, the UI folds the field under the reason. `readOnly` shows a value the mod sets itself.
+`equals`, the UI folds the field under the reason. `hidden` declares a value only the mod sets (such as `m_Version`): never shown, never saved, and not listed as not described.
 
 - **Complete:** every value of a file a page shows is on a page. Whatever no field declares,
   even inside an object or a table row, is shown typed by its value, marked **Not described**,
@@ -119,12 +119,23 @@ rule (`changeModFiles` in `src/modules/module.ts`):
 
 ## Adding a module
 
-1. Add the module with its title and Workshop IDs to `MODULES` in `src/shared/modules.ts`.
-2. Put its server part in `src/modules/<id>/`: its settings are declared with `modSettings`
-   (`src/modules/settings.ts`) and added to `SETTINGS` in `src/modules/routes.ts`; other
-   routes are a `Routes` added to `MODULE_ROUTES` there. Every route calls `ensureActive` first and
-   changes the mod's files only through `changeModFiles`.
-3. Add its section to the Mods group of `ui/src/pages/Config.tsx` with `module: '<id>'` and a file
-   named like the section in `ui/src/pages/config/` that renders `<ModTab module="<id>" />`
-   (`custom` adds pages of its own, `settings={false}` when it has no settings).
-4. Test it in `src/modules/`, document it here and its routes in the [reference](reference.md).
+A module is one folder and one entry in each of three lists; the compiler reports a list that
+misses it, and a test (`src/imports.test.ts`) that the core reaches modules only through
+`src/modules/registry.ts`.
+
+1. **Who it is:** title, Workshop IDs and, if its mod writes chat that a setting turns on,
+   `chatHint`, in `MODULES` of `src/shared/modules.ts`.
+2. **What it adds:** `src/modules/<id>/` exports a `ModuleDefinition` (`src/modules/module.ts`),
+   each part optional: `settings` declared with `modSettings` (`src/modules/settings.ts`),
+   `routes` of its own, `chat`, a reader of its lines in the admin log. List it in
+   `src/modules/registry.ts`. Every route of its own calls `ensureActive` first and changes the
+   mod's files only through `changeModFiles`.
+3. **Its tab:** an entry in `TABS` of `ui/src/pages/config/mods/modules.tsx` with its icon,
+   `settings: false` when it declares none, and `custom` pages of its own (in
+   `ui/src/pages/config/mods/<id>/`). The tab and its address `#/config/<id>` follow from that.
+4. Test it in `src/modules/<id>/`, document it here and its routes in the
+   [reference](reference.md).
+
+**After an update of a mod** whose fields come from a catalogue (Expansion): run
+`tools/expansion-settings/` against the new version. Keys it adds show under "Not described"
+until then; keys it drops would otherwise only vanish from the files.

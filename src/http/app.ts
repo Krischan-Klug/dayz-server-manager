@@ -4,7 +4,7 @@ import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { ZodError } from 'zod';
 import { HttpError } from '../errors.js';
-import { MODULE_ROUTES } from '../modules/routes.js';
+import { MODULE_ROUTES } from '../modules/registry.js';
 import { messageOf } from '../shared/format.js';
 import { accessControl } from './access.js';
 import { chatRoutes } from './chat.js';

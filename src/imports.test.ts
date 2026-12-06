@@ -50,4 +50,15 @@ describe('imports', () => {
     });
     expect(outside.map(where)).toEqual([]);
   });
+
+  it('let the core reach the mod modules only through their registry', () => {
+    const MODULES = path.join(ROOT, 'src/modules');
+    const REGISTRY = path.join(MODULES, 'registry');
+    const found = imports(path.join(ROOT, 'src')).filter(({ file }) => !inside(MODULES, file) && !file.endsWith('.test.ts'));
+    const outside = found.filter(({ file, specifier }) => {
+      const target = path.resolve(path.dirname(file), specifier).replace(/\.js$/, '');
+      return specifier.startsWith('.') && inside(MODULES, target) && target !== REGISTRY;
+    });
+    expect(outside.map(where)).toEqual([]);
+  });
 });

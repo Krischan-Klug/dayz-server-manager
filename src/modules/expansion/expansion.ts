@@ -1,7 +1,9 @@
 // Expansion: its settings files, page by page, typed from its catalogue (`declare.ts`), described by
 // topic in `pages/`. Every value of a file a page shows is on a page; a file no page shows whole gets
-// a page of its own.
+// a page of its own. And its chat channels in the admin log (`chat.ts`).
+import type { ModuleDefinition } from '../module.js';
 import { modSettings } from '../settings.js';
+import { expansionChat } from './chat.js';
 import { expansionPages, type ExpansionPage } from './declare.js';
 import { AI_PAGES } from './pages/ai.js';
 import { BASEBUILDING_PAGES } from './pages/basebuilding.js';
@@ -38,4 +40,6 @@ export const EXPANSION_PAGES: ExpansionPage[] = [
   ...LOG_PAGES,
 ];
 
-export const EXPANSION_SETTINGS = modSettings('expansion', expansionPages(EXPANSION_PAGES));
+export const EXPANSION_SETTINGS = modSettings(expansionPages(EXPANSION_PAGES));
+
+export const EXPANSION_MODULE: ModuleDefinition = { settings: EXPANSION_SETTINGS, chat: expansionChat };

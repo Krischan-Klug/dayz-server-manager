@@ -192,7 +192,7 @@ describe('mod settings files', () => {
     const { call, cookie, put, text, start, idle, events, dir, runner } = instance;
     withMods(instance, 'bbp');
     // The mod as downloaded, for the start to install it.
-    const download = path.join(dir, 'workshop', MODULES.bbp.workshopIds[0], 'addons/basebuildingplus.pbo');
+    const download = path.join(dir, 'workshop', MODULES.bbp.workshopIds[0]!, 'addons/basebuildingplus.pbo');
     fs.mkdirSync(path.dirname(download), { recursive: true });
     fs.writeFileSync(download, 'pbo');
     put(BBP_FILE, BBP);

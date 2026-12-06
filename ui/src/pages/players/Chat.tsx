@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { MODULES } from '../../../../src/shared/modules';
+import { MODULES, type ModuleId } from '../../../../src/shared/modules';
 import type { ChatMessage, ChatRun } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useLoad } from '../../async';
@@ -14,6 +14,15 @@ const POLL_MS = 5000;
 const RUNS_MS = 60_000;
 /** Closer to the end than this, the view follows new messages */
 const BOTTOM_SLACK = 40;
+
+/** What the active modules say of a run without chat, as one text; empty without such a module. */
+const chatHints = (modules: readonly ModuleId[]) =>
+  modules
+    .flatMap((id) => {
+      const { title, chatHint } = MODULES[id];
+      return chatHint ? [`${title} ${chatHint} (Config → Mods → ${title}).`] : [];
+    })
+    .join(' ');
 
 /** A run as the picker names it: its start, else its file. */
 const runLabel = ({ name, started, current }: ChatRun) => `${started ? started.replace('T', ' ') : name}${current ? ' (current)' : ''}`;
@@ -69,7 +78,8 @@ interface MessagesProps {
 /** The chat of one run; the current one is loaded again every few seconds. */
 function Messages({ run, picker, listError, onRefresh }: MessagesProps) {
   const chat = useLoad(() => api.chat(run.name), { every: run.current ? POLL_MS : undefined });
-  const server = useStatusOf(({ status }) => status && { rcon: status.rconConnected, expansion: status.modules.includes('expansion') });
+  const rcon = useStatusOf(({ status }) => !!status?.rconConnected);
+  const hints = useStatusOf(({ status }) => chatHints(status?.modules ?? []));
   const view = useRef<HTMLOListElement>(null);
   /** Whether the view is at its end and follows new messages */
   const atEnd = useRef(true);
@@ -109,9 +119,7 @@ function Messages({ run, picker, listError, onRefresh }: MessagesProps) {
         {({ messages, truncated }) =>
           messages.length === 0 ? (
             <Empty>
-              {server?.expansion
-                ? `No chat in this run. ${MODULES.expansion.title} writes its channels to the admin log only with “Write chat to the admin log” on (Config → Mods → ${MODULES.expansion.title}).`
-                : 'No chat in this run'}
+              {hints ? `No chat in this run. ${hints}` : 'No chat in this run'}
             </Empty>
           ) : (
             <ol
@@ -131,7 +139,7 @@ function Messages({ run, picker, listError, onRefresh }: MessagesProps) {
           )
         }
       </Loaded>
-      {server?.rcon && <Broadcast />}
+      {rcon && <Broadcast />}
     </Card>
   );
 }

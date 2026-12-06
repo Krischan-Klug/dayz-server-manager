@@ -95,7 +95,7 @@ function NumberField({ id, field, value, onChange, onProblem, label }: InputProp
         min={number.min}
         max={number.max}
         aria-label={label}
-        disabled={field.readOnly}
+       
         value={text}
         onChange={(event) => type(event.target.value)}
       />
@@ -107,8 +107,8 @@ function NumberField({ id, field, value, onChange, onProblem, label }: InputProp
 function SwitchField({ field, value, onChange, label }: InputProps<boolean | number>) {
   const on = value === true || value === 1;
   const set = (next: boolean) => onChange(typeof value === 'boolean' ? next : next ? 1 : 0);
-  if (label) return <input type="checkbox" role="switch" aria-label={label} checked={on} disabled={field.readOnly} onChange={(event) => set(event.target.checked)} />;
-  return <Toggle label={field.label} checked={on} disabled={field.readOnly} onChange={set} />;
+  if (label) return <input type="checkbox" role="switch" aria-label={label} checked={on} onChange={(event) => set(event.target.checked)} />;
+  return <Toggle label={field.label} checked={on} onChange={set} />;
 }
 
 function SelectField({ id, field, value, onChange, label }: InputProps<ModScalar>) {
@@ -116,7 +116,7 @@ function SelectField({ id, field, value, onChange, label }: InputProps<ModScalar
   // A value the choices do not name stays choosable, so the file's value is never lost by looking.
   const all = options.some((option) => option.value === value) ? options : [...options, { value, label: `${String(value)} (not one of the choices)` }];
   return (
-    <select id={id} aria-label={label} disabled={field.readOnly} value={all.findIndex((option) => option.value === value)} onChange={(event) => onChange(all[Number(event.target.value)]!.value)}>
+    <select id={id} aria-label={label} value={all.findIndex((option) => option.value === value)} onChange={(event) => onChange(all[Number(event.target.value)]!.value)}>
       {all.map((option, index) => (
         <option key={index} value={index}>
           {option.label}
@@ -136,7 +136,7 @@ function ColorField({ id, field, value, onChange, onProblem, label }: InputProps
         id={id}
         type="color"
         aria-label={label ?? `${field.label}: colour`}
-        disabled={field.readOnly}
+       
         value={parts.rgb}
         onChange={(event) => onChange(colorValue(event.target.value, parts.alpha, format, value))}
       />
@@ -195,7 +195,7 @@ function ListField({ id, field, value, onChange, onProblem, label }: InputProps<
     onChange,
     onProblem,
   );
-  return <textarea id={id} aria-label={label} className="mono" rows={Math.min(12, Math.max(3, value.length + 1))} spellCheck={false} disabled={field.readOnly} value={text} onChange={(event) => type(event.target.value)} />;
+  return <textarea id={id} aria-label={label} className="mono" rows={Math.min(12, Math.max(3, value.length + 1))} spellCheck={false} value={text} onChange={(event) => type(event.target.value)} />;
 }
 
 /** The JSON type of a value, which an edit keeps. */
@@ -214,7 +214,7 @@ function parseJsonAs(text: string, like: unknown): { value: unknown } | { proble
 /** A value of a table cell no column describes: its JSON on one line. */
 function JsonCell({ field, value, onChange, onProblem, label }: InputProps<unknown>) {
   const [text, type] = useTyped<unknown>(value, (cell) => JSON.stringify(cell), (typed) => parseJsonAs(typed, value), onChange, onProblem);
-  return <input className="mono" aria-label={label} disabled={field.readOnly} value={text} onChange={(event) => type(event.target.value)} />;
+  return <input className="mono" aria-label={label} value={text} onChange={(event) => type(event.target.value)} />;
 }
 
 /** A value that fits a table cell, by its kind; null for the kinds that are edited as a whole block. */
@@ -226,7 +226,7 @@ function ScalarInput(props: InputProps<unknown>) {
     case 'number':
       return <NumberField {...(props as InputProps<number>)} />;
     case 'text':
-      return <input id={props.id} aria-label={props.label} disabled={field.readOnly} value={props.value as string} maxLength={field.maxLength} onChange={(event) => props.onChange(event.target.value)} />;
+      return <input id={props.id} aria-label={props.label} value={props.value as string} maxLength={field.maxLength} onChange={(event) => props.onChange(event.target.value)} />;
     case 'select':
       return <SelectField {...(props as InputProps<ModScalar>)} />;
     case 'color':
@@ -257,7 +257,6 @@ function LabelLine({ id, field }: { id?: string; field: ModField }) {
     <span className="field-label">
       {id ? <label htmlFor={id}>{field.label}</label> : <span>{field.label}</span>}
       {field.undescribed && <Badge tone="muted">Not described</Badge>}
-      {field.readOnly && <Badge tone="muted">Set by the mod</Badge>}
       {field.help && <Help topic={field.label}>{field.help}</Help>}
     </span>
   );

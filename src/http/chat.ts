@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { chatFormats } from '../modules/registry.js';
 import { ChatLogs } from '../players/chat.js';
 import { activeModules } from '../shared/modules.js';
 import type { ChatLog, ChatRun } from '../shared/types.js';
@@ -11,7 +12,7 @@ const runParams = z.object({ name: z.string().regex(/^[^/\\]+\.adm$/i, 'not an a
 
 /** The chat of each run of the game, read from its admin log: `/api/players/chat/...`. */
 export function chatRoutes(app: FastifyInstance, { logFiles, store }: Services): void {
-  const chat = new ChatLogs(logFiles, () => activeModules(store.load().content));
+  const chat = new ChatLogs(logFiles, () => chatFormats(activeModules(store.load().content)));
 
   app.get('/api/players/chat', allow('players'), async (): Promise<ChatRun[]> => chat.runs());
 

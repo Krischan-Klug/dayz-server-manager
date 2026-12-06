@@ -1,7 +1,6 @@
 import { Readable } from 'node:stream';
 import { HttpError } from '../errors.js';
 import type { LogFiles } from '../logfiles.js';
-import { expansionChat } from '../modules/expansion/chat.js';
 import type { ModuleId } from '../shared/modules.js';
 import type { ChatLog, ChatMessage, ChatRun, LogFile } from '../shared/types.js';
 
@@ -13,10 +12,13 @@ export interface ChatLine {
 }
 
 /** A module's chat line: from the part of an admin log line after its time, else null. */
-type ChatFormat = (entry: string) => ChatLine | null;
+export type ChatFormat = (entry: string) => ChatLine | null;
 
-/** The chat lines modules write into the admin log; each is read only while its module is active. */
-const MODULE_FORMATS: { [M in ModuleId]?: ChatFormat } = { expansion: expansionChat };
+/** The chat lines a module's mod writes into the admin log, read only while the module is active (`chatFormats`). */
+export interface ModuleChat {
+  module: ModuleId;
+  read: ChatFormat;
+}
 
 /** A run's chat lists at most this many messages, the newest; the download has all. */
 export const CHAT_LIMIT = 5000;
@@ -76,7 +78,6 @@ function twins(a: ChatMessage, b: ChatMessage): boolean {
  * second are one message, the module's. Player IDs are left out.
  */
 export class ChatParser {
-  private readonly formats: [ModuleId, ChatFormat][];
   /** The day the log started, `YYYY-MM-DD`; null until its first line */
   private date: string | null = null;
   /** Days since then */
@@ -87,14 +88,9 @@ export class ChatParser {
   private held: ChatMessage[] = [];
 
   constructor(
-    modules: readonly ModuleId[],
+    private readonly formats: readonly ModuleChat[],
     private readonly emit: (message: ChatMessage) => void,
-  ) {
-    this.formats = modules.flatMap((module) => {
-      const format = MODULE_FORMATS[module];
-      return format ? [[module, format] as [ModuleId, ChatFormat]] : [];
-    });
-  }
+  ) {}
 
   /** Reads one line. */
   line(line: string): void {
@@ -136,8 +132,8 @@ export class ChatParser {
   private parse(entry: string): (ChatLine & { module?: ModuleId }) | null {
     const game = GAME_LINE.exec(entry);
     if (game) return { name: game[1]!, text: game[2]! };
-    for (const [module, format] of this.formats) {
-      const line = format(entry);
+    for (const { module, read } of this.formats) {
+      const line = read(entry);
       if (line) return { ...line, module };
     }
     return null;
@@ -155,9 +151,9 @@ export class ChatParser {
 export const chatLine = ({ at, channel, name, text }: ChatMessage) => `${at.slice(-8)}${channel ? ` [${channel}]` : ''} ${name}: ${text}`;
 
 /** The chat as text, a line per message and one in front of each day: `--- 2026-12-05 ---`. */
-async function* chatText(lines: AsyncIterable<string>, modules: readonly ModuleId[]): AsyncGenerator<string> {
+async function* chatText(lines: AsyncIterable<string>, formats: readonly ModuleChat[]): AsyncGenerator<string> {
   const ready: ChatMessage[] = [];
-  const parser = new ChatParser(modules, (message) => ready.push(message));
+  const parser = new ChatParser(formats, (message) => ready.push(message));
   let day: string | undefined;
   function* render() {
     for (const message of ready.splice(0)) {
@@ -200,8 +196,8 @@ export class ChatLogs {
 
   constructor(
     private readonly logFiles: LogFiles,
-    /** The active modules, see `src/shared/modules.ts` */
-    private readonly modules: () => ModuleId[],
+    /** The chat formats of the active modules */
+    private readonly formats: () => ModuleChat[],
   ) {}
 
   /** The admin logs, the newest first. */
@@ -221,15 +217,16 @@ export class ChatLogs {
   async text(name: string): Promise<Readable> {
     this.fileOf(name);
     const lines = splitLines(await this.logFiles.stream(name), { bytes: 0 }, true);
-    return Readable.from(chatText(lines, this.modules()));
+    return Readable.from(chatText(lines, this.formats()));
   }
 
   private async readOn(file: LogFile): Promise<ChatLog> {
-    const modules = this.modules();
+    const formats = this.formats();
+    const modules = formats.map((format) => format.module).join();
     let followed = this.followed;
     // Another run, other modules, or a file that was replaced: read from the start.
-    if (!followed || followed.name !== file.name || followed.modules !== modules.join() || file.size < followed.offset) {
-      const fresh: Followed = { name: file.name, modules: modules.join(), offset: 0, parser: new ChatParser(modules, (message) => keep(fresh, message)), messages: [], total: 0 };
+    if (!followed || followed.name !== file.name || followed.modules !== modules || file.size < followed.offset) {
+      const fresh: Followed = { name: file.name, modules, offset: 0, parser: new ChatParser(formats, (message) => keep(fresh, message)), messages: [], total: 0 };
       followed = fresh;
     }
     this.followed = null;
