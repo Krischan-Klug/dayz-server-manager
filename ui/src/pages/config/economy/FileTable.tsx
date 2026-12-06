@@ -115,7 +115,7 @@ export function FileTable({ folder, files, modId, shipped = [], onChanged }: Fil
                   <td>
                     <span className="tag">{file.type}</span>
                   </td>
-                  <td className="num">–</td>
+                  <td className="num">{file.entries ?? '–'}</td>
                   <td className="actions">
                     <Button variant="ghost" onClick={() => setViewing(file.path)}>
                       View

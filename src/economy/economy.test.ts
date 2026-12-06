@@ -176,11 +176,11 @@ describe('Economy', () => {
     const mtime = new Date('2026-12-01T10:00:00Z');
     fs.utimesSync(file, mtime, mtime);
     const shared = economy();
-    expect(shared.overview().mods[0]!.shipped).toEqual([{ path: 'types.xml', type: 'types', replaced: false }]);
+    expect(shared.overview().mods[0]!.shipped).toEqual([{ path: 'types.xml', type: 'types', entries: 1, replaced: false }]);
     // Same time and size: taken from what was read before, even though the content is not a types file now.
     fs.writeFileSync(file, types('Rifle').replaceAll('type', 'xxxx'));
     fs.utimesSync(file, mtime, mtime);
-    expect(shared.overview().mods[0]!.shipped).toEqual([{ path: 'types.xml', type: 'types', replaced: false }]);
+    expect(shared.overview().mods[0]!.shipped).toEqual([{ path: 'types.xml', type: 'types', entries: 1, replaced: false }]);
     fs.utimesSync(file, mtime, new Date(mtime.getTime() + 5000));
     expect(shared.overview().mods[0]!.shipped).toEqual([]);
   });

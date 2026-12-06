@@ -708,6 +708,8 @@ export type ShippedFile = {
        * ships: this file is then left out on purpose and needs no attention.
        */
       replaced: boolean;
+      /** Number of entries, where the type has countable ones */
+      entries: number | null;
     }
   | { mergeInto: string }
 );
