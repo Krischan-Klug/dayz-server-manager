@@ -153,7 +153,7 @@ fieldset.checks.hook-event-list {
    page. The name takes the rest and wraps, also where tables keep their cells on one line (see
    styles.css), as the columns are fixed; below the minimum width the table scrolls sideways. */
 .file-table {
-  min-width: 690px;
+  min-width: 780px;
   table-layout: fixed;
 }
 
@@ -181,7 +181,7 @@ fieldset.checks.hook-event-list {
 }
 
 .file-table th:nth-child(5) {
-  width: 160px;
+  width: 250px;
 }
 
 /* A group set apart inside a card, such as an economy folder that is not sorted yet. */
