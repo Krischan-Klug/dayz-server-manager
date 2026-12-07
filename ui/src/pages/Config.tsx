@@ -1,4 +1,4 @@
-import { BackupsIcon, ChestIcon, DownloadIcon, FileTreeIcon, GamepadIcon, HookIcon, KeyIcon, MessageIcon, RestartIcon, TransferIcon } from '../icons';
+import { BackupsIcon, ChestIcon, DownloadIcon, FileTreeIcon, GamepadIcon, HookIcon, KeyIcon, LootTableIcon, MessageIcon, RestartIcon, TransferIcon } from '../icons';
 import { Sections, type SectionGroup } from '../sections';
 import { Access } from './config/Access';
 import { BackupsAndLogs } from './config/BackupsAndLogs';
@@ -36,7 +36,7 @@ const GROUPS: SectionGroup[] = [
     sections: [
       { id: 'files', label: 'Files', icon: FileTreeIcon, component: Files },
       { id: 'economy', label: 'Economy', icon: ChestIcon, component: Economy },
-      { id: 'loot', label: 'Loot', icon: ChestIcon, component: Loot },
+      { id: 'loot', label: 'Loot', icon: LootTableIcon, component: Loot },
       { id: 'export-import', label: 'Export / Import', icon: TransferIcon, component: ExportImport, permission: 'data' },
     ],
   },

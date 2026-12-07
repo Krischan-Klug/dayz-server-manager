@@ -4,7 +4,7 @@ import { api, isStale } from '../../api';
 import { useAction, useLoad, useNotify } from '../../async';
 import { Banner, Button, Card, Check, Empty, Field, FormSection, Loaded, NumberInput, Toggle } from '../../components';
 import { Dialog, useConfirm } from '../../dialog';
-import { ChestIcon, PlusIcon, SaveIcon } from '../../icons';
+import { LootTableIcon, PlusIcon, SaveIcon } from '../../icons';
 import { useUnsaved } from '../../navigation';
 import { applyLootDraft, createLootDraft, discardLootDraft, isLootTypeChanged, isValidLootType, lootDirtyCount, lootSave, renameLootType, setLootType, removeLootType, validateLootType, type LootDraft } from './lootDraft';
 import './Loot.css';
@@ -33,13 +33,13 @@ export function Loot() {
 
 function LootOverviewView({ data, selected, onSelect, onReload }: { data: LootOverview; selected?: string; onSelect: (path: string) => void; onReload: () => Promise<void> }) {
   if (data.files.length === 0) {
-    return <Card title="Loot" icon={ChestIcon}><Empty>The server is not installed, so there are no loot files to edit.</Empty></Card>;
+    return <Card title="Loot" icon={LootTableIcon}><Empty>The server is not installed, so there are no loot files to edit.</Empty></Card>;
   }
   const file = data.files.find((candidate) => candidate.path === selected) ?? data.files[0];
   if (!file) return null;
   return (
     <>
-      <Card title="Loot files" icon={ChestIcon}>
+      <Card title="Loot files" icon={LootTableIcon}>
         <div className="loot-file-picker">
           {data.files.map((candidate) => (
             <button key={candidate.path} type="button" className={candidate.path === file.path ? 'selected' : ''} onClick={() => onSelect(candidate.path)}>
