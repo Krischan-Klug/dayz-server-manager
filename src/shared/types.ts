@@ -61,6 +61,8 @@ export interface ModRef {
   title?: string;
   /** Workshop ids of the items this mod requires */
   requires?: string[];
+  /** Economy files of the mod's Workshop download the server does not use: the Economy page hides them. Paths inside the download. */
+  unusedEconomyFiles?: string[];
 }
 
 /**
@@ -700,6 +702,8 @@ export type ConfigCheck = { state: 'checked'; findings: Finding[] } | { state: '
 export type ShippedFile = {
   /** Path inside the mod's download */
   path: string;
+  /** Marked as not used on this server: hidden from the list unless asked for */
+  unused: boolean;
 } & (
   | {
       type: string;

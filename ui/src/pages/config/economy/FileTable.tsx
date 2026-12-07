@@ -54,8 +54,12 @@ export function FileTable({ folder, files, modId, shipped = [], onChanged }: Fil
   const add = async (path: string) => {
     if (modId) await run(async () => onChanged(await api.addShippedFile(modId, path)), `${fileName(path)} added`);
   };
-  const open = shipped.filter((file) => !isReplaced(file));
-  const replaced = shipped.filter(isReplaced);
+  const mark = async (path: string, unused: boolean) => {
+    if (modId) await run(async () => onChanged(await api.setEconomyFileUnused(modId, path, unused)), `${fileName(path)} ${unused ? 'marked as not used' : 'used again'}`);
+  };
+  const open = shipped.filter((file) => !file.unused && !isReplaced(file));
+  const replaced = shipped.filter((file) => !file.unused && isReplaced(file));
+  const unused = shipped.filter((file) => file.unused);
 
   return (
     <div className="table-scroll">
@@ -94,19 +98,39 @@ export function FileTable({ folder, files, modId, shipped = [], onChanged }: Fil
               </td>
             </tr>
           ))}
-          {[...open, ...replaced].map((file) => (
-            <tr key={file.path} className={isReplaced(file) ? 'replaced' : undefined}>
+          {[...open, ...replaced, ...unused].map((file) => (
+            <tr key={file.path} className={file.unused || isReplaced(file) ? 'replaced' : undefined}>
               <td>
                 <span className="mono" title={file.path}>
                   {file.path}
                 </span>
               </td>
-              {'type' in file ? (
+              {file.unused ? (
+                <>
+                  <td>
+                    <Badge tone="muted" title="Hidden from the list unless you show these files">
+                      Not used
+                    </Badge>
+                  </td>
+                  <td>
+                    <span className="tag">{'type' in file ? file.type : 'merge'}</span>
+                  </td>
+                  <td className="num">{'type' in file ? (file.entries ?? '–') : '–'}</td>
+                  <td className="actions">
+                    <Button variant="ghost" onClick={() => setViewing(file.path)}>
+                      View
+                    </Button>
+                    <Button variant="ghost" disabled={pending} onClick={() => void mark(file.path, false)}>
+                      Use again
+                    </Button>
+                  </td>
+                </>
+              ) : 'type' in file ? (
                 <>
                   <td>
                     {file.replaced ? (
                       <Badge tone="muted" title="This mod's folder loads a list of your own of this kind">
-                        Not used
+                        Replaced
                       </Badge>
                     ) : (
                       <Badge tone="warn">Not loaded</Badge>
@@ -123,6 +147,9 @@ export function FileTable({ folder, files, modId, shipped = [], onChanged }: Fil
                     <Button variant="ghost" disabled={pending} onClick={() => void add(file.path)}>
                       Add
                     </Button>
+                    <Button variant="ghost" disabled={pending} onClick={() => void mark(file.path, true)}>
+                      Not used
+                    </Button>
                   </td>
                 </>
               ) : (
@@ -134,6 +161,9 @@ export function FileTable({ folder, files, modId, shipped = [], onChanged }: Fil
                   <td className="actions">
                     <Button variant="ghost" onClick={() => setViewing(file.path)}>
                       View
+                    </Button>
+                    <Button variant="ghost" disabled={pending} onClick={() => void mark(file.path, true)}>
+                      Not used
                     </Button>
                   </td>
                 </>

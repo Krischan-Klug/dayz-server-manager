@@ -210,6 +210,7 @@ export const api = {
     request<EconomyOverview>('POST', '/economy/files', { modId, name, content }),
   /** A file of the mod's Workshop download, by its path there */
   addShippedFile: (modId: string, path: string) => request<EconomyOverview>('POST', '/economy/files', { modId, path }),
+  setEconomyFileUnused: (modId: string, path: string, unused: boolean) => request<EconomyOverview>('POST', '/economy/unused', { modId, path, unused }),
   /** What a file of the mod's Workshop download would be when added; changes nothing */
   previewShippedFile: (modId: string, path: string) => request<EconomyPreview>('POST', '/economy/preview', { modId, path }),
   /** What a file would be when added into a mod's folder, or into misc for a mod id of null; changes nothing */

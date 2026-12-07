@@ -40,6 +40,14 @@ export function economyRoutes(app: FastifyInstance, { economy, controller, event
     return economy.overview();
   });
 
+  /** Marks a file of a mod's Workshop download as not used, which hides it from the list, or as used again. Nothing the game reads changes. */
+  app.post('/api/economy/unused', allow('config'), async (request): Promise<EconomyOverview> => {
+    const { modId, path: file, unused } = z.object({ modId: z.string().min(1), path: z.string().min(1), unused: z.boolean() }).strict().parse(request.body);
+    const title = economy.setUnused(modId, file, unused);
+    record('changed', `Economy file ${unused ? 'marked as not used' : 'used again'}: ${title} ${path.posix.basename(file)}`);
+    return economy.overview();
+  });
+
   app.delete('/api/economy/files', allow('config'), async (request) => {
     const { folder, name } = economyFile.parse(request.query);
     economy.removeFile(folder, name);

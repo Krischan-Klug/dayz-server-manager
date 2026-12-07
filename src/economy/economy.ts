@@ -68,6 +68,8 @@ export class Economy {
     private readonly content: () => ContentConfig,
     /** Where a mod's Workshop download lies */
     private readonly modDir: (id: string) => string,
+    /** Stores the content as it is now, without a restart note: marking a file as not used changes nothing the game reads */
+    private readonly saveContent: (content: ContentConfig) => void,
   ) {}
 
   private current(): Current {
@@ -125,9 +127,10 @@ export class Economy {
       const added = new Set(own.files.map((file) => nameKey(file.name)));
       // A list of the server's own: loaded, present, and not a file of the download under its name.
       const ownTypes = new Set(own.files.filter((file) => file.exists && !shippedNames.has(nameKey(file.name))).map((file) => file.type));
+      const unused = new Set(mod.unusedEconomyFiles);
       const shipped = download
         .filter((file) => !added.has(nameOf(file)))
-        .map((file): ShippedFile => ('type' in file ? { ...file, replaced: ownTypes.has(file.type) } : file));
+        .map((file): ShippedFile => ('type' in file ? { ...file, unused: unused.has(file.path), replaced: ownTypes.has(file.type) } : { ...file, unused: unused.has(file.path) }));
       return { id: mod.id, title: modTitle(mod), ...own, shipped };
     });
     for (const file of this.kinds.keys()) if (!seen.has(file)) this.kinds.delete(file);
@@ -180,6 +183,27 @@ export class Economy {
     if (fs.statSync(source).size > MAX_EDIT_BYTES) throw new HttpError(400, 'File is too large');
     const type = this.add(current.mission, modFolder(mod), path.basename(source), fs.readFileSync(source, 'utf8'));
     return { type, title: modTitle(mod) };
+  }
+
+  /**
+   * Marks a file of a mod's Workshop download as not used, or as used again. The mark is kept on
+   * the mod in content.yaml, so it goes with the config. Returns the mod's title.
+   */
+  setUnused(id: string, relative: string, unused: boolean): string {
+    const content = this.content();
+    const mod = [...content.mods, ...content.serverMods].find((candidate) => candidate.id === id);
+    if (!mod) throw new HttpError(404, 'The mod is not in the mod list');
+    if (unused) {
+      if (!relative.toLowerCase().endsWith('.xml')) throw new HttpError(400, 'Only XML files can be marked');
+      if (!fs.existsSync(resolveInside(this.modDir(id), relative))) throw new HttpError(404, 'File not found');
+    }
+    const marked = new Set(mod.unusedEconomyFiles);
+    if (unused) marked.add(relative);
+    else marked.delete(relative);
+    if (marked.size > 0) mod.unusedEconomyFiles = [...marked].sort();
+    else delete mod.unusedEconomyFiles;
+    this.saveContent(content);
+    return modTitle(mod);
   }
 
   /**

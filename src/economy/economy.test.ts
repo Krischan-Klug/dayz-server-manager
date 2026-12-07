@@ -86,7 +86,10 @@ describe('cfgeconomycore', () => {
 });
 
 describe('Economy', () => {
-  const economy = () => new Economy(files, () => content, (id) => at(`workshop/${id}`));
+  const economy = () =>
+    new Economy(files, () => content, (id) => at(`workshop/${id}`), (next) => {
+      content = next;
+    });
   const misc = { folder: 'misc', files: [] };
   const noVanilla = { references: [], missing: [] };
   const failure = (action: () => unknown) => {
@@ -176,11 +179,11 @@ describe('Economy', () => {
     const mtime = new Date('2026-12-01T10:00:00Z');
     fs.utimesSync(file, mtime, mtime);
     const shared = economy();
-    expect(shared.overview().mods[0]!.shipped).toEqual([{ path: 'types.xml', type: 'types', entries: 1, replaced: false }]);
+    expect(shared.overview().mods[0]!.shipped).toEqual([{ path: 'types.xml', type: 'types', entries: 1, replaced: false, unused: false }]);
     // Same time and size: taken from what was read before, even though the content is not a types file now.
     fs.writeFileSync(file, types('Rifle').replaceAll('type', 'xxxx'));
     fs.utimesSync(file, mtime, mtime);
-    expect(shared.overview().mods[0]!.shipped).toEqual([{ path: 'types.xml', type: 'types', entries: 1, replaced: false }]);
+    expect(shared.overview().mods[0]!.shipped).toEqual([{ path: 'types.xml', type: 'types', entries: 1, replaced: false, unused: false }]);
     fs.utimesSync(file, mtime, new Date(mtime.getTime() + 5000));
     expect(shared.overview().mods[0]!.shipped).toEqual([]);
   });
@@ -203,11 +206,36 @@ describe('Economy', () => {
     // A list of the server's own replaces the shipped ones of its type, and only of its type.
     economy().addFile('1', 'gear_types.xml', types('GreenVest', 'BlackVest'));
     expect(replaced()).toEqual({ 'files/spawnable.xml': false, 'files/types_black.xml': true });
-    expect(shipped()).toContainEqual({ path: 'files/cfgeventspawns.xml', mergeInto: 'cfgeventspawns.xml' });
+    expect(shipped()).toContainEqual({ path: 'files/cfgeventspawns.xml', mergeInto: 'cfgeventspawns.xml', unused: false });
 
     // Registered but gone, it replaces nothing.
     fs.rmSync(at(`install/mpmissions/${mission}/mods/gear/gear_types.xml`));
     expect(replaced()).toEqual({ 'files/spawnable.xml': false, 'files/types_black.xml': false });
+  });
+
+  it('keeps the files marked as not used on the mod, and only those of the mod that exist', () => {
+    content.mods = [{ id: '1', name: 'heli' }];
+    content.serverMods = [{ id: '2', name: 'other' }];
+    put('workshop/1/Economy/types.xml', types('Heli'));
+    put('workshop/1/Economy/cfgeventspawns.xml', '<eventposdef></eventposdef>');
+    const shipped = () => Object.fromEntries(economy().overview().mods[0]!.shipped.map((file) => [file.path, file.unused]));
+
+    economy().setUnused('1', 'Economy/types.xml', true);
+    economy().setUnused('1', 'Economy/cfgeventspawns.xml', true);
+    expect(content.mods[0]!.unusedEconomyFiles).toEqual(['Economy/cfgeventspawns.xml', 'Economy/types.xml']);
+    expect(shipped()).toEqual({ 'Economy/types.xml': true, 'Economy/cfgeventspawns.xml': true });
+
+    economy().setUnused('1', 'Economy/types.xml', false);
+    expect(shipped()).toEqual({ 'Economy/types.xml': false, 'Economy/cfgeventspawns.xml': true });
+    // A mark outlives its file, and can be taken back after it is gone.
+    fs.rmSync(at('workshop/1/Economy/cfgeventspawns.xml'));
+    economy().setUnused('1', 'Economy/cfgeventspawns.xml', false);
+    expect(content.mods[0]).not.toHaveProperty('unusedEconomyFiles');
+
+    expect(failure(() => economy().setUnused('1', 'Economy/gone.xml', true))).toMatchObject({ status: 404 });
+    expect(failure(() => economy().setUnused('1', 'Economy/readme.txt', true))).toMatchObject({ status: 400 });
+    expect(failure(() => economy().setUnused('3', 'Economy/types.xml', true))).toMatchObject({ status: 404 });
+    expect(content.serverMods[0]).not.toHaveProperty('unusedEconomyFiles');
   });
 
   it('refuses broken files and files that need merging by hand', () => {

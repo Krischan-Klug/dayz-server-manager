@@ -106,6 +106,12 @@ neither are named in one line at the end.
   attention, in the warning colour, and has **Add
   files** to upload XML files from your computer into the mod's folder. The type is read from each
   file's root element.
+- **Files the server does not use.** Some mods ship central economy files and tell you to edit
+  their own JSON files instead. **Not used** on a shipped file hides it from the list and from the
+  header's count; it deletes and changes nothing. A **Show … files marked as not used** switch at
+  the top brings them back, muted, with **Use again**. The mark is kept with the mod in
+  `content.yaml`, so it goes with config packages, and needs no restart. A mod whose files are all
+  marked is named in the closing line of mods without economy files.
 - **Look before you add.** **View** on a shipped file shows its text, also for those to merge by
   hand, so you can copy the entries you need. The dialog says what the file is (loaded as a list of
   a kind, or to merge into a mission file), how many entries it has and how large it is, and
@@ -115,7 +121,7 @@ neither are named in one line at the end.
   adding takes the whole file. Nothing is written until you add.
 - **A list of your own replaces the shipped ones.** Once a mod's folder loads a file of a kind
   that is not one of the download's files under its name, say your own `types` list built from
-  several of the author's, the shipped files of that kind are listed last, muted, as **Not used**,
+  several of the author's, the shipped files of that kind are listed last, muted, as **Replaced**,
   and no longer counted. A shipped file added as it is does not do this: the other shipped files
   stay **Not loaded**, as they may be the rest of a set.
 - **The Misc card** lists the files of `misc/`, has **Add files** for it, and shows the vanilla

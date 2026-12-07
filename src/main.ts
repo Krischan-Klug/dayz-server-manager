@@ -89,7 +89,7 @@ const backups = new Backups({
 });
 const crashes = new CrashReports({ dir: env.crashesDir, serverDir: env.serverDir, origin, log: logManager });
 const workshop = new Workshop(() => accounts.values.steamApiKey);
-const economy = new Economy(files, content, (id) => steam.modDir(id));
+const economy = new Economy(files, content, (id) => steam.modDir(id), (next) => void store.saveContent(next));
 const tracker = new PlayerTracker();
 const known = new KnownPlayers(env.playersFile, logManager);
 tracker.on('joined', (player) => known.seen(player));
