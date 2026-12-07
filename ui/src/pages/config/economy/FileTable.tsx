@@ -35,6 +35,8 @@ export function FileTable({ folder, files, modId, shipped = [], onChanged }: Fil
   const { run, pending } = useAction();
   const confirm = useConfirm();
   const [viewing, setViewing] = useState<string | null>(null);
+  // Files marked as not used are left out of the table, so it shows what there still is to decide on.
+  const [showUnused, setShowUnused] = useState(false);
 
   // A file that exists is deleted; a missing one only loses its entry in cfgeconomycore.xml.
   const remove = async (file: EconomyFile) => {
@@ -60,130 +62,138 @@ export function FileTable({ folder, files, modId, shipped = [], onChanged }: Fil
   const open = shipped.filter((file) => !file.unused && !isReplaced(file));
   const replaced = shipped.filter((file) => !file.unused && isReplaced(file));
   const unused = shipped.filter((file) => file.unused);
+  const listed = [...open, ...replaced, ...(showUnused ? unused : [])];
 
   return (
-    <div className="table-scroll">
-      <table className="file-table">
-        <thead>
-          <tr>
-            <th>File</th>
-            <th>Status</th>
-            <th>Kind</th>
-            <th className="num">Entries</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {files.map((file, index) => (
-            <tr key={`${file.name}-${index}`}>
-              <td>
-                <span className="mono" title={file.path}>
-                  {file.name}
-                </span>
-              </td>
-              <td>{file.exists ? <Badge tone="ok">Loaded</Badge> : <Badge tone="warn">File missing</Badge>}</td>
-              <td>
-                <span className="tag">{file.type}</span>
-              </td>
-              <td className="num">{file.entries ?? '–'}</td>
-              <td className="actions">
-                {file.exists && (
-                  <ButtonLink variant="ghost" href={`#/config/files?path=${encodeURIComponent(file.path)}`}>
-                    Open
-                  </ButtonLink>
-                )}
-                <Button variant={file.exists ? 'ghost-danger' : 'ghost'} disabled={pending} onClick={() => void remove(file)}>
-                  {file.exists ? 'Delete' : 'Remove'}
-                </Button>
-              </td>
+    <>
+      <div className="table-scroll" hidden={files.length === 0 && listed.length === 0 && unused.length > 0}>
+        <table className="file-table">
+          <thead>
+            <tr>
+              <th>File</th>
+              <th>Status</th>
+              <th>Kind</th>
+              <th className="num">Entries</th>
+              <th />
             </tr>
-          ))}
-          {[...open, ...replaced, ...unused].map((file) => (
-            <tr key={file.path} className={file.unused || isReplaced(file) ? 'replaced' : undefined}>
-              <td>
-                <span className="mono" title={file.path}>
-                  {file.path}
-                </span>
-              </td>
-              {file.unused ? (
-                <>
-                  <td>
-                    <Badge tone="muted" title="Hidden from the list unless you show these files">
-                      Not used
-                    </Badge>
-                  </td>
-                  <td>
-                    <span className="tag">{'type' in file ? file.type : 'merge'}</span>
-                  </td>
-                  <td className="num">{'type' in file ? (file.entries ?? '–') : '–'}</td>
-                  <td className="actions">
-                    <Button variant="ghost" onClick={() => setViewing(file.path)}>
-                      View
-                    </Button>
-                    <Button variant="ghost" disabled={pending} onClick={() => void mark(file.path, false)}>
-                      Use again
-                    </Button>
-                  </td>
-                </>
-              ) : 'type' in file ? (
-                <>
-                  <td>
-                    {file.replaced ? (
-                      <Badge tone="muted" title="This mod's folder loads a list of your own of this kind">
-                        Replaced
+          </thead>
+          <tbody>
+            {files.map((file, index) => (
+              <tr key={`${file.name}-${index}`}>
+                <td>
+                  <span className="mono" title={file.path}>
+                    {file.name}
+                  </span>
+                </td>
+                <td>{file.exists ? <Badge tone="ok">Loaded</Badge> : <Badge tone="warn">File missing</Badge>}</td>
+                <td>
+                  <span className="tag">{file.type}</span>
+                </td>
+                <td className="num">{file.entries ?? '–'}</td>
+                <td className="actions">
+                  {file.exists && (
+                    <ButtonLink variant="ghost" href={`#/config/files?path=${encodeURIComponent(file.path)}`}>
+                      Open
+                    </ButtonLink>
+                  )}
+                  <Button variant={file.exists ? 'ghost-danger' : 'ghost'} disabled={pending} onClick={() => void remove(file)}>
+                    {file.exists ? 'Delete' : 'Remove'}
+                  </Button>
+                </td>
+              </tr>
+            ))}
+            {listed.map((file) => (
+              <tr key={file.path} className={file.unused || isReplaced(file) ? 'replaced' : undefined}>
+                <td>
+                  <span className="mono" title={file.path}>
+                    {file.path}
+                  </span>
+                </td>
+                {file.unused ? (
+                  <>
+                    <td>
+                      <Badge tone="muted" title="Hidden from the list unless you show these files">
+                        Not used
                       </Badge>
-                    ) : (
-                      <Badge tone="warn">Not loaded</Badge>
-                    )}
-                  </td>
-                  <td>
-                    <span className="tag">{file.type}</span>
-                  </td>
-                  <td className="num">{file.entries ?? '–'}</td>
-                  <td className="actions">
-                    <Button variant="ghost" onClick={() => setViewing(file.path)}>
-                      View
-                    </Button>
-                    <Button variant="ghost" disabled={pending} onClick={() => void add(file.path)}>
-                      Add
-                    </Button>
-                    <Button variant="ghost" disabled={pending} onClick={() => void mark(file.path, true)}>
-                      Not used
-                    </Button>
-                  </td>
-                </>
-              ) : (
-                <>
-                  <td />
-                  <td colSpan={2} className="warn-text">
-                    Merge into <code>{file.mergeInto}</code> by hand
-                  </td>
-                  <td className="actions">
-                    <Button variant="ghost" onClick={() => setViewing(file.path)}>
-                      View
-                    </Button>
-                    <Button variant="ghost" disabled={pending} onClick={() => void mark(file.path, true)}>
-                      Not used
-                    </Button>
-                  </td>
-                </>
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {viewing !== null && modId && (
-        <ShippedPreviewDialog
-          modId={modId}
-          path={viewing}
-          onAdd={() => {
-            setViewing(null);
-            void add(viewing);
-          }}
-          onClose={() => setViewing(null)}
-        />
+                    </td>
+                    <td>
+                      <span className="tag">{'type' in file ? file.type : 'merge'}</span>
+                    </td>
+                    <td className="num">{'type' in file ? (file.entries ?? '–') : '–'}</td>
+                    <td className="actions">
+                      <Button variant="ghost" onClick={() => setViewing(file.path)}>
+                        View
+                      </Button>
+                      <Button variant="ghost" disabled={pending} onClick={() => void mark(file.path, false)}>
+                        Use again
+                      </Button>
+                    </td>
+                  </>
+                ) : 'type' in file ? (
+                  <>
+                    <td>
+                      {file.replaced ? (
+                        <Badge tone="muted" title="This mod's folder loads a list of your own of this kind">
+                          Replaced
+                        </Badge>
+                      ) : (
+                        <Badge tone="warn">Not loaded</Badge>
+                      )}
+                    </td>
+                    <td>
+                      <span className="tag">{file.type}</span>
+                    </td>
+                    <td className="num">{file.entries ?? '–'}</td>
+                    <td className="actions">
+                      <Button variant="ghost" onClick={() => setViewing(file.path)}>
+                        View
+                      </Button>
+                      <Button variant="ghost" disabled={pending} onClick={() => void add(file.path)}>
+                        Add
+                      </Button>
+                      <Button variant="ghost" disabled={pending} onClick={() => void mark(file.path, true)}>
+                        Not used
+                      </Button>
+                    </td>
+                  </>
+                ) : (
+                  <>
+                    <td />
+                    <td colSpan={2} className="warn-text">
+                      Merge into <code>{file.mergeInto}</code> by hand
+                    </td>
+                    <td className="actions">
+                      <Button variant="ghost" onClick={() => setViewing(file.path)}>
+                        View
+                      </Button>
+                      <Button variant="ghost" disabled={pending} onClick={() => void mark(file.path, true)}>
+                        Not used
+                      </Button>
+                    </td>
+                  </>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {viewing !== null && modId && (
+          <ShippedPreviewDialog
+            modId={modId}
+            path={viewing}
+            onAdd={() => {
+              setViewing(null);
+              void add(viewing);
+            }}
+            onClose={() => setViewing(null)}
+          />
+        )}
+      </div>
+      {unused.length > 0 && (
+        <Button variant="ghost" aria-expanded={showUnused} onClick={() => setShowUnused(!showUnused)}>
+          {showUnused ? '▾' : '▸'} {unused.length} not used
+        </Button>
       )}
-    </div>
+    </>
   );
 }
 
