@@ -203,6 +203,11 @@
 }
 
 @media (max-width: 700px) {
+  .loot-table th:first-child,
+  .loot-table td:first-child {
+    position: static;
+  }
+
   .loot-dialog {
     min-width: 0;
   }
