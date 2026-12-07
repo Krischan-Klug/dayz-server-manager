@@ -14,6 +14,20 @@ const numberKeys = ['nominal', 'min', 'lifetime', 'restock', 'quantmin', 'quantm
 type NumberKey = (typeof numberKeys)[number];
 type SortKey = 'name' | NumberKey | 'category' | 'usage';
 
+/** What each column of the table means, shown as the tooltip of its header. */
+const COLUMN_HELP: Record<SortKey, string> = {
+  name: "The item's class name, as the game knows it.",
+  nominal: 'How many of this item the game tries to keep in the world.',
+  min: 'The game spawns more of this item when fewer than this many exist, up to the nominal amount.',
+  lifetime: 'Seconds an item lies untouched in the world before the game removes it.',
+  restock: 'Seconds the game waits before it may respawn this item after one was removed. 0 spawns it without a wait.',
+  quantmin: 'Lowest fill of a newly spawned item, as a percentage of its capacity (ammo count, liquid). -1 for items without a quantity.',
+  quantmax: 'Highest fill of a newly spawned item, as a percentage of its capacity (ammo count, liquid). -1 for items without a quantity.',
+  cost: "A weight the game's loot selection uses. Vanilla files mostly keep 100.",
+  category: 'The loot category from cfglimitsdefinition.xml that groups this item for spawning.',
+  usage: 'Where the item can spawn, such as military or police, from the usages in cfglimitsdefinition.xml.',
+};
+
 export function Loot() {
   const overview = useLoad(api.lootFiles);
   const [selected, setSelected] = useState<string>();
@@ -161,7 +175,7 @@ function Editor({ file, lists, initial, onReloadOverview }: { file: LootFile; li
         <Field label="Usage" width="s"><select value={usage} onChange={(event) => setUsage(event.target.value)}><option value="">All usages</option>{lists.usages.map((value) => <option key={value}>{value}</option>)}</select></Field>
       </div>
       <div className="table-scroll loot-table-scroll">
-        <table className="loot-table"><thead><tr><th className="loot-actions-head" aria-label="Actions" /><th><button type="button" onClick={() => changeSort('name')}>Name {sort.key === 'name' && (sort.descending ? '↓' : '↑')}</button></th>{(['nominal', 'min', 'lifetime', 'restock', 'quantmin', 'quantmax', 'cost', 'category', 'usage'] as SortKey[]).map((key) => <th key={key}><button type="button" onClick={() => changeSort(key)}>{key === 'quantmin' ? 'Quant min' : key === 'quantmax' ? 'Quant max' : key.charAt(0).toUpperCase() + key.slice(1)} {sort.key === key && (sort.descending ? '↓' : '↑')}</button></th>)}</tr></thead>
+        <table className="loot-table"><thead><tr><th className="loot-actions-head" aria-label="Actions" /><th><button type="button" title={COLUMN_HELP.name} onClick={() => changeSort('name')}>Name {sort.key === 'name' && (sort.descending ? '↓' : '↑')}</button></th>{(['nominal', 'min', 'lifetime', 'restock', 'quantmin', 'quantmax', 'cost', 'category', 'usage'] as SortKey[]).map((key) => <th key={key}><button type="button" title={COLUMN_HELP[key]} onClick={() => changeSort(key)}>{key === 'quantmin' ? 'Quant min' : key === 'quantmax' ? 'Quant max' : key.charAt(0).toUpperCase() + key.slice(1)} {sort.key === key && (sort.descending ? '↓' : '↑')}</button></th>)}</tr></thead>
           <tbody>{visible.map((type) => <LootRow key={type.name} type={type} changed={isLootTypeChanged(draft, type)} onEdit={openEdit} onDuplicate={duplicate} onDelete={remove} onPatch={patchType} />)}</tbody>
         </table>
       </div>
