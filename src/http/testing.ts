@@ -30,6 +30,7 @@ import { PlayerTracker } from '../players/tracker.js';
 import { ServerController } from '../server/controller.js';
 import type { Role } from '../shared/roles.js';
 import type { Backup, ConfigPackage, Origin, ServerAction, SetupRequest, Status } from '../shared/types.js';
+import { SteamGuardRequired } from '../steam/steamcmd.js';
 import type { Workshop } from '../steam/workshop.js';
 import { CHEAP_PASSWORDS, FakeRunner, tempDir } from '../testing.js';
 import { UserStore } from '../users.js';
@@ -239,6 +240,9 @@ function serve({ dir, serverDir, accounts, users, store, files, logs, eventLog, 
   known.seen({ slot: 3, name: 'Cheater', guid: OTHER_GUID });
   const steamChecks: string[] = [];
   let steamFailure: string | null = null;
+  /** Steam Guard is on for the account: a check without a code is refused */
+  let steamGuard = false;
+  const guardCodes: (string | undefined)[] = [];
   /** A Steam check waits for this, so a test can look at it while it runs */
   let steamGate: Promise<void> | undefined;
   const hookRequests: { url: string; body: string }[] = [];
@@ -266,10 +270,12 @@ function serve({ dir, serverDir, accounts, users, store, files, logs, eventLog, 
     store,
     steam: {
       installed: true,
-      checkLogin: async ({ username }, progress) => {
+      checkLogin: async ({ username, guardCode }, progress) => {
         steamChecks.push(username);
+        guardCodes.push(guardCode);
         progress?.({ kind: 'login' });
         await steamGate;
+        if (steamGuard && !guardCode) throw new SteamGuardRequired('Steam Guard is on for this account');
         if (steamFailure) throw new Error(steamFailure);
       },
     },
@@ -340,6 +346,9 @@ function serve({ dir, serverDir, accounts, users, store, files, logs, eventLog, 
     call,
     login,
     failSteam: (message: string | null) => (steamFailure = message),
+    /** Steam Guard is on for the account from now on */
+    guardSteam: () => (steamGuard = true),
+    guardCodes,
     /** Holds every Steam check from now on until the returned function is called. */
     holdSteam: () => {
       let release!: () => void;

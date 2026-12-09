@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { measureOf } from '../../src/shared/progress';
 import { MIN_PASSWORD_LENGTH, USER_NAME, USER_NAME_RULE } from '../../src/shared/roles';
 import type { SetupInfo } from '../../src/shared/types';
-import { api, ApiError } from './api';
+import { api, ApiError, needsGuardCode } from './api';
 import { useAction, useLoad } from './async';
 import { Banner, Button, Check, Field, LoadingCard, ProgressBar } from './components';
 import { CheckIcon, StartIcon, TransferIcon } from './icons';
@@ -29,6 +29,9 @@ interface Form {
   ownerPasswordRepeat: string;
   steamUsername: string;
   steamPassword: string;
+  /** The Steam Guard code of the account, asked for once the check says the account needs one */
+  guardCode: string;
+  askGuard: boolean;
   withoutSteam: boolean;
   steamApiKey: string;
 }
@@ -40,6 +43,8 @@ const EMPTY: Form = {
   ownerPasswordRepeat: '',
   steamUsername: '',
   steamPassword: '',
+  guardCode: '',
+  askGuard: false,
   withoutSteam: false,
   steamApiKey: '',
 };
@@ -55,7 +60,7 @@ function isValid(step: Step, form: Form, info: SetupInfo): boolean {
     case 'owner':
       return USER_NAME.test(ownerNameOf(form)) && form.ownerPassword.length >= MIN_PASSWORD_LENGTH && form.ownerPassword === form.ownerPasswordRepeat;
     case 'steam':
-      return form.withoutSteam || (form.steamUsername.trim() !== '' && form.steamPassword !== '');
+      return form.withoutSteam || (form.steamUsername.trim() !== '' && form.steamPassword !== '' && (!form.askGuard || form.guardCode.trim() !== ''));
     case 'apiKey':
       return true;
   }
@@ -139,8 +144,15 @@ function Wizard({ info: loaded, askOwner, onDone }: SetupProps & { info: SetupIn
     if (pending || !valid) return;
     void attempt(async () => {
       if (checksSteam) {
-        await api.verifySteam(form.steamUsername.trim(), form.steamPassword, code);
+        try {
+          await api.verifySteam(form.steamUsername.trim(), form.steamPassword, code, form.askGuard ? form.guardCode.trim() : undefined);
+        } catch (error) {
+          // Steam Guard is on: the field for its code appears, and the same step goes on with it.
+          if (needsGuardCode(error)) setForm({ ...form, askGuard: true });
+          throw error;
+        }
         setChecked({ ...checked, steam: steamOf(form) });
+        setForm({ ...form, guardCode: '', askGuard: false });
         setInfo({ ...info, steamcmdInstalled: true });
       }
       if (checksKey) {
@@ -250,8 +262,8 @@ function StepContent({ step, form, info, askOwner, codeError, patch }: StepProps
             <ul className="hints">
               {askOwner && <li>A name and a password for yourself, to sign in to this page.</li>}
               <li>
-                {info.serverInstalled ? 'For game updates and mods: a' : 'A'} Steam account that owns DayZ, with Steam Guard off. A separate account for the server
-                works well.
+                {info.serverInstalled ? 'For game updates and mods: a' : 'A'} Steam account that owns DayZ. With Steam Guard on, the check asks for its code once. A separate
+                account for the server works well.
               </li>
               <li>Optional: a Steam Web API key, for the Workshop search.</li>
             </ul>
@@ -318,6 +330,11 @@ function StepContent({ step, form, info, askOwner, codeError, patch }: StepProps
             <Field label="Password">
               <input type="password" autoComplete="off" value={form.steamPassword} onChange={(event) => patch({ steamPassword: event.target.value })} />
             </Field>
+            {form.askGuard && (
+              <Field label="Steam Guard code" help="From the e-mail Steam just sent, or from your authenticator app.">
+                <input className="mono" autoFocus autoComplete="one-time-code" value={form.guardCode} onChange={(event) => patch({ guardCode: event.target.value })} />
+              </Field>
+            )}
           </fieldset>
           {info.serverInstalled && (
             <>

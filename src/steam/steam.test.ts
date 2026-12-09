@@ -9,7 +9,7 @@ import { LogBus } from '../logs.js';
 import { settle, tempDir, tempFile } from '../testing.js';
 import { lookup, parseKeyValues, readBlock } from './acf.js';
 import type { SteamEvent } from './progress.js';
-import { installSteamCmd, parseLatestBuild, scriptLine, steamAccountProblem, SteamCmd } from './steamcmd.js';
+import { installSteamCmd, parseLatestBuild, scriptLine, steamAccountProblem, SteamCmd, SteamGuardRequired } from './steamcmd.js';
 import { folderName, parseWorkshopId, Workshop } from './workshop.js';
 
 const APP_INFO = `Redirecting stderr to '/home/steam/logs/stderr.txt'
@@ -228,11 +228,38 @@ describe('SteamCmd', () => {
     output = "Logging in user 'someone' to Steam Public...FAILED (Invalid Password)";
     await expect(cmd.checkLogin({ username: 'someone', password: 'x' })).rejects.toThrow('wrong account name or password');
     output = "Logging in user 'someone' to Steam Public...FAILED (Account Logon Denied)";
-    await expect(cmd.checkLogin({ username: 'someone', password: 'x' })).rejects.toThrow('Steam Guard');
+    await expect(cmd.checkLogin({ username: 'someone', password: 'x' })).rejects.toThrow(SteamGuardRequired);
     output = "Logging in user 'someone' to Steam Public...FAILED (Rate Limit Exceeded)";
     await expect(cmd.checkLogin({ username: 'someone', password: 'x' })).rejects.toThrow('too many attempts');
     output = "Logging in user 'someone' to Steam Public...FAILED (Something New)";
     await expect(cmd.checkLogin({ username: 'someone', password: 'x' })).rejects.toThrow('Steam login failed: Something New');
+  });
+
+  it('sends a Steam Guard code on the login line, and asks for one when Steam wants it', async () => {
+    // SteamCMD says it was given a code: that is no failure.
+    let output = "Steam Guard code provided.\nLogging in user 'someone' [U:1:1] to Steam Public...OK\nWaiting for user info...OK";
+    const { cmd, runs } = steam(tempDir(), () => output);
+    await cmd.checkLogin({ username: 'someone', password: 'candidate', guardCode: 'AB12C' });
+    expect(runs[0]).toEqual(['@NoPromptForPassword 1', 'login someone candidate AB12C', 'quit']);
+
+    // Without a code, as Steam answers an unknown computer.
+    output = 'This computer has not been authenticated for your account using Steam Guard.\nERROR (Account Logon Denied)';
+    await expect(cmd.checkLogin({ username: 'someone', password: 'candidate' })).rejects.toThrow(/Steam Guard is on for this account/);
+    // A code Steam does not take: asked for again, with its own message.
+    output = "Steam Guard code provided.\nLogging in user 'someone' to Steam Public...FAILED (Invalid Login Auth Code)";
+    const refused = cmd.checkLogin({ username: 'someone', password: 'candidate', guardCode: 'WRONG' });
+    await expect(refused).rejects.toThrow(SteamGuardRequired);
+    await expect(refused).rejects.toThrow(/did not accept the Steam Guard code/);
+
+    expect(steamAccountProblem({ username: 'someone', password: 'x', guardCode: 'a b' })).toMatch(/Steam Guard code/);
+    expect(steamAccountProblem({ username: 'someone', password: 'x', guardCode: 'AB12C' })).toBeNull();
+  });
+
+  it('tells a download that Steam Guard stopped where to enter a new code', async () => {
+    const { cmd } = steam(tempDir(), () => "Logging in user 'user' to Steam Public...FAILED (Account Logon Denied)");
+    const failed = cmd.update({ game: true, modIds: [] });
+    await expect(failed).rejects.toThrow(/Steam Guard needs a new code/);
+    await expect(failed).rejects.not.toThrow(SteamGuardRequired);
   });
 
   it('uses the account as it is at each download', async () => {

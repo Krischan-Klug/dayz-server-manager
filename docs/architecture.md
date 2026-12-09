@@ -172,8 +172,14 @@ so a password like `x +quit` would turn into commands.
 
 - Account names must match Steam's rules (3 to 64 letters, digits or `_`). Passwords with `"` or
   control characters cannot be passed and are refused.
-- SteamCMD is never asked for input. With Steam Guard on, the login fails with Steam's message,
-  or, when Steam waits for a confirmation instead, the check gives up after 3 minutes and says so.
+- SteamCMD is never asked for input. With Steam Guard on, a check without a code fails with
+  `SteamGuardRequired` (HTTP 422, `guardRequired: true`). The UI then asks for the code and repeats
+  the check with it on the login line (`login <name> <password> <code>`). SteamCMD keeps what that
+  login authorizes in its home folder, the steam volume, so every later login uses the password
+  alone; the code is used for the check and never saved. If Steam Guard stops a later login, for
+  instance when the steam volume was lost, the message points to Config → Access & permissions,
+  where entering the account again asks for a new code. When Steam waits for a confirmation in the
+  Steam app instead, the check gives up after 3 minutes and says so.
 - A run that prints nothing for too long is stopped with a message: 3 minutes for a login check,
   5 for the update check, 60 for downloads, since a Workshop item prints nothing until complete.
 - Stopping a run, after such a silence or when a manual operation takes over from a mod download,
