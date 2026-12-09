@@ -999,7 +999,7 @@ fieldset:disabled .toggle,
 }
 
 /* MenuButton: the list of actions, a popover placed below its button. */
-.menu {
+.action-menu {
   position: fixed;
   inset: auto;
   margin: 0;
@@ -1013,7 +1013,7 @@ fieldset:disabled .toggle,
   box-shadow: var(--shadow-pop);
 }
 
-.menu-item {
+.action-menu-item {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -1029,18 +1029,18 @@ fieldset:disabled .toggle,
   cursor: pointer;
 }
 
-.menu-item:hover:not(:disabled),
-.menu-item:focus-visible {
+.action-menu-item:hover:not(:disabled),
+.action-menu-item:focus-visible {
   background: var(--panel);
   outline: none;
 }
 
-.menu-item:disabled {
+.action-menu-item:disabled {
   opacity: 0.5;
   cursor: default;
 }
 
-.menu-item .hint {
+.action-menu-item .hint {
   font-size: var(--fs-label);
   color: var(--muted);
 }

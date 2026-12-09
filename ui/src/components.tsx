@@ -186,13 +186,13 @@ export function MenuButton({ label, items, variant, icon: Icon, className, ...pr
         {label}
         <ChevronDownIcon />
       </button>
-      <div ref={menu} id={id} popover="auto" role="menu" aria-label={label} className="menu" onKeyDown={move}>
+      <div ref={menu} id={id} popover="auto" role="menu" aria-label={label} className="action-menu" onKeyDown={move}>
         {items.map((item) => (
           <button
             key={item.label}
             type="button"
             role="menuitem"
-            className="menu-item"
+            className="action-menu-item"
             disabled={item.disabled}
             onClick={() => {
               menu.current!.hidePopover();
