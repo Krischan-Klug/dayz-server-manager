@@ -407,7 +407,19 @@ describe('Workshop', () => {
         { id: '2', title: 'Sahrani', previewUrl: 'https://img/2.jpg', fileSize: 2554807928, updatedAt: '2025-11-24T16:00:00.000Z', subscriptions: 5000 },
       ],
     });
-    expect(Object.fromEntries(requests[0]!.params)).toMatchObject({ key: 'key', appid: '221100', search_text: 'sahrani', page: '3', numperpage: '20', query_type: '11' });
+    expect(Object.fromEntries(requests[0]!.params)).toMatchObject({
+      key: 'key',
+      appid: '221100',
+      search_text: 'sahrani',
+      page: '3',
+      numperpage: '20',
+      query_type: '12',
+      return_details: 'true',
+    });
+
+    // Without text: the most subscribed, not a text search with nothing to match.
+    await new Workshop(() => 'key', fetchFn).search('', 1);
+    expect(Object.fromEntries(requests[1]!.params)).toMatchObject({ search_text: '', page: '1', query_type: '9' });
   });
 
   it('uses the key as it is at each request', async () => {
