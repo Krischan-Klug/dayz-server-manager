@@ -188,6 +188,8 @@ export const api = {
   files: () => request<ConfigFile[]>('GET', '/files'),
   /** The text and its revision, which changes with every change of the file */
   readFile: (path: string) => request<FileText>('GET', `/files/content${query(path)}`),
+  /** Where a file of the tree downloads from, the version on the server */
+  fileUrl: (path: string) => `/api/files/download${query(path)}`,
   /**
    * Replaces the `revision` that was read, or creates the file for `null`. Refused with 409 when the
    * file exists already or, with `stale`, changed since; with 422 and `{ error, line }` for XML or

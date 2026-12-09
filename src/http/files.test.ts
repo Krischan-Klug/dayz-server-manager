@@ -55,4 +55,24 @@ describe('config file syntax on save', () => {
     expect(events).toEqual(['changed: File deleted: profiles/Mod/notes.txt (by boss)']);
     expect(server.restartNotes).toBe(1);
   });
+
+  it('downloads any file of the tree as it is on the server, and nothing outside it', async () => {
+    const { call, cookie, dir } = await setUp();
+    const bytes = Buffer.from([0, 1, 2, 255, 254]);
+    fs.mkdirSync(path.join(dir, 'server/profiles/Mod'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'server/profiles/Mod/data.bin'), bytes);
+    await call('PUT', '/api/files/content', { path: 'profiles/Mod/notes.txt', content: 'v1', revision: null }, cookie);
+
+    const binary = await call('GET', '/api/files/download?path=profiles/Mod/data.bin', undefined, cookie);
+    expect(binary.status).toBe(200);
+    expect(binary.raw.equals(bytes)).toBe(true);
+    expect(binary.headers['content-disposition']).toBe('attachment; filename="data.bin"');
+    expect((await call('GET', '/api/files/download?path=profiles/Mod/notes.txt', undefined, cookie)).body).toBe('v1');
+
+    expect((await call('GET', '/api/files/download?path=profiles/Mod/gone.txt', undefined, cookie)).status).toBe(404);
+    expect((await call('GET', '/api/files/download?path=profiles/Mod', undefined, cookie)).status).toBe(404);
+    expect((await call('GET', '/api/files/download', undefined, cookie)).status).toBe(400);
+    expect((await call('GET', '/api/files/download?path=profiles/../../secrets.json', undefined, cookie)).status).toBeGreaterThanOrEqual(400);
+    expect((await call('GET', '/api/files/download?path=profiles/Mod/notes.txt')).status).toBe(401);
+  });
 });
