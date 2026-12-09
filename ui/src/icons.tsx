@@ -223,6 +223,8 @@ export const ArrowUpIcon = icon(<path d="M12 19V5M5 12l7-7 7 7" />);
 
 export const ArrowDownIcon = icon(<path d="M12 5v14M5 12l7 7 7-7" />);
 
+export const ChevronDownIcon = icon(<path d="M6 9l6 6 6-6" />);
+
 export const TrashIcon = icon(<path d="M4 7h16M9 7V4h6v3M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12M10 11v6M14 11v6" />);
 
 export const PlusIcon = icon(<path d="M12 5v14M5 12h14" />);

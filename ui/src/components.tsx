@@ -4,6 +4,7 @@ import {
   isValidElement,
   lazy,
   Suspense,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -20,7 +21,7 @@ import { ROLE_LABELS, type Role } from '../../src/shared/roles';
 import { fractionOf } from '../../src/shared/progress';
 import type { Progress } from '../../src/shared/types';
 import type { Load } from './async';
-import { HelpIcon, RefreshIcon, UploadIcon, type Icon } from './icons';
+import { ChevronDownIcon, HelpIcon, RefreshIcon, UploadIcon, type Icon } from './icons';
 
 /** Status colours, defined once in the stylesheet as `.tone-*`. */
 export type Tone = 'ok' | 'warn' | 'error' | 'info' | 'muted';
@@ -115,6 +116,96 @@ type IconButtonProps = Omit<ButtonProps, 'children' | 'className' | 'title' | 'v
 /** A button that shows only its icon; the label is its accessible name and tooltip. */
 export function IconButton({ label, ...props }: IconButtonProps) {
   return <Button variant="ghost" className="icon-only" aria-label={label} title={label} {...props} />;
+}
+
+/** An action of a `MenuButton`. */
+export interface MenuItem {
+  label: string;
+  /** A line below the label: what the action does */
+  hint?: string;
+  disabled?: boolean;
+  onSelect: () => void;
+}
+
+type MenuButtonProps = Omit<ButtonProps, 'onClick' | 'children'> & {
+  /** The button's label; a chevron follows it */
+  label: string;
+  items: MenuItem[];
+};
+
+/**
+ * A button that opens a short list of actions below it, as a popover: a click outside or Escape
+ * closes it, the arrow keys move between the actions, and focus goes back to the button.
+ */
+export function MenuButton({ label, items, variant, icon: Icon, className, ...props }: MenuButtonProps) {
+  const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    const element = menu.current!;
+    const toggled = (event: Event) => {
+      const opened = (event as ToggleEvent).newState === 'open';
+      setOpen(opened);
+      if (!opened) {
+        if (element.contains(document.activeElement)) button.current?.focus();
+        return;
+      }
+      // Below the button, inside the viewport.
+      const anchor = button.current!.getBoundingClientRect();
+      element.style.top = `${anchor.bottom + 4}px`;
+      element.style.left = `${Math.max(8, Math.min(anchor.left, window.innerWidth - element.offsetWidth - 8))}px`;
+      element.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    };
+    element.addEventListener('toggle', toggled);
+    return () => element.removeEventListener('toggle', toggled);
+  }, []);
+
+  const move = (event: KeyboardEvent<HTMLDivElement>) => {
+    const actions = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')];
+    const at = actions.indexOf(document.activeElement as HTMLButtonElement);
+    const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: actions.length - 1 }[event.key];
+    if (next === undefined || actions.length === 0) return;
+    event.preventDefault();
+    actions[(next + actions.length) % actions.length]!.focus();
+  };
+
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className={buttonClass(variant, className)}
+        popoverTarget={id}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        {...props}
+      >
+        {Icon && <Icon />}
+        {label}
+        <ChevronDownIcon />
+      </button>
+      <div ref={menu} id={id} popover="auto" role="menu" aria-label={label} className="menu" onKeyDown={move}>
+        {items.map((item) => (
+          <button
+            key={item.label}
+            type="button"
+            role="menuitem"
+            className="menu-item"
+            disabled={item.disabled}
+            onClick={() => {
+              menu.current!.hidePopover();
+              item.onSelect();
+            }}
+          >
+            <span>{item.label}</span>
+            {item.hint && <span className="hint">{item.hint}</span>}
+          </button>
+        ))}
+      </div>
+    </>
+  );
 }
 
 type UploadButtonProps = Omit<ButtonProps, 'onClick' | 'icon'> & {
