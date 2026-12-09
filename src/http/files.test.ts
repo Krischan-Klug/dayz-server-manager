@@ -69,6 +69,12 @@ describe('config file syntax on save', () => {
     expect(binary.headers['content-disposition']).toBe('attachment; filename="data.bin"');
     expect((await call('GET', '/api/files/download?path=profiles/Mod/notes.txt', undefined, cookie)).body).toBe('v1');
 
+    // A name a header cannot carry as it is: its UTF-8 form, and a plain stand-in.
+    fs.writeFileSync(path.join(dir, 'server/profiles/Mod/Händler € (1).json'), '{}');
+    const named = await call('GET', `/api/files/download?path=${encodeURIComponent('profiles/Mod/Händler € (1).json')}`, undefined, cookie);
+    expect(named.status).toBe(200);
+    expect(named.headers['content-disposition']).toBe(`attachment; filename="H_ndler _ (1).json"; filename*=UTF-8''H%C3%A4ndler%20%E2%82%AC%20%281%29.json`);
+
     expect((await call('GET', '/api/files/download?path=profiles/Mod/gone.txt', undefined, cookie)).status).toBe(404);
     expect((await call('GET', '/api/files/download?path=profiles/Mod', undefined, cookie)).status).toBe(404);
     expect((await call('GET', '/api/files/download', undefined, cookie)).status).toBe(400);
