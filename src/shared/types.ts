@@ -122,6 +122,10 @@ export interface KnownPlayer {
   names: string[];
   /** The last join or leave */
   lastSeen: string;
+  /** How often the player joined */
+  sessions: number;
+  /** Total time connected, from join to leave, in milliseconds; a session still going counts up to now */
+  playtimeMs: number;
 }
 
 /** An entry of BattlEye's ban list. */

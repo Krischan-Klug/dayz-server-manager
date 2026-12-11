@@ -16,12 +16,18 @@ const knownPlayer = z.object({
   name: z.string(),
   names: z.array(z.string()).default([]),
   lastSeen: z.string(),
+  sessions: z.number().int().nonnegative().default(0),
+  playtimeMs: z.number().nonnegative().default(0),
 }) satisfies z.ZodType<KnownPlayer>;
 
 /** `players.json` */
 const fileSchema = z.object({
   version: z.literal(1).default(1),
   players: z.array(knownPlayer).default([]),
+  /** Sessions going when the file was written: GUID to join time */
+  open: z.record(z.string(), z.string()).default({}),
+  /** When the file was written: the latest time a session going then is known to have lasted */
+  savedAt: z.string().optional(),
 });
 
 interface KnownPlayersOptions {
@@ -31,12 +37,17 @@ interface KnownPlayersOptions {
 }
 
 /**
- * Every player who has been on the server, by BattlEye GUID, in `players.json`. Written a while
- * after a change, so a burst of joins is one write. Holds no IP addresses. It is only a cache of
+ * Every player who has been on the server, by BattlEye GUID, in `players.json`, with the number
+ * of sessions and the time connected, from join to leave. Sessions still going are written too, so
+ * a manager that restarts while the game runs carries them on (`adopt`). Written a while after a
+ * change, so a burst of joins is one write. Holds no IP addresses. It is only a cache of
  * who was seen: a file that cannot be read is moved aside and a new list begins.
  */
 export class KnownPlayers {
   private readonly players = new Map<string, KnownPlayer>();
+  /** Sessions going: GUID to join time */
+  private readonly open = new Map<string, string>();
+  private savedAt: string | undefined;
   private readonly capacity: number;
   private readonly writeDelayMs: number;
   private readonly now: () => Date;
@@ -52,9 +63,11 @@ export class KnownPlayers {
     this.now = options.now ?? (() => new Date());
     if (!fs.existsSync(file)) return;
     try {
-      const { players } = fileSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8')));
+      const { players, open, savedAt } = fileSchema.parse(JSON.parse(fs.readFileSync(file, 'utf8')));
       players.sort((a, b) => a.lastSeen.localeCompare(b.lastSeen));
       for (const player of players) this.players.set(player.guid, player);
+      for (const [guid, since] of Object.entries(open)) this.open.set(guid, since);
+      this.savedAt = savedAt;
     } catch (error) {
       const aside = `${file}.unreadable`;
       fs.renameSync(file, aside);
@@ -62,23 +75,42 @@ export class KnownPlayers {
     }
   }
 
-  /** Notes a player who joined or left. */
-  seen({ guid, name }: PlayerRef): void {
+  /** Notes a player who joined: one more session, going until `left`. */
+  joined(player: PlayerRef): void {
+    this.touch(player, player.since);
+    this.open.set(player.guid, player.since);
+    this.update(player.guid, (known) => ({ ...known, sessions: known.sessions + 1 }));
+  }
+
+  /** Notes a player who left: the session ends now. */
+  left(player: PlayerRef): void {
     const at = this.now().toISOString();
-    const earlier = this.players.get(guid);
-    const names = [...(earlier?.names ?? []).filter((other) => other !== name), name].slice(-MAX_NAMES);
-    // Map order is the order of the last sighting, so the oldest come first.
-    this.players.delete(guid);
-    this.players.set(guid, { guid, name, names, lastSeen: at });
-    for (const oldest of this.players.keys()) {
-      if (this.players.size <= this.capacity) break;
-      this.players.delete(oldest);
+    this.touch(player, at);
+    this.close(player.guid, at, player.since);
+  }
+
+  /**
+   * Takes over the players found online when the manager starts. A session the file knows to be going
+   * carries on; anyone else begins one now. A session of someone no longer online ended when the
+   * file was last written, the latest time known.
+   */
+  adopt(players: PlayerRef[]): void {
+    const online = new Set(players.map(({ guid }) => guid));
+    const at = this.now().toISOString();
+    for (const [guid, since] of [...this.open]) {
+      if (online.has(guid)) continue;
+      const end = this.savedAt && this.savedAt < at ? this.savedAt : at;
+      this.close(guid, end, since);
     }
-    this.timer ??= setTimeout(() => this.flush(), this.writeDelayMs);
+    for (const player of players) {
+      if (this.open.has(player.guid)) this.touch(player, at);
+      else this.joined(player);
+    }
   }
 
   get(guid: string): KnownPlayer | undefined {
-    return this.players.get(guid);
+    const known = this.players.get(guid);
+    return known && this.withOpenSession(known);
   }
 
   /** The players a name of whom, or whose GUID, contains the text; the last seen first. */
@@ -87,20 +119,62 @@ export class KnownPlayers {
     const found: KnownPlayer[] = [];
     for (const player of [...this.players.values()].reverse()) {
       if (found.length >= limit) break;
-      if (!query || player.guid.includes(query) || player.names.some((name) => name.toLowerCase().includes(query))) found.push(player);
+      if (!query || player.guid.includes(query) || player.names.some((name) => name.toLowerCase().includes(query))) found.push(this.withOpenSession(player));
     }
     return found;
   }
 
-  /** Writes pending changes now. */
-  flush(): void {
-    if (!this.timer) return;
+  /**
+   * Writes pending changes now; with `force`, also when nothing changed, so that the time the
+   * sessions going are known to have lasted is current. The manager does that when it stops.
+   */
+  flush(force = false): void {
+    if (!this.timer && !force) return;
     clearTimeout(this.timer);
     this.timer = undefined;
     try {
-      writeAtomic(this.file, JSON.stringify({ version: 1, players: [...this.players.values()] }));
+      this.savedAt = this.now().toISOString();
+      writeAtomic(this.file, JSON.stringify({ version: 1, players: [...this.players.values()], open: Object.fromEntries(this.open), savedAt: this.savedAt }));
     } catch (error) {
       this.log(`Known players could not be saved: ${messageOf(error)}`);
     }
+  }
+
+  /** A player's names and last sighting at the time given. */
+  private touch({ guid, name }: PlayerRef, at: string): void {
+    const earlier = this.players.get(guid);
+    const names = [...(earlier?.names ?? []).filter((other) => other !== name), name].slice(-MAX_NAMES);
+    this.store({ sessions: 0, playtimeMs: 0, ...earlier, guid, name, names, lastSeen: at });
+  }
+
+  private update(guid: string, change: (known: KnownPlayer) => KnownPlayer): void {
+    const known = this.players.get(guid);
+    if (known) this.players.set(guid, change(known));
+  }
+
+  /** Ends the session of a player, which began at `since`. */
+  private close(guid: string, end: string, since: string): void {
+    const began = this.open.get(guid) ?? since;
+    this.open.delete(guid);
+    const elapsed = Math.max(0, Date.parse(end) - Date.parse(began));
+    this.update(guid, (known) => ({ ...known, playtimeMs: known.playtimeMs + elapsed }));
+    this.timer ??= setTimeout(() => this.flush(), this.writeDelayMs);
+  }
+
+  /** The player as last seen, so the oldest come first; the oldest are dropped beyond the capacity. */
+  private store(player: KnownPlayer): void {
+    this.players.delete(player.guid);
+    this.players.set(player.guid, player);
+    for (const oldest of this.players.keys()) {
+      if (this.players.size <= this.capacity) break;
+      this.players.delete(oldest);
+      this.open.delete(oldest);
+    }
+    this.timer ??= setTimeout(() => this.flush(), this.writeDelayMs);
+  }
+
+  private withOpenSession(known: KnownPlayer): KnownPlayer {
+    const since = this.open.get(known.guid);
+    return since === undefined ? known : { ...known, playtimeMs: known.playtimeMs + Math.max(0, this.now().getTime() - Date.parse(since)) };
   }
 }

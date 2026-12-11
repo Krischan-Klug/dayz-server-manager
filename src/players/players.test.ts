@@ -42,9 +42,12 @@ describe('PlayerTracker', () => {
 
   it('takes over who is online at first without events, then follows joins and leaves', () => {
     const { tracked, seen } = tracker();
+    const adopted: PlayerRef[][] = [];
+    tracked.onAdopted((players) => adopted.push(players));
     tracked.sync([rconPlayer(0, GUID_A, 'Early')]);
     expect(seen).toEqual([]);
     expect(tracked.list()).toEqual([{ slot: 0, guid: GUID_A, name: 'Early', ping: 30, lobby: false, since: '2026-12-01T10:00:00.000Z' }]);
+    expect(adopted).toEqual([[{ slot: 0, guid: GUID_A, name: 'Early', since: '2026-12-01T10:00:00.000Z' }]]);
 
     tracked.message('Player #1 Late (10.0.0.7:2304) connected');
     expect(seen).toEqual([]);
@@ -99,22 +102,61 @@ describe('KnownPlayers', () => {
     onTestFinished(() => void vi.useRealTimers());
     let now = new Date('2026-12-01T10:00:00Z');
     const known = new KnownPlayers(at('players.json'), () => {}, { capacity: 2, writeDelayMs: 10, now: () => now });
-    const player = (guid: string, name: string): PlayerRef => ({ slot: 0, guid, name });
-    known.seen(player(GUID_A, 'Alpha'));
+    const player = (guid: string, name: string): PlayerRef => ({ slot: 0, guid, name, since: now.toISOString() });
+    const alpha = player(GUID_A, 'Alpha');
+    known.joined(alpha);
     now = new Date('2026-12-01T11:00:00Z');
-    known.seen(player(GUID_A, 'Alpha2'));
-    known.seen(player(GUID_B, 'Bravo'));
-    expect(known.get(GUID_A)).toEqual({ guid: GUID_A, name: 'Alpha2', names: ['Alpha', 'Alpha2'], lastSeen: '2026-12-01T11:00:00.000Z' });
+    known.left({ ...alpha, name: 'Alpha2' });
+    known.joined(player(GUID_B, 'Bravo'));
+    expect(known.get(GUID_A)).toEqual({ guid: GUID_A, name: 'Alpha2', names: ['Alpha', 'Alpha2'], lastSeen: '2026-12-01T11:00:00.000Z', sessions: 1, playtimeMs: 3_600_000 });
     expect(known.search('alpha', 10).map((found) => found.guid)).toEqual([GUID_A]);
     expect(known.search('', 10).map((found) => found.name)).toEqual(['Bravo', 'Alpha2']);
     expect(fs.existsSync(at('players.json'))).toBe(false);
 
-    known.seen(player('c'.repeat(32), 'Charlie'));
+    known.joined(player('c'.repeat(32), 'Charlie'));
     expect(known.get(GUID_A)).toBeUndefined();
     vi.advanceTimersByTime(10);
     const saved = new KnownPlayers(at('players.json'), () => {});
     expect(saved.search('', 10).map((found) => found.name)).toEqual(['Charlie', 'Bravo']);
     expect(text('players.json')).not.toMatch(/\d+\.\d+\.\d+\.\d+/);
+  });
+
+  it('counts sessions and time connected, and carries sessions going over a restart of the manager', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => void vi.useRealTimers());
+    let now = new Date('2026-12-01T10:00:00Z');
+    const open = () => new KnownPlayers(at('players.json'), () => {}, { writeDelayMs: 10, now: () => now });
+    const ref = (guid: string, name: string, since: string): PlayerRef => ({ slot: 0, guid, name, since });
+
+    const first = open();
+    first.joined(ref(GUID_A, 'Alpha', '2026-12-01T10:00:00.000Z'));
+    first.joined(ref(GUID_B, 'Bravo', '2026-12-01T10:00:00.000Z'));
+    now = new Date('2026-12-01T10:30:00Z');
+    first.left(ref(GUID_B, 'Bravo', '2026-12-01T10:00:00.000Z'));
+    // A session going counts up to now.
+    expect(first.get(GUID_A)).toMatchObject({ sessions: 1, playtimeMs: 1_800_000 });
+    // The manager stops at 10:45 and is back at 11:00; the game ran on, Alpha is still there, Bravo is not.
+    now = new Date('2026-12-01T10:45:00Z');
+    first.flush(true);
+    now = new Date('2026-12-01T11:00:00Z');
+    const second = open();
+    second.adopt([ref(GUID_A, 'Alpha', '2026-12-01T11:00:00.000Z')]);
+    expect(second.get(GUID_A)).toMatchObject({ sessions: 1, playtimeMs: 3_600_000 });
+
+    now = new Date('2026-12-01T12:00:00Z');
+    second.left(ref(GUID_A, 'Alpha', '2026-12-01T11:00:00.000Z'));
+    expect(second.get(GUID_A)).toMatchObject({ sessions: 1, playtimeMs: 7_200_000 });
+    expect(second.get(GUID_B)).toMatchObject({ sessions: 1, playtimeMs: 1_800_000 });
+
+    // A session the file does not know begins at the adoption; one whose player is gone ends when the file was written.
+    now = new Date('2026-12-01T13:00:00Z');
+    second.joined(ref(GUID_B, 'Bravo', '2026-12-01T13:00:00.000Z'));
+    second.flush(true);
+    now = new Date('2026-12-01T15:00:00Z');
+    const third = open();
+    third.adopt([ref('c'.repeat(32), 'Charlie', '2026-12-01T15:00:00.000Z')]);
+    expect(third.get(GUID_B)).toMatchObject({ sessions: 2, playtimeMs: 1_800_000 });
+    expect(third.get('c'.repeat(32))).toMatchObject({ sessions: 1, playtimeMs: 0 });
   });
 
   it('moves a file it cannot read aside instead of overwriting it', () => {

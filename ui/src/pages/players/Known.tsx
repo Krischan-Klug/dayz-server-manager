@@ -3,7 +3,8 @@ import type { KnownPlayer } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useLoad } from '../../async';
 import { Badge, Button, Card, Loaded } from '../../components';
-import { formatWhen } from '../../format';
+import { formatCount, formatWhen } from '../../format';
+import { formatDuration } from '../../../../src/shared/format';
 import { ContactsIcon } from '../../icons';
 import { useStatusOf } from '../../status';
 import { BanDialog } from './BanDialog';
@@ -34,6 +35,8 @@ export function Known() {
                 <tr>
                   <th>Name</th>
                   <th>Last seen</th>
+                  <th>Sessions</th>
+                  <th>Time connected</th>
                   <th />
                 </tr>
               </thead>
@@ -44,6 +47,8 @@ export function Known() {
                     <td>
                       {online.includes(player.guid) ? <Badge tone="ok">Online</Badge> : formatWhen(player.lastSeen)}
                     </td>
+                    <td>{formatCount(player.sessions)}</td>
+                    <td>{player.sessions ? formatDuration(player.playtimeMs) : '-'}</td>
                     <td className="actions">
                       <Button variant="ghost-danger" onClick={() => setBanning(player)}>
                         Ban
