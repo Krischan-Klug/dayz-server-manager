@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { z } from 'zod';
 import { writeAtomic } from '../atomic.js';
 import { messageOf } from '../shared/format.js';
-import type { KnownPlayer } from '../shared/types.js';
+import type { KnownPlayer, KnownSort } from '../shared/types.js';
 import type { PlayerRef } from './tracker.js';
 
 /** The oldest players are dropped beyond this many. */
@@ -113,15 +113,21 @@ export class KnownPlayers {
     return known && this.withOpenSession(known);
   }
 
-  /** The players a name of whom, or whose GUID, contains the text; the last seen first. */
-  search(text: string, limit: number): KnownPlayer[] {
+  /**
+   * The players a name of whom, or whose GUID, contains the text, the greatest first by the sort;
+   * of equal ones the last seen first.
+   */
+  search(text: string, limit: number, sort: KnownSort = 'lastSeen'): KnownPlayer[] {
     const query = text.trim().toLowerCase();
-    const found: KnownPlayer[] = [];
-    for (const player of [...this.players.values()].reverse()) {
-      if (found.length >= limit) break;
-      if (!query || player.guid.includes(query) || player.names.some((name) => name.toLowerCase().includes(query))) found.push(this.withOpenSession(player));
-    }
-    return found;
+    // Map order is the order of the last sighting, so reversed it is the last seen first.
+    const matching = [...this.players.values()]
+      .reverse()
+      .filter((player) => !query || player.guid.includes(query) || player.names.some((name) => name.toLowerCase().includes(query)));
+    if (sort === 'lastSeen') return matching.slice(0, limit).map((player) => this.withOpenSession(player));
+    const found = matching.map((player) => this.withOpenSession(player));
+    const key = sort === 'sessions' ? 'sessions' : 'playtimeMs';
+    // Sorting is stable, so equal ones stay last seen first.
+    return found.sort((a, b) => b[key] - a[key]).slice(0, limit);
   }
 
   /**

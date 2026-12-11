@@ -157,6 +157,11 @@ describe('KnownPlayers', () => {
     third.adopt([ref('c'.repeat(32), 'Charlie', '2026-12-01T15:00:00.000Z')]);
     expect(third.get(GUID_B)).toMatchObject({ sessions: 2, playtimeMs: 1_800_000 });
     expect(third.get('c'.repeat(32))).toMatchObject({ sessions: 1, playtimeMs: 0 });
+
+    // Sorted over all players, not only the last seen; equal ones last seen first.
+    expect(third.search('', 10, 'playtime').map((found) => found.name)).toEqual(['Alpha', 'Bravo', 'Charlie']);
+    expect(third.search('', 2, 'playtime').map((found) => found.name)).toEqual(['Alpha', 'Bravo']);
+    expect(third.search('', 10, 'sessions').map((found) => found.name)).toEqual(['Bravo', 'Charlie', 'Alpha']);
   });
 
   it('moves a file it cannot read aside instead of overwriting it', () => {
