@@ -44,10 +44,10 @@ export function Known() {
                   <th>Name</th>
                   {SORTABLE.map(({ sort: column, label }) => (
                     <th key={column} aria-sort={sort === column ? 'descending' : undefined}>
-                      <Button variant="ghost" onClick={() => setSort(column)}>
+                      <button type="button" className="sort" onClick={() => setSort(column)}>
                         {label}
                         {sort === column && ' ▼'}
-                      </Button>
+                      </button>
                     </th>
                   ))}
                   <th />
