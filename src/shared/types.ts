@@ -113,6 +113,10 @@ export interface TellRequest {
 }
 
 /** A player who has been on the server, kept in `players.json`. */
+/** What the known players are ordered by, the greatest first. */
+export const KNOWN_SORTS = ['lastSeen', 'sessions', 'playtime'] as const;
+export type KnownSort = (typeof KNOWN_SORTS)[number];
+
 export interface KnownPlayer {
   /** BattlEye GUID */
   guid: string;
@@ -122,6 +126,10 @@ export interface KnownPlayer {
   names: string[];
   /** The last join or leave */
   lastSeen: string;
+  /** How often the player joined */
+  sessions: number;
+  /** Total time connected, from join to leave, in milliseconds; a session still going counts up to now */
+  playtimeMs: number;
 }
 
 /** An entry of BattlEye's ban list. */

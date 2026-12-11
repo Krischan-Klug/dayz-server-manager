@@ -7,10 +7,15 @@ export interface PlayerRef {
   slot: number;
   name: string;
   guid: string;
+  /** When the manager saw the player join, or first saw the player online */
+  since: string;
 }
+
+const ref = ({ slot, name, guid, since }: Player): PlayerRef => ({ slot, name, guid, since });
 
 type TrackerEvent = 'joined' | 'left';
 type Listener = (player: PlayerRef) => void;
+type AdoptListener = (players: PlayerRef[]) => void;
 
 // Server messages BattlEye sends over RCon. Connects are not read: they carry the IP address.
 // A player joins once either message names the GUID: real servers were seen never to send the
@@ -27,11 +32,12 @@ const KICKED = new RegExp(`^Player #(\\d+) (.+) \\(${GUID}\\) has been kicked by
  * Who is online: kept current by BattlEye's server messages between `players` polls, which
  * correct whatever a lost message got wrong. Emits `joined` once BattlEye names a player's GUID and
  * `left` when the player is gone. Players already online when the manager starts are taken over
- * without an event.
+ * without an event; those are handed to the `adopted` listeners once, after the first poll.
  */
 export class PlayerTracker {
   private readonly online = new Map<number, Player>();
   private readonly listeners: Record<TrackerEvent, Set<Listener>> = { joined: new Set(), left: new Set() };
+  private readonly adopters = new Set<AdoptListener>();
   /** The first poll has been taken over */
   private adopted = false;
 
@@ -40,6 +46,11 @@ export class PlayerTracker {
   on(event: TrackerEvent, listener: Listener): () => void {
     this.listeners[event].add(listener);
     return () => this.listeners[event].delete(listener);
+  }
+
+  /** Called once with everyone who was already online at the first poll, possibly nobody. */
+  onAdopted(listener: AdoptListener): void {
+    this.adopters.add(listener);
   }
 
   list(): Player[] {
@@ -66,6 +77,10 @@ export class PlayerTracker {
       if (known) this.online.set(player.slot, { ...known, ping: player.ping, lobby: player.lobby, name: player.name });
       else this.join(player, adopt);
     }
+    if (adopt) {
+      const refs = this.list().map(ref);
+      for (const listener of this.adopters) listener(refs);
+    }
   }
 
   /** The server has stopped: everyone has left. */
@@ -77,8 +92,9 @@ export class PlayerTracker {
     const earlier = this.online.get(player.slot);
     if (earlier?.guid === player.guid) return;
     if (earlier) this.leave(player.slot);
-    this.online.set(player.slot, { ...player, since: this.now().toISOString() });
-    if (!silent) this.emit('joined', player);
+    const joined = { ...player, since: this.now().toISOString() };
+    this.online.set(player.slot, joined);
+    if (!silent) this.emit('joined', joined);
   }
 
   private leave(slot: number): void {
@@ -88,7 +104,7 @@ export class PlayerTracker {
     this.emit('left', player);
   }
 
-  private emit(event: TrackerEvent, { slot, name, guid }: PlayerRef): void {
-    for (const listener of this.listeners[event]) listener({ slot, name, guid });
+  private emit(event: TrackerEvent, player: Player): void {
+    for (const listener of this.listeners[event]) listener(ref(player));
   }
 }

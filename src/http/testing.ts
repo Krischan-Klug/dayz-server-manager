@@ -237,7 +237,7 @@ function runnerGame({ dir, serverDir, store, accounts, logs, eventLog, backups, 
 function serve({ dir, serverDir, accounts, users, store, files, logs, eventLog, backups, packages, crashes }: Foundation, game: Game, envPassword: string, secureCookies: boolean, allowPrivateHooks: boolean) {
   const { controller, maintenance } = game;
   const known = new KnownPlayers(path.join(dir, 'players.json'), () => {});
-  known.seen({ slot: 3, name: 'Cheater', guid: OTHER_GUID });
+  known.left({ slot: 3, name: 'Cheater', guid: OTHER_GUID, since: new Date().toISOString() });
   const steamChecks: string[] = [];
   let steamFailure: string | null = null;
   /** Steam Guard is on for the account: a check without a code is refused */
