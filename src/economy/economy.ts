@@ -5,8 +5,9 @@ import { HttpError } from '../errors.js';
 import { resolveInside, walk } from '../paths.js';
 import { missionPath, STOCK_MISSIONS } from '../server/layout.js';
 import { MODS_FOLDER, modTitle } from '../shared/mods.js';
-import type { ContentConfig, EconomyFile, EconomyFolder, EconomyOverview, ModRef, ShippedFile, VanillaReport } from '../shared/types.js';
+import type { ContentConfig, EconomyFile, EconomyFolder, EconomyOverview, LootContent, LootOverview, LootSave, ModRef, ShippedFile, VanillaReport } from '../shared/types.js';
 import { ECONOMY_CORE, ENTRY_TAG, fileKind, parseCeFolders, typesFiles, writeCeFolders, type CeFile, type CeFolder, type FileKind } from './core.js';
+import { editTypes, parseLists, parseTypes } from './loot.js';
 import { mentionedNames, namedBlocks, xmlError } from './xml.js';
 
 const FILE_NAME = /^[\w.-]+\.xml$/;
@@ -320,5 +321,46 @@ export class Economy {
     const blocks = [...missing.values()].map((type) => `\t${type.block}`);
     this.add(mission, MISC_FOLDER, name, `<types>\n${blocks.join('\n')}\n</types>\n`);
     return { file: `${MISC_FOLDER}/${name}`, count: missing.size };
+  }
+
+  /** The types files the mission loads that exist, and the names cfglimitsdefinition.xml defines for them. */
+  lootOverview(): LootOverview {
+    const { mission } = this.current();
+    const files = this.lootFiles(mission).flatMap(({ name, path: file }) => {
+      const text = this.files.text(file);
+      return text === null ? [] : [{ path: file, name, entries: parseTypes(text).types.length }];
+    });
+    return { files, lists: parseLists(this.files.text(missionPath(mission, 'cfglimitsdefinition.xml')) ?? '') };
+  }
+
+  /** `db/types.xml` and every registered types file, each once, with its path relative to the server folder. */
+  private lootFiles(mission: string): { name: string; path: string }[] {
+    const names = [...new Set(typesFiles(parseCeFolders(this.readCore(mission))))];
+    return names.map((name) => ({ name, path: missionPath(mission, name) }));
+  }
+
+  /** The text and revision of a types file of `lootOverview`; any other path is refused. */
+  private lootText(path: string): { content: string; revision: string } {
+    if (!this.lootFiles(this.current().mission).some((file) => file.path === path)) throw new HttpError(404, `${path} is not a types file of the mission`);
+    return this.files.read(path);
+  }
+
+  lootTypes(path: string): LootContent {
+    const { content, revision } = this.lootText(path);
+    return { revision, ...parseTypes(content) };
+  }
+
+  /** Applies a save to a types file and answers it as it is now, with how many types changed, were added and removed. */
+  saveLoot({ path, revision, set, remove }: LootSave): { content: LootContent; changed: number; added: number; removed: number } {
+    const { content } = this.lootText(path);
+    const known = new Set(parseTypes(content).types.map((type) => type.name));
+    const next = editTypes(content, set, remove);
+    this.files.write(path, next, revision);
+    return {
+      content: this.lootTypes(path),
+      changed: set.filter((type) => known.has(type.name)).length,
+      added: set.filter((type) => !known.has(type.name)).length,
+      removed: remove.filter((name) => known.has(name)).length,
+    };
   }
 }

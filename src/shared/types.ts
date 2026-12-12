@@ -908,3 +908,78 @@ export interface CotAdminInput {
   steam64: string;
   roles: string[];
 }
+
+/** The six flags of a loot type. A missing attribute counts as off. */
+export interface LootFlags {
+  countInCargo: boolean;
+  countInHoarder: boolean;
+  countInMap: boolean;
+  countInPlayer: boolean;
+  crafted: boolean;
+  deloot: boolean;
+}
+
+/**
+ * One `<type name="...">` of a types file, as the editor works with it. A number the type does not
+ * set, and flags or a category it does not have, are null; the game then uses its own defaults.
+ * `usage`, `value` and `tag` keep the entries that name a flag; entries with a `user` attribute stay as they are in the file.
+ */
+export interface LootType {
+  name: string;
+  nominal: number | null;
+  lifetime: number | null;
+  restock: number | null;
+  min: number | null;
+  quantmin: number | null;
+  quantmax: number | null;
+  cost: number | null;
+  flags: LootFlags | null;
+  category: string | null;
+  usage: string[];
+  value: string[];
+  tag: string[];
+}
+
+/** A types file of the mission: `db/types.xml` or one registered in cfgeconomycore.xml. */
+export interface LootFile {
+  /** Relative to the server folder, like `EconomyFile.path` */
+  path: string;
+  /** Relative to the mission, for display */
+  name: string;
+  /** Number of types that are not commented out */
+  entries: number;
+}
+
+/** The names cfglimitsdefinition.xml defines, which the editor offers for the lists of a type. */
+export interface LootLists {
+  categories: string[];
+  usages: string[];
+  values: string[];
+  tags: string[];
+}
+
+export interface LootOverview {
+  /** `db/types.xml` first, then the registered files in order; only those that exist */
+  files: LootFile[];
+  lists: LootLists;
+}
+
+/** The types of one file with the revision they were read at. */
+export interface LootContent {
+  revision: string;
+  types: LootType[];
+  /** Names that occur more than once; the game uses the last entry, and so does an edit */
+  duplicates: string[];
+}
+
+/**
+ * A save of loot types: `set` replaces a type of that name or adds it at the end, `remove` deletes
+ * the types of those names. Everything else in the file stays as it is. `revision` is the one read;
+ * a file changed since is refused with `stale`.
+ */
+export interface LootSave {
+  path: string;
+  revision: string;
+  set: LootType[];
+  remove: string[];
+}

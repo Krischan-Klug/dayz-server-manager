@@ -14,6 +14,9 @@ import type {
   CotAdmins,
   ContentSave,
   EconomyOverview,
+  LootContent,
+  LootOverview,
+  LootSave,
   FileComparison,
   FileSaved,
   FileText,
@@ -215,6 +218,11 @@ export const api = {
   moveEconomyFolder: (from: string, modId: string | null) =>
     request<EconomyOverview>('POST', '/economy/folders/move', { from, modId }),
   addVanilla: () => request<EconomyOverview>('POST', '/economy/vanilla'),
+  lootFiles: () => request<LootOverview>('GET', '/loot'),
+  /** The types of one file of `lootFiles` */
+  lootTypes: (path: string) => request<LootContent>('GET', `/loot/types${query(path)}`),
+  /** Refused with 409 and `stale` when the file changed since `revision`; answers the file as it is now */
+  saveLootTypes: (save: LootSave) => request<LootContent>('PATCH', '/loot/types', save),
   checks: () => request<ConfigCheck>('GET', '/checks'),
   /** A crash report as Markdown */
   crash: (name: string) => text(`/crashes/${name}`),

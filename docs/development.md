@@ -63,7 +63,7 @@ are not listed.
 | `src/maintenance/` | The restart coordinator: schedule, update checks and the plan. |
 | `src/players/` | Players: who is online, known players, bans, whitelist and priority queue, the announcer, scheduled messages and the two readers of the admin log: kills and chat. |
 | `src/hooks/` | Outgoing hooks: their store, the dispatcher, a queue per hook and what they send. |
-| `src/economy/` | The economy files `cfgeconomycore.xml` registers. |
+| `src/economy/` | The economy files `cfgeconomycore.xml` registers, and the loot types of the types files (`loot.ts`: reading them and rewriting only the edited `<type>` elements). |
 | `src/modules/` | The [mod modules](mod-modules.md), one folder each (`expansion/`, `cot/`, `bbp/`), and what they share: the refusal while a module's mod is not in the mod list and the one way to change a mod's files (`module.ts`), settings pages over a mod's JSON files (`settings.ts`: reading, completing with what no field declares, checking a save; `fields.ts`: kinds and checks) with in-place edits that keep every other byte (`jsonedit.ts`), Expansion's pages from its catalogue (`expansion/declare.ts`). Each folder exports its `ModuleDefinition` (settings, routes, chat format); `registry.ts` lists them and is the only part the core imports: `src/http/app.ts` registers its routes, `src/http/chat.ts` takes its chat formats. |
 | `src/checks/` | The config check and the syntax check of XML and JSON files. |
 | `src/steam/` | SteamCMD, its progress lines and manifests, and the Workshop API. |
