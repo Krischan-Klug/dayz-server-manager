@@ -157,7 +157,7 @@ function Editor({ file, lists, initial, onReloadOverview }: { file: LootFile; li
     setDraft((current) => removeLootType(current, type.name));
   };
   const commitEdit = (type: LootType, original?: string) => {
-    setDraft((current) => (original && original !== type.name ? renameLootType(current, original, type.name) : setLootType(current, type)));
+    setDraft((current) => (original && original !== type.name ? renameLootType(current, original, type) : setLootType(current, type)));
     setEditing(undefined);
   };
   const names = new Set(types.map((type) => type.name));

@@ -16,8 +16,15 @@ describe('loot drafts', () => {
 
   it('builds a save payload and renames with remove plus set', () => {
     let draft = createLootDraft([type('Apple')]);
-    draft = renameLootType(draft, 'Apple', 'Golden Apple');
+    draft = renameLootType(draft, 'Apple', type('Golden Apple'));
     expect(lootSave(draft, 'db/types.xml', 'rev-1')).toEqual({ path: 'db/types.xml', revision: 'rev-1', set: [type('Golden Apple')], remove: ['Apple'] });
+  });
+
+  it('keeps the other edits of a rename', () => {
+    let draft = createLootDraft([type('Apple')]);
+    draft = renameLootType(draft, 'Apple', { ...type('Golden Apple'), nominal: 99 });
+    expect(applyLootDraft(draft)).toEqual([{ ...type('Golden Apple'), nominal: 99 }]);
+    expect(lootSave(draft, 'db/types.xml', 'rev-1').remove).toEqual(['Apple']);
   });
 
   it('validates numbers and reports min as a warning', () => {

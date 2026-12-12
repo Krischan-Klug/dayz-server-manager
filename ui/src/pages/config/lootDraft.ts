@@ -55,13 +55,9 @@ export function removeLootType(draft: LootDraft, name: string): LootDraft {
   return next;
 }
 
-/** Renames by the save contract's remove + set operation. */
-export function renameLootType(draft: LootDraft, from: string, to: string): LootDraft {
-  const current = applyLootDraft(draft).find((type) => type.name === from);
-  if (!current) return draft;
-  let next = removeLootType(draft, from);
-  next = setLootType(next, { ...current, name: to });
-  return next;
+/** Replaces the type `from` by `renamed` (its new name and values) by the save contract's remove + set operation. */
+export function renameLootType(draft: LootDraft, from: string, renamed: LootType): LootDraft {
+  return setLootType(removeLootType(draft, from), renamed);
 }
 
 export function discardLootDraft(draft: LootDraft): LootDraft {
