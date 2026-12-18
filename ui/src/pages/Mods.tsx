@@ -1,5 +1,5 @@
 import { useState, type DragEvent, type FormEvent, type KeyboardEvent } from 'react';
-import { modTitle, orderProblems, type OrderProblem } from '../../../src/shared/mods';
+import { inOrderOf, modTitle, orderProblems, type OrderProblem } from '../../../src/shared/mods';
 import type { ContentConfig, ModRef, ModUpdate } from '../../../src/shared/types';
 import { api } from '../api';
 import { useAction, useNotify } from '../async';
@@ -42,6 +42,7 @@ function reordered(mods: ModRef[], id: string, targetId: string): ModRef[] {
 export function Mods() {
   const { config, saveContent } = useConfig();
   const modUpdates = useStatusOf(({ status }) => status?.updates.mods);
+  const started = useStatusOf(({ status }) => status?.startedMods);
   const { run, pending } = useAction();
   const notify = useNotify();
   const confirm = useConfirm();
@@ -52,6 +53,8 @@ export function Mods() {
   // The same rule as the config check on the Overview.
   const problems = orderProblems(all).map((list) => list.map(describeProblem));
   const updates = new Map((modUpdates ?? []).map((mod) => [mod.id, mod]));
+  // Offered while the order differs from that of the running server's start.
+  const orderChanged = started && LISTS.some(({ kind }) => inOrderOf(content[kind], started[kind]).some((mod, index) => mod.id !== content[kind][index]?.id));
 
   // Each change is made to the lists as saved, so a save refused as changed elsewhere is made again on the reloaded lists.
   const change = (update: (saved: ContentConfig) => ContentConfig) => saveContent(update, { retry: true });
@@ -70,6 +73,9 @@ export function Mods() {
       notify(`Added ${names}.${problems}`, failed.length > 0 ? 'error' : 'ok');
     });
 
+  const revert = (earlier: NonNullable<typeof started>) =>
+    run(() => change((saved) => ({ ...saved, mods: inOrderOf(saved.mods, earlier.mods), serverMods: inOrderOf(saved.serverMods, earlier.serverMods) })), 'Order reverted to the last start');
+
   const remove = async (kind: ModKind, mod: ModRef) => {
     const confirmed = await confirm({ title: `Remove ${modTitle(mod)} from the mod list?`, action: 'Remove' });
     if (confirmed) await run(() => change((saved) => ({ ...saved, [kind]: saved[kind].filter((other) => other.id !== mod.id) })), 'Mod removed');
@@ -78,6 +84,14 @@ export function Mods() {
   // The lists one under the other, so each mod fits on one line.
   return (
     <div className="stack">
+      {started && orderChanged && (
+        <div className="row">
+          <span className="hint grow">The load order differs from the last start. Mods added since stay at the end of their list.</span>
+          <Button disabled={pending} onClick={() => void revert(started)}>
+            Revert order
+          </Button>
+        </div>
+      )}
       {LISTS.map(({ kind, title, icon }) => {
         const offset = kind === 'mods' ? 0 : content.mods.length;
         return (

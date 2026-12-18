@@ -480,6 +480,8 @@ export interface Status {
   lastError: string | null;
   /** Something was changed while the server was up that only the next start applies */
   restartNeeded: boolean;
+  /** The mod lists the running server started with; null while it is down */
+  startedMods: Pick<ContentConfig, 'mods' | 'serverMods'> | null;
   players: Player[];
   restart: RestartPlan | null;
   updates: UpdateState;
