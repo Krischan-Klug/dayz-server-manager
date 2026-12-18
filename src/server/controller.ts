@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { unattended } from '../actor.js';
 import type { ConfigStore } from '../config/store.js';
 import type { CrashReports } from '../crashes.js';
@@ -9,7 +10,7 @@ import type { LogBus } from '../logs.js';
 import type { PlayerTracker } from '../players/tracker.js';
 import { messageOf, plural } from '../shared/format.js';
 import { modTitle } from '../shared/mods.js';
-import type { ConfigCheck, EventData, Finding, ModRef, Progress, ServerState, Status } from '../shared/types.js';
+import type { ConfigCheck, ContentConfig, EventData, Finding, ModRef, Progress, ServerState, Status } from '../shared/types.js';
 import { steamProgress } from '../steam/progress.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 import { launchArgs, writeBattlEyeCfg, writeServerCfg } from './cfg.js';
@@ -186,6 +187,8 @@ export class ServerController implements Downtime {
   private shutdownPending = false;
   private lastError: string | null = null;
   private restartNeeded = false;
+  /** The mod lists the current start reads; mods moved and put back need no restart */
+  private startedMods?: Pick<ContentConfig, 'mods' | 'serverMods'>;
   /** A poll is under way on the one RCon client */
   private polling = false;
   private retryTimer?: NodeJS.Timeout;
@@ -259,7 +262,8 @@ export class ServerController implements Downtime {
       runnerConnected: this.options.runner.reachable,
       unresponsiveSince: this.run?.unresponsiveSince ?? null,
       lastError: this.lastError,
-      restartNeeded: this.restartNeeded,
+      restartNeeded: this.restartNeeded || this.modsChanged(),
+      startedMods: this.run || this.isBusy ? (this.startedMods ?? null) : null,
     };
   }
 
@@ -270,9 +274,17 @@ export class ServerController implements Downtime {
     return { state: 'checked', findings: this.options.checkContent() };
   }
 
+  /** The running game was started with other mod lists than the saved ones. */
+  private modsChanged(): boolean {
+    if (!this.startedMods || !(this.run || this.isBusy)) return false;
+    const { mods, serverMods } = this.options.store.load().content;
+    return !isDeepStrictEqual(this.startedMods, { mods, serverMods });
+  }
+
   /**
-   * Notes a change that only the next start applies: content, config files, economy files and the
-   * settings written into serverDZ.cfg. A server that is down picks it up anyway.
+   * Notes a change that only the next start applies: content other than the mod lists, config
+   * files, economy files and the settings written into serverDZ.cfg. A server that is down picks
+   * it up anyway. The mod lists are compared with those of the start instead, see `modsChanged`.
    */
   markRestartNeeded(): void {
     if (this.run || this.isBusy) this.restartNeeded = true;
@@ -404,6 +416,9 @@ export class ServerController implements Downtime {
     if (status.exit) this.lastExit = status.exit;
     if (status.running && !this.run && !this.isBusy) {
       this.log(`Server is already running (pid ${status.pid}), taking it over`);
+      // What it read is not known; changes from here on are compared with the mods as they are now.
+      const { mods, serverMods } = this.options.store.load().content;
+      this.startedMods = { mods, serverMods };
       this.begin(status.startedAt ?? new Date().toISOString());
     } else if (!status.running && this.run) {
       // It ended while the connection was down; without its exit, the server container lost it.
@@ -525,6 +540,7 @@ export class ServerController implements Downtime {
     const { serverDir, ports, steam, store } = this.options;
     const config = store.load();
     const { instance, content } = config;
+    this.startedMods = { mods: content.mods, serverMods: content.serverMods };
     const allMods = [...content.mods, ...content.serverMods];
 
     // First of all, so a volume that logs have filled up gets room for the download and the config.
@@ -698,6 +714,7 @@ export class ServerController implements Downtime {
     this.run = undefined;
     this.options.tracker.clear();
     this.restartNeeded = false;
+    this.startedMods = undefined;
     this.log(`Server exited (${exit.signal ?? `code ${exit.code}`})`);
     this.currentState = 'stopped';
     if (!this.isBusy) this.setOperation(null);

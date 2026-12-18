@@ -219,6 +219,9 @@ export const HelpIcon = icon(
 
 // --- Actions ---------------------------------------------------------------
 
+/** Two columns of three dots: the handle to drag an item by. */
+export const GripIcon = icon(<path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01" strokeWidth={3} />);
+
 export const ArrowUpIcon = icon(<path d="M12 19V5M5 12l7-7 7 7" />);
 
 export const ArrowDownIcon = icon(<path d="M12 5v14M5 12l7 7 7-7" />);
