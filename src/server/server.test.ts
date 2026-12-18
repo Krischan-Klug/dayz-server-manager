@@ -351,6 +351,7 @@ describe('ServerController', () => {
     controllers.push(controller);
     return {
       controller,
+      store,
       runner,
       log,
       serverDir,
@@ -401,6 +402,21 @@ describe('ServerController', () => {
     controller.markRestartNeeded();
     await controller.stop();
     expect(controller.status().restartNeeded).toBe(false);
+  });
+
+  it('needs no restart for mods that are moved and put back', async () => {
+    const { controller, runner, store } = setup();
+    runner.connect();
+    await controller.start();
+    const { content } = store.load();
+    const [first, second] = content.mods;
+    expect(controller.status().restartNeeded).toBe(false);
+
+    store.saveContent({ ...content, mods: [second, first] });
+    expect(controller.status().restartNeeded).toBe(true);
+    store.saveContent(content);
+    expect(controller.status().restartNeeded).toBe(false);
+    await controller.stop();
   });
 
   it('starts and stops the server through the runner', async () => {
