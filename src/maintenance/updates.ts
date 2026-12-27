@@ -145,9 +145,11 @@ export class UpdateWatcher {
   }
 
   /**
-   * Reports a mod whose update first brought economy files that are not loaded yet. `before` is
-   * the state from the last check, so a mod already available then stays silent until its
-   * download moves on again. The `economy` option is optional, so a check without it records nothing.
+   * Reports a mod that first brought economy files that are not loaded yet, whether by an update
+   * or by being installed for the first time. `before` is the state from the last check, so a
+   * mod already available then stays silent until its download moves on again. A first install
+   * has no `installedAt`, so it is told apart from an update there. The `economy` option is
+   * optional, so a check without it records nothing.
    */
   private reportNewEconomyFiles(before: WatchedUpdates, after: WatchedUpdates): void {
     if (!this.options.record || !this.options.economy) return;
@@ -162,9 +164,10 @@ export class UpdateWatcher {
         continue;
       }
       if (files.length === 0) continue;
+      const firstInstall = mod.installedAt === null;
       this.options.record(
         'economy-files',
-        `${mod.title} update ships ${files.length} new economy ${files.length === 1 ? 'file' : 'files'} not loaded yet`,
+        `${mod.title} ${firstInstall ? 'ships' : 'update ships'} ${files.length} new economy ${files.length === 1 ? 'file' : 'files'} not loaded yet`,
         { mods: [mod.id], files },
       );
     }

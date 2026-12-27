@@ -279,6 +279,34 @@ describe('UpdateWatcher', () => {
     expect(recorded).toHaveLength(2);
   });
 
+  it('records economy-files for a first install, worded as shipping not updating', async () => {
+    const recorded: { type: string; text: string; data?: Record<string, unknown> }[] = [];
+    const steam = new FakeSteam();
+    steam.installedModTimes.delete('2');
+    const watcher = new UpdateWatcher({
+      steam,
+      workshop: steam,
+      mods: () => [{ id: '2', name: 'sahrani' }],
+      downloadedAhead: () => false,
+      busy: () => false,
+      economy: { unloaded: (id) => (id === '2' ? ['release/types_custom_items.xml'] : []) },
+      record: (type, text, data) => recorded.push({ type, text, data }),
+      log: () => {},
+      now: clock,
+    });
+    await watcher.check();
+    expect(recorded).toEqual([
+      {
+        type: 'economy-files',
+        text: 'Sahrani ships 1 new economy file not loaded yet',
+        data: { mods: ['2'], files: ['release/types_custom_items.xml'] },
+      },
+    ]);
+    // A re-check of the same install stays silent.
+    await watcher.check();
+    expect(recorded).toHaveLength(1);
+  });
+
   it('reports available updates and mods that are not downloaded', async () => {
     const { steam, watcher } = setup({}, [{ id: '2', name: 'sahrani' }, { id: '3', name: 'new', title: 'New mod' }, { id: '4', name: 'gone' }]);
     steam.modTimes.set('3', 500);
