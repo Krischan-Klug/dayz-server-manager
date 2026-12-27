@@ -243,6 +243,42 @@ beforeEach(() => {
 });
 
 describe('UpdateWatcher', () => {
+  it('records economy-files once for a new update that ships unloaded economy files', async () => {
+    const recorded: { type: string; text: string; data?: Record<string, unknown> }[] = [];
+    const steam = new FakeSteam();
+    const watcher = new UpdateWatcher({
+      steam,
+      workshop: steam,
+      mods: () => [{ id: '2', name: 'sahrani' }],
+      downloadedAhead: () => false,
+      busy: () => false,
+      economy: { unloaded: (id) => (id === '2' ? ['release/types_custom_items.xml', 'release/cfgspawnabletypes_custom_items.xml'] : []) },
+      record: (type, text, data) => recorded.push({ type, text, data }),
+      log: () => {},
+      now: clock,
+    });
+    // First check: nothing available yet.
+    await watcher.check();
+    expect(recorded).toEqual([]);
+    // The mod gets a newer download, still unloaded: one event, with the files.
+    steam.modTimes.set('2', 2000);
+    await watcher.check();
+    expect(recorded).toEqual([
+      {
+        type: 'economy-files',
+        text: 'Sahrani update ships 2 new economy files not loaded yet',
+        data: { mods: ['2'], files: ['release/types_custom_items.xml', 'release/cfgspawnabletypes_custom_items.xml'] },
+      },
+    ]);
+    // A re-check of the same update stays silent.
+    await watcher.check();
+    expect(recorded).toHaveLength(1);
+    // A newer download reports again.
+    steam.modTimes.set('2', 3000);
+    await watcher.check();
+    expect(recorded).toHaveLength(2);
+  });
+
   it('reports available updates and mods that are not downloaded', async () => {
     const { steam, watcher } = setup({}, [{ id: '2', name: 'sahrani' }, { id: '3', name: 'new', title: 'New mod' }, { id: '4', name: 'gone' }]);
     steam.modTimes.set('3', 500);

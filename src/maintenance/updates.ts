@@ -1,5 +1,6 @@
 import { messageOf } from '../shared/format.js';
 import { modTitle } from '../shared/mods.js';
+import type { EventType } from '../shared/events.js';
 import type { GameUpdate, ModRef, ModUpdate, UpdateState } from '../shared/types.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 
@@ -14,6 +15,8 @@ type WatchedUpdates = Omit<UpdateState, 'game' | 'mods' | 'downloading'> & {
 
 interface WatcherOptions {
   steam: Pick<SteamCmd, 'latestBuild' | 'installedBuild' | 'installedMods'>;
+  /** Economy files a mod ships that are not loaded; only consulted for a newly available update */
+  economy?: { unloaded(id: string): string[] };
   workshop: { details(ids: string[]): Promise<Map<string, { title: string; timeUpdated: number }>> };
   /** The mods of the content, in load order */
   mods: () => ModRef[];
@@ -24,8 +27,18 @@ interface WatcherOptions {
   downloadedAhead: (mod: ModRef) => boolean;
   /** No check while the server is being updated or restarted */
   busy: () => boolean;
+  /** Records an event; a new mod update that ships unloaded economy files goes here */
+  record?: (type: EventType, text: string, data?: Record<string, string | number | string[]>) => void;
   log: (text: string) => void;
   now?: () => Date;
+}
+
+/** A mod's economy files that are shipped but not loaded, as the Overview banner counts them. */
+export interface UnloadedEconomyFiles {
+  id: string;
+  title: string;
+  /** Paths inside the mod's download, e.g. `release/types_custom_items.xml` */
+  files: string[];
 }
 
 const iso = (seconds: number | undefined) => (seconds === undefined ? null : new Date(seconds * 1000).toISOString());
@@ -127,7 +140,34 @@ export class UpdateWatcher {
     this.error = error;
     this.checkedAt = this.now();
     this.logNews(before, this.state());
+    this.reportNewEconomyFiles(before, this.state());
     return true;
+  }
+
+  /**
+   * Reports a mod whose update first brought economy files that are not loaded yet. `before` is
+   * the state from the last check, so a mod already available then stays silent until its
+   * download moves on again. The `economy` option is optional, so a check without it records nothing.
+   */
+  private reportNewEconomyFiles(before: WatchedUpdates, after: WatchedUpdates): void {
+    if (!this.options.record || !this.options.economy) return;
+    for (const mod of after.mods) {
+      if (!mod.available) continue;
+      const earlier = before.mods.find((candidate) => candidate.id === mod.id);
+      if (earlier?.available && earlier.latestAt === mod.latestAt) continue;
+      let files: string[] = [];
+      try {
+        files = this.options.economy.unloaded(mod.id);
+      } catch {
+        continue;
+      }
+      if (files.length === 0) continue;
+      this.options.record(
+        'economy-files',
+        `${mod.title} update ships ${files.length} new economy ${files.length === 1 ? 'file' : 'files'} not loaded yet`,
+        { mods: [mod.id], files },
+      );
+    }
   }
 
   /** Logs updates that were not available before this check. */

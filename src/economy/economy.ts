@@ -140,6 +140,33 @@ export class Economy {
     return { mods: owned, misc: folderOf(MISC_FOLDER), unsorted, vanilla: this.vanillaReport(mission, registered) };
   }
 
+  /**
+   * The paths, inside the mod's download, of its economy files that are shipped but not loaded:
+   * not added, not marked as not used, and not replaced by the server's own list of that type.
+   * The same set the Overview banner counts, so an update alert and the banner agree.
+   */
+  unloaded(id: string): string[] {
+    const { mission, mods } = this.current();
+    const mod = this.mod({ mission, mods }, id);
+    const folders = parseCeFolders(this.readCore(mission));
+    const folder = modFolder(mod);
+    const added = new Set(folders.filter((entry) => entry.folder === folder).flatMap((entry) => entry.files.map((file) => nameKey(file.name))));
+    const download = this.shipped(id, new Set());
+    const nameOf = (file: { path: string }) => nameKey(path.posix.basename(file.path));
+    const shippedNames = new Set(download.map(nameOf));
+    const own = folders
+      .filter((entry) => entry.folder === folder)
+      .flatMap((entry) => entry.files)
+      .filter((file) => this.files.text(missionPath(mission, folder, file.name)) !== null && !shippedNames.has(nameKey(file.name)));
+    const ownTypes = new Set(own.map((file) => file.type));
+    const unused = new Set(mod.unusedEconomyFiles);
+    return download
+      .filter((file) => !added.has(nameOf(file)))
+      .filter((file) => !unused.has(file.path))
+      .filter((file) => !('type' in file && ownTypes.has(file.type)))
+      .map((file) => file.path);
+  }
+
   /** The folder files go into: a mod's, or misc for a mod id of null. */
   private target(current: Current, modId: string | null): { folder: string; title: string } {
     if (modId === null) return { folder: MISC_FOLDER, title: 'Misc' };
