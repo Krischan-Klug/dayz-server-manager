@@ -114,6 +114,10 @@ export interface TellRequest {
   message: string;
 }
 
+/** What the known players are ordered by, the greatest first. */
+export const KNOWN_SORTS = ['lastSeen', 'sessions', 'playtime'] as const;
+export type KnownSort = (typeof KNOWN_SORTS)[number];
+
 /** A player who has been on the server, kept in `players.json`. */
 export interface KnownPlayer {
   /** BattlEye GUID */
@@ -124,6 +128,10 @@ export interface KnownPlayer {
   names: string[];
   /** The last join or leave */
   lastSeen: string;
+  /** How often the player joined */
+  sessions: number;
+  /** Total time connected, from join to leave, in milliseconds; a session still going counts up to now */
+  playtimeMs: number;
 }
 
 /** An entry of BattlEye's ban list. */
@@ -453,6 +461,9 @@ export interface Progress {
   bytes?: { done: number; total: number };
 }
 
+/** The mods a start of the server reads, in load order. */
+export type StartedMods = Record<'mods' | 'serverMods', Pick<ModRef, 'id' | 'name'>[]>;
+
 export interface Status {
   /** Server name, player limit and mission from the config, for those who may not read the config */
   name: string;
@@ -482,6 +493,8 @@ export interface Status {
   lastError: string | null;
   /** Something was changed while the server was up that only the next start applies */
   restartNeeded: boolean;
+  /** The mod lists the running server started with; null while it is down */
+  startedMods: StartedMods | null;
   players: Player[];
   restart: RestartPlan | null;
   updates: UpdateState;

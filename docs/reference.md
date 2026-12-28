@@ -128,7 +128,7 @@ A hook is returned with the host of its URL and `secretSet`, never with the URL 
 
 | Route | Access | Purpose |
 | --- | --- | --- |
-| `GET /api/players/known?q=` | players | Search known players by name or GUID, at most 100 results. |
+| `GET /api/players/known?q=&sort=` | players | Search known players by name or GUID, at most 100 results, the greatest first by `sort`: `lastSeen` (the default), `sessions` or `playtime`. `playtimeMs` counts a session still going up to now. |
 | `POST /api/players/message` | players | `{ message }` to everyone. |
 | `POST /api/players/<slot>/message` | players | `{ guid, message }` to one player. |
 | `POST /api/players/<slot>/kick` | players | `{ guid, reason }`. |
