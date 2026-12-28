@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LootType } from '../../../../src/shared/types';
-import { applyLootDraft, createLootDraft, discardLootDraft, lootDirtyCount, lootSave, removeLootType, renameLootType, setLootType, validateLootType } from './lootDraft';
+import { applyLootDraft, createLootDraft, discardLootDraft, lootDirtyCount, lootSave, rebaseLootDraft, removeLootType, renameLootType, setLootType, validateLootType } from './lootDraft';
 
 const type = (name: string, nominal = 10): LootType => ({ name, nominal, min: 1, lifetime: null, restock: null, quantmin: -1, quantmax: -1, cost: null, flags: null, category: null, usage: [], value: [], tag: [] });
 
@@ -25,6 +25,17 @@ describe('loot drafts', () => {
     draft = renameLootType(draft, 'Apple', { ...type('Golden Apple'), nominal: 99 });
     expect(applyLootDraft(draft)).toEqual([{ ...type('Golden Apple'), nominal: 99 }]);
     expect(lootSave(draft, 'db/types.xml', 'rev-1').remove).toEqual(['Apple']);
+  });
+
+  it('keeps the pending changes on a file that changed elsewhere', () => {
+    let draft = createLootDraft([type('Apple'), type('Bread'), type('Corn'), type('Fish')]);
+    draft = setLootType(draft, type('Apple', 20));
+    draft = setLootType(draft, type('Bread', 5));
+    draft = removeLootType(removeLootType(draft, 'Corn'), 'Fish');
+    // Elsewhere: Bread got the same value, Corn is gone, Egg is new.
+    const rebased = rebaseLootDraft(draft, [type('Apple', 15), type('Bread', 5), type('Egg'), type('Fish')]);
+    expect(applyLootDraft(rebased)).toEqual([type('Apple', 20), type('Bread', 5), type('Egg')]);
+    expect(lootSave(rebased, 'db/types.xml', 'rev-2')).toEqual({ path: 'db/types.xml', revision: 'rev-2', set: [type('Apple', 20)], remove: ['Fish'] });
   });
 
   it('validates numbers and reports min as a warning', () => {

@@ -60,6 +60,13 @@ export function renameLootType(draft: LootDraft, from: string, renamed: LootType
   return setLootType(removeLootType(draft, from), renamed);
 }
 
+/** The pending changes on top of the file as it is now; a change it already holds is no longer pending. */
+export function rebaseLootDraft(draft: LootDraft, types: LootType[]): LootDraft {
+  const kept = [...draft.removed].filter((name) => types.some((type) => type.name === name));
+  const next: LootDraft = { ...createLootDraft(types), removed: new Set(kept) };
+  return Object.values(draft.set).reduce(setLootType, next);
+}
+
 export function discardLootDraft(draft: LootDraft): LootDraft {
   return createLootDraft(draft.base);
 }

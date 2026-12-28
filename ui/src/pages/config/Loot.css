@@ -96,10 +96,6 @@
   box-shadow: none;
 }
 
-.loot-table td {
-  vertical-align: middle;
-}
-
 .loot-number {
   width: 72px;
 }
@@ -124,10 +120,6 @@
   max-width: 180px;
   overflow-wrap: anywhere;
   color: var(--muted);
-}
-
-.loot-actions {
-  white-space: nowrap;
 }
 
 .loot-actions .button {

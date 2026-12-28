@@ -3,10 +3,10 @@ import type { LootFlags, LootFile, LootLists, LootOverview, LootType } from '../
 import { api, isStale } from '../../api';
 import { useAction, useLoad, useNotify } from '../../async';
 import { Banner, Button, Card, Check, Empty, Field, FormSection, Loaded, NumberInput, Toggle } from '../../components';
-import { Dialog, useConfirm } from '../../dialog';
+import { Dialog, useConfirm, useConfirmDiscard } from '../../dialog';
 import { LootTableIcon, PlusIcon, SaveIcon } from '../../icons';
 import { useUnsaved } from '../../navigation';
-import { applyLootDraft, createLootDraft, discardLootDraft, isLootTypeChanged, isValidLootType, lootDirtyCount, lootSave, renameLootType, setLootType, removeLootType, validateLootType, type LootDraft } from './lootDraft';
+import { applyLootDraft, createLootDraft, discardLootDraft, isLootTypeChanged, isValidLootType, lootDirtyCount, lootSave, rebaseLootDraft, renameLootType, setLootType, removeLootType, validateLootType, type LootDraft } from './lootDraft';
 import './Loot.css';
 
 const PAGE_SIZE = 200;
@@ -46,6 +46,11 @@ export function Loot() {
 }
 
 function LootOverviewView({ data, selected, onSelect, onReload }: { data: LootOverview; selected?: string; onSelect: (path: string) => void; onReload: () => Promise<void> }) {
+  const confirmDiscard = useConfirmDiscard();
+  /** The changes to a file live in its editor, so another file is opened only once they may go. */
+  const select = async (path: string) => {
+    if (path !== selected && (await confirmDiscard())) onSelect(path);
+  };
   if (data.files.length === 0) {
     return <Card title="Loot" icon={LootTableIcon}><Empty>The server is not installed, so there are no loot files to edit.</Empty></Card>;
   }
@@ -56,7 +61,7 @@ function LootOverviewView({ data, selected, onSelect, onReload }: { data: LootOv
       <Card title="Loot files" icon={LootTableIcon}>
         <div className="loot-file-picker">
           {data.files.map((candidate) => (
-            <button key={candidate.path} type="button" className={candidate.path === file.path ? 'selected' : ''} onClick={() => onSelect(candidate.path)}>
+            <button key={candidate.path} type="button" className={candidate.path === file.path ? 'selected' : ''} onClick={() => void select(candidate.path)}>
               <span className="mono">{candidate.name}</span><span className="hint">{candidate.entries} entries</span>
             </button>
           ))}
@@ -76,7 +81,7 @@ function Editor({ file, lists, initial, onReloadOverview }: { file: LootFile; li
   const [draft, setDraft] = useState<LootDraft>(() => createLootDraft(initial.types));
   const [duplicates, setDuplicates] = useState(initial.duplicates);
   const [revision, setRevision] = useState(initial.revision);
-  const [latest, setLatest] = useState(initial);
+  /** The file changed elsewhere while there were changes to save; they are kept on top of it */
   const [conflict, setConflict] = useState(false);
   const [editing, setEditing] = useState<{ type: LootType; original?: string }>();
   const [filter, setFilter] = useState('');
@@ -90,7 +95,7 @@ function Editor({ file, lists, initial, onReloadOverview }: { file: LootFile; li
   const dirty = lootDirtyCount(draft);
   useUnsaved(dirty > 0);
 
-  const types = applyLootDraft(draft);
+  const types = useMemo(() => applyLootDraft(draft), [draft]);
   const filtered = useMemo(() => {
     const text = filter.trim().toLowerCase();
     const result = types.filter((type) => (!text || type.name.toLowerCase().includes(text)) && (!category || type.category === category) && (!usage || type.usage.includes(usage)));
@@ -123,25 +128,19 @@ function Editor({ file, lists, initial, onReloadOverview }: { file: LootFile; li
       }
     });
     if (!ok || !answer) return;
-    if (stale) {
-      setLatest(answer);
-      setDuplicates(answer.duplicates);
-      return;
-    }
-    setLatest(answer);
+    const { types: current } = answer;
     setDuplicates(answer.duplicates);
     setRevision(answer.revision);
-    setDraft(createLootDraft(answer.types));
-    setConflict(false);
+    setDraft(stale ? (mine) => rebaseLootDraft(mine, current) : createLootDraft(current));
+    setConflict(stale);
+    if (stale) return;
     notify('Saved. Restart the server to apply loot changes.');
     await onReloadOverview();
   };
-  const reload = () => {
-    setRevision(latest.revision);
-    setDraft(createLootDraft(latest.types));
+  const discard = () => {
+    setDraft((current) => discardLootDraft(current));
     setConflict(false);
   };
-  const discard = () => setDraft((current) => discardLootDraft(current));
   const changeSort = (key: SortKey) => setSort((current) => ({ key, descending: current.key === key ? !current.descending : false }));
   const openEdit = (type: LootType) => setEditing({ type: cloneLootType(type), original: type.name });
   const add = () => setEditing({ type: emptyLootType(lists), original: undefined });
@@ -161,14 +160,13 @@ function Editor({ file, lists, initial, onReloadOverview }: { file: LootFile; li
     setEditing(undefined);
   };
   const names = new Set(types.map((type) => type.name));
-  const editingValidation = editing && validateLootType(editing.type);
   const editingNameTaken = editing && (!editing.original || editing.type.name !== editing.original) && names.has(editing.type.name);
   const visible = filtered.slice(0, limit);
 
   return (
     <Card title={<><span className="mono">{file.name}</span> <span className="hint">{types.length} types</span></>} actions={<Button icon={PlusIcon} onClick={add}>Add type</Button>}>
       {duplicates.length > 0 && <Banner kind="warn">Duplicate types: {duplicates.join(', ')}. The last entry is used by the game.</Banner>}
-      {conflict && <Banner kind="warn"><div className="row wrap"><span className="grow">This file changed on the server since it was loaded. Your changes are kept; saving them would replace the newer version.</span><Button variant="ghost" onClick={reload}>Reload</Button></div></Banner>}
+      {conflict && <Banner kind="warn">This file changed on the server since it was loaded, so nothing was saved. The table shows it as it is now, with your changes on top; saving again replaces only the types you changed.</Banner>}
       <div className="loot-filters">
         <Field label="Filter types" width="m"><input type="search" value={filter} placeholder="Type name" onChange={(event) => { setFilter(event.target.value); setLimit(PAGE_SIZE); }} /></Field>
         <Field label="Category" width="s"><select value={category} onChange={(event) => setCategory(event.target.value)}><option value="">All categories</option>{lists.categories.map((value) => <option key={value}>{value}</option>)}</select></Field>

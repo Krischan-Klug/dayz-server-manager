@@ -141,9 +141,10 @@ A save changes only the types that were edited, added or removed. Comments, the 
 indentation and every other type stay as they are; inside an edited type, elements the editor does
 not know (for example `<usage user="…"/>`) are kept. A number left empty is left out of the file,
 and the game then uses its default. When two types of a file have one name, the game uses the last
-one, and so does the editor; it warns about the names. A file that changed on the server since it
-was opened is not overwritten: reload it and make the change again. Like every file change, a save
-marks the server as needing a restart.
+one, and so does the editor; it warns about the names. When the file
+changed on the server since it was opened, nothing is saved at first: the table shows the file as it
+is now with your changes on top, and saving again writes them. Like every file change, a save marks
+the server as needing a restart.
 
 ## Config check
 
