@@ -10,7 +10,7 @@ import type { LogBus } from '../logs.js';
 import type { PlayerTracker } from '../players/tracker.js';
 import { messageOf, plural } from '../shared/format.js';
 import { modTitle } from '../shared/mods.js';
-import type { ConfigCheck, ContentConfig, EventData, Finding, ModRef, Progress, ServerState, Status } from '../shared/types.js';
+import type { ConfigCheck, ContentConfig, EventData, Finding, ModRef, Progress, ServerState, StartedMods, Status } from '../shared/types.js';
 import { steamProgress } from '../steam/progress.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 import { launchArgs, writeBattlEyeCfg, writeServerCfg } from './cfg.js';
@@ -164,6 +164,12 @@ const minutes = (ms: number) => plural(Math.round(ms / 60_000), 'minute');
  * While the server is wanted (it was started and not stopped on purpose), a crash or a failed
  * start nobody waits for is retried, until too many failures pile up within ten minutes.
  */
+/** What a start reads of the mod lists: which mods, in which order. A mod's title and notes about it reach no game. */
+function startedMods({ mods, serverMods }: Pick<ContentConfig, 'mods' | 'serverMods'>): StartedMods {
+  const read = (list: ModRef[]) => list.map(({ id, name }) => ({ id, name }));
+  return { mods: read(mods), serverMods: read(serverMods) };
+}
+
 export class ServerController implements Downtime {
   private currentState: ServerState = 'stopped';
   private isBusy = false;
@@ -188,7 +194,7 @@ export class ServerController implements Downtime {
   private lastError: string | null = null;
   private restartNeeded = false;
   /** The mod lists the current start reads; mods moved and put back need no restart */
-  private startedMods?: Pick<ContentConfig, 'mods' | 'serverMods'>;
+  private startedMods?: StartedMods;
   /** A poll is under way on the one RCon client */
   private polling = false;
   private retryTimer?: NodeJS.Timeout;
@@ -278,7 +284,7 @@ export class ServerController implements Downtime {
   private modsChanged(): boolean {
     if (!this.startedMods || !(this.run || this.isBusy)) return false;
     const { mods, serverMods } = this.options.store.load().content;
-    return !isDeepStrictEqual(this.startedMods, { mods, serverMods });
+    return !isDeepStrictEqual(this.startedMods, startedMods({ mods, serverMods }));
   }
 
   /**
@@ -417,8 +423,7 @@ export class ServerController implements Downtime {
     if (status.running && !this.run && !this.isBusy) {
       this.log(`Server is already running (pid ${status.pid}), taking it over`);
       // What it read is not known; changes from here on are compared with the mods as they are now.
-      const { mods, serverMods } = this.options.store.load().content;
-      this.startedMods = { mods, serverMods };
+      this.startedMods = startedMods(this.options.store.load().content);
       this.begin(status.startedAt ?? new Date().toISOString());
     } else if (!status.running && this.run) {
       // It ended while the connection was down; without its exit, the server container lost it.
@@ -540,7 +545,7 @@ export class ServerController implements Downtime {
     const { serverDir, ports, steam, store } = this.options;
     const config = store.load();
     const { instance, content } = config;
-    this.startedMods = { mods: content.mods, serverMods: content.serverMods };
+    this.startedMods = startedMods(content);
     const allMods = [...content.mods, ...content.serverMods];
 
     // First of all, so a volume that logs have filled up gets room for the download and the config.

@@ -196,7 +196,7 @@ function ModList({ title, icon, mods, pending, updates, problems, onMove, onRemo
                 <IconButton
                   icon={GripIcon}
                   label={`Move ${modTitle(mod)}: drag it, or use the up and down arrow keys`}
-                  disabled={pending}
+                  // Not disabled while a move is saved: it would lose the focus, and the next arrow key with it.
                   draggable={!pending}
                   onDragStart={(event) => dragStart(event, mod)}
                   onDragEnd={() => setDrag(null)}

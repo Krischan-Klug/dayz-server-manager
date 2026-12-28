@@ -10,7 +10,9 @@ the settings of BaseBuildingPlus, are [mod modules](mod-modules.md).
 
 - **Client + Server** mods are loaded with `-mod`, **Server only** mods with `-servermod`, after
   the others. The order of each list is the load order; mods others depend on, such as CF, belong
-  at the top.
+  at the top. Drag a mod by its handle to move it, or focus the handle and use the up and down
+  arrow keys. While the server runs, **Revert order** puts back the order of the last start; mods in
+  their old order need no restart.
 - A Workshop link or ID adds one mod; a collection link adds every DayZ mod in it, in the
   collection's order. Items that are not DayZ items are dropped.
 - The folder name (`@<folder name>` on the server) comes from the title. When two mods would get
