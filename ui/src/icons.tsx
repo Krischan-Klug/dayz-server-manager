@@ -116,6 +116,14 @@ export const ChestIcon = icon(
   </>,
 );
 
+/** A table with a header row and a name column, for the loot types. */
+export const LootTableIcon = icon(
+  <>
+    <rect x="3" y="4" width="18" height="16" rx="1" />
+    <path d="M3 9h18M3 14.5h18M9 9v11" />
+  </>,
+);
+
 /** A person with a list, for the users of the manager. */
 export const UserListIcon = icon(
   <>
