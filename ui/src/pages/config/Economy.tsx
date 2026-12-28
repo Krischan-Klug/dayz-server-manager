@@ -16,9 +16,9 @@ function useNameFilter(): [string, (name: string) => void] {
 
 /**
  * What needs attention in a mod's card: files it ships that are not loaded, unless a list of the
- * server's own replaces them, and registered files that are missing.
+ * server's own replaces them or they are marked as not used, and registered files that are missing.
  */
-const attentionOf = (mod: EconomyMod) => mod.shipped.filter((file) => !isReplaced(file)).length + mod.files.filter((file) => !file.exists).length;
+const attentionOf = (mod: EconomyMod) => mod.shipped.filter((file) => !file.unused && !isReplaced(file)).length + mod.files.filter((file) => !file.exists).length;
 
 /**
  * The economy files by owner: one card per mod that has or ships files, in load order, then Misc

@@ -2,6 +2,7 @@ import { Banner, LoadingCard } from '../components';
 import { useCan } from '../session';
 import { useReachable, useRefreshStatus, useStatusOf } from '../status';
 import { ActivityCard } from './overview/Activity';
+import { EconomyNotice } from './overview/EconomyNotice';
 import { PerformanceCard } from './overview/Performance';
 import { RestartCard } from './overview/Restart';
 import { ServerCard } from './overview/Server';
@@ -34,6 +35,7 @@ export function Overview() {
       )}
       {/* A stopped server shows its error in the status itself. */}
       {summary.lastError && summary.state !== 'stopped' && <Banner kind="error">{summary.lastError}</Banner>}
+      <EconomyNotice />
 
       <div className="grid-3">
         <ServerCard />

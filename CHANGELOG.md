@@ -19,7 +19,8 @@ The first release. Everything before it was pre-release development (0.1.0).
   recovery and copyable crash reports.
 - Mods and config: Workshop mods in load order, collections, Workshop search and required mods;
   an editor for the mission and `profiles/` files that never overwrites a change made elsewhere;
-  economy files per mod, missing vanilla items; a read-only config check.
+  economy files per mod with a preview of every file, also those to merge by hand, before it is
+  added; missing vanilla items; a read-only config check.
 - Mod modules: features for particular mods, shown only while the mod is in the mod list and tagged
   with its title: Expansion's chat settings, Community Online Tools' admins and roles, and the
   settings of BaseBuildingPlus. A save changes only the values it names in the mod's own file and
