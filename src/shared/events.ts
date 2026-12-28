@@ -17,6 +17,8 @@ export const EVENT_TYPES = [
   'responsive',
   'updated',
   'update-failed',
+  /** A mod update brought economy files that are not loaded yet */
+  'economy-files',
   'backup',
   /** A backup that was asked for or due could not be taken */
   'backup-failed',
@@ -68,6 +70,7 @@ export const EVENT_INFO: Record<EventType | SignalType, EventInfo> = {
   responsive: { group: 'Server', label: 'Server responds again', severity: 'good' },
   updated: { group: 'Updates', label: 'Updated', severity: 'good' },
   'update-failed': { group: 'Updates', label: 'Update failed', severity: 'failure' },
+  'economy-files': { group: 'Updates', label: 'New economy files', severity: 'warning' },
   backup: { group: 'Data', label: 'Backup created', severity: 'neutral' },
   'backup-failed': { group: 'Data', label: 'Backup failed', severity: 'failure' },
   restored: { group: 'Data', label: 'Backup restored', severity: 'warning' },

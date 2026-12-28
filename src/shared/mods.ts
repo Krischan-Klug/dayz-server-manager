@@ -34,6 +34,13 @@ export function listChange(current: ListedMod[], next: ListedMod[]): ModListChan
   };
 }
 
+/** The mods of `current` in the order of `earlier`; mods it did not have follow, in their order. */
+export function inOrderOf<T extends Pick<ListedMod, 'id'>>(current: T[], earlier: Pick<ListedMod, 'id'>[]): T[] {
+  const rank = new Map(earlier.map((mod, index) => [mod.id, index]));
+  const known = current.filter((mod) => rank.has(mod.id)).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+  return [...known, ...current.filter((mod) => !rank.has(mod.id))];
+}
+
 /** What is wrong with a mod's place in the load order. */
 export type OrderProblem =
   /** It requires a Workshop item that is not in the mod list */

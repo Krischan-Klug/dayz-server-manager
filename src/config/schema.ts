@@ -11,6 +11,7 @@ const mod = z.strictObject({
   name: z.string().regex(/^[a-z0-9_-]+$/, 'Lowercase letters, digits, - and _ only'),
   title: z.string().optional(),
   requires: z.array(workshopId).optional(),
+  unusedEconomyFiles: z.array(z.string().min(1)).optional(),
 }) satisfies z.ZodType<ModRef>;
 
 const cfgValue = z.union([z.string(), z.number(), z.array(z.string())]) satisfies z.ZodType<CfgValue>;

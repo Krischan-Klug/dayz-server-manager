@@ -111,11 +111,11 @@ export function ButtonLink({ variant, icon: Icon, className, children, ...props 
   );
 }
 
-type IconButtonProps = Omit<ButtonProps, 'children' | 'className' | 'title' | 'variant'> & { icon: Icon; label: string };
+type IconButtonProps = Omit<ButtonProps, 'children' | 'className' | 'title' | 'variant'> & { icon: Icon; label: string; variant?: 'ghost' | 'ghost-danger' };
 
 /** A button that shows only its icon; the label is its accessible name and tooltip. */
-export function IconButton({ label, ...props }: IconButtonProps) {
-  return <Button variant="ghost" className="icon-only" aria-label={label} title={label} {...props} />;
+export function IconButton({ label, variant = 'ghost', ...props }: IconButtonProps) {
+  return <Button variant={variant} className="icon-only" aria-label={label} title={label} {...props} />;
 }
 
 /** An action of a `MenuButton`. */

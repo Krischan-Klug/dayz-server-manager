@@ -1,7 +1,7 @@
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { EconomyOverview } from '../shared/types.js';
+import type { EconomyOverview, EconomyPreview } from '../shared/types.js';
 import { allow } from './access.js';
 import { FILE_BODY, type Services } from './routes.js';
 
@@ -15,10 +15,16 @@ const economyFileInput = z.union([
 ]);
 
 /** The economy files the mission's cfgeconomycore.xml registers, by mod and in misc. */
-export function economyRoutes(app: FastifyInstance, { economy, controller, events }: Services): void {
+export function economyRoutes(app: FastifyInstance, { economy, controller, events, store }: Services): void {
   const { record } = events;
 
   app.get('/api/economy', allow('config'), async (): Promise<EconomyOverview> => economy.overview());
+
+  /** What a file would be when added, shown before it is: one of a mod's Workshop download, or one the browser has read. Changes nothing. */
+  app.post('/api/economy/preview', allow('config', FILE_BODY), async (request): Promise<EconomyPreview> => {
+    const input = economyFileInput.parse(request.body);
+    return 'path' in input ? economy.previewShipped(input.modId, input.path) : economy.previewFile(input.modId, input.name, input.content);
+  });
 
   /** Adds and registers a file in a mod's folder or in misc, or one from a mod's Workshop download. */
   app.post('/api/economy/files', allow('config', FILE_BODY), async (request): Promise<EconomyOverview> => {
@@ -31,6 +37,16 @@ export function economyRoutes(app: FastifyInstance, { economy, controller, event
       record('changed', `Economy file added: ${folder}/${input.name}`);
     }
     controller.markRestartNeeded();
+    return economy.overview();
+  });
+
+  /** Marks a file of a mod's Workshop download as not used, which hides it from the list, or as used again. Nothing the game reads changes. */
+  app.post('/api/economy/unused', allow('config'), async (request): Promise<EconomyOverview> => {
+    const { modId, path: file, unused } = z.object({ modId: z.string().min(1), path: z.string().min(1), unused: z.boolean() }).strict().parse(request.body);
+    // A content.yaml that is invalid now, by a hand edit for instance, must not be overwritten with its last valid version.
+    store.loadExact();
+    const title = economy.setUnused(modId, file, unused);
+    record('changed', `Economy file ${unused ? 'marked as not used' : 'used again'}: ${title} ${path.posix.basename(file)}`);
     return economy.overview();
   });
 

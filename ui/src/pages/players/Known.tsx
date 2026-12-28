@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import type { KnownPlayer } from '../../../../src/shared/types';
+import type { KnownPlayer, KnownSort } from '../../../../src/shared/types';
 import { api } from '../../api';
 import { useLoad } from '../../async';
 import { Badge, Button, Card, Loaded } from '../../components';
-import { formatWhen } from '../../format';
+import { formatCount, formatWhen } from '../../format';
+import { formatDuration } from '../../../../src/shared/format';
 import { ContactsIcon } from '../../icons';
 import { useStatusOf } from '../../status';
 import { BanDialog } from './BanDialog';
@@ -11,10 +12,18 @@ import { BanDialog } from './BanDialog';
 /** Typing pauses this long before the search runs. */
 const SEARCH_DELAY_MS = 250;
 
+/** The columns that can be sorted by, greatest first. */
+const SORTABLE: { sort: KnownSort; label: string }[] = [
+  { sort: 'lastSeen', label: 'Last seen' },
+  { sort: 'sessions', label: 'Sessions' },
+  { sort: 'playtime', label: 'Time connected' },
+];
+
 export function Known() {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
-  const players = useLoad(() => api.knownPlayers(query), { key: query });
+  const [sort, setSort] = useState<KnownSort>('lastSeen');
+  const players = useLoad(() => api.knownPlayers(query, sort), { key: `${query}\n${sort}` });
   const online = useStatusOf(({ status }) => (status?.players ?? []).map((player) => player.guid).join());
   const [banning, setBanning] = useState<KnownPlayer>();
 
@@ -33,7 +42,14 @@ export function Known() {
               <thead>
                 <tr>
                   <th>Name</th>
-                  <th>Last seen</th>
+                  {SORTABLE.map(({ sort: column, label }) => (
+                    <th key={column} aria-sort={sort === column ? 'descending' : undefined}>
+                      <button type="button" className="sort" onClick={() => setSort(column)}>
+                        {label}
+                        {sort === column && ' ▼'}
+                      </button>
+                    </th>
+                  ))}
                   <th />
                 </tr>
               </thead>
@@ -44,6 +60,8 @@ export function Known() {
                     <td>
                       {online.includes(player.guid) ? <Badge tone="ok">Online</Badge> : formatWhen(player.lastSeen)}
                     </td>
+                    <td>{formatCount(player.sessions)}</td>
+                    <td>{player.sessions ? formatDuration(player.playtimeMs) : '-'}</td>
                     <td className="actions">
                       <Button variant="ghost-danger" onClick={() => setBanning(player)}>
                         Ban

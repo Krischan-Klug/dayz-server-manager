@@ -1501,6 +1501,14 @@ summary {
   overflow: auto;
 }
 
+/* An economy file shown before it is added: lines stay as they are and the box scrolls both ways. */
+.preview-text {
+  max-height: 60vh;
+  overflow: auto;
+  white-space: pre;
+  tab-size: 2;
+}
+
 /* --- Dialog -------------------------------------------------------------- */
 
 .dialog {

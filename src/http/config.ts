@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { WORKSHOP_MAX_PAGE } from '../shared/limits.js';
-import type { ConfigCheck, ConfigState, ResolvedMods } from '../shared/types.js';
+import type { ConfigCheck, ConfigState, ContentConfig, ResolvedMods } from '../shared/types.js';
 import { allow } from './access.js';
 import { contentChange, instanceChange } from './changes.js';
 import { shortText, type Services } from './routes.js';
@@ -34,7 +34,9 @@ export function configRoutes(app: FastifyInstance, { store, files, workshop, con
     const { revision, content } = z.object({ revision: revisionField, content: z.unknown() }).parse(request.body);
     const before = store.load().content;
     const saved = store.saveContent(content, revision);
-    if (!isDeepStrictEqual(before, saved)) controller.markRestartNeeded();
+    // The mod lists are compared with those of the start, so that moving mods and putting them back needs no restart.
+    const withoutMods = ({ mods, serverMods, ...rest }: ContentConfig) => rest;
+    if (!isDeepStrictEqual(withoutMods(before), withoutMods(saved))) controller.markRestartNeeded();
     const change = contentChange(before, saved);
     if (change) record('changed', change);
     return store.load();

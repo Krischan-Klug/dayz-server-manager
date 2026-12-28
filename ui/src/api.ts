@@ -14,6 +14,7 @@ import type {
   CotAdmins,
   ContentSave,
   EconomyOverview,
+  EconomyPreview,
   LootContent,
   LootOverview,
   LootSave,
@@ -24,6 +25,7 @@ import type {
   InstanceSave,
   KickRequest,
   KnownPlayer,
+  KnownSort,
   LoginRequest,
   LogChunk,
   LogFile,
@@ -164,7 +166,7 @@ export const api = {
   chatRuns: () => request<ChatRun[]>('GET', '/players/chat'),
   chat: (name: string) => request<ChatLog>('GET', `/players/chat/${encodeURIComponent(name)}`),
   chatUrl: (name: string) => `/api/players/chat/${encodeURIComponent(name)}/download`,
-  knownPlayers: (search: string) => request<KnownPlayer[]>('GET', `/players/known?q=${encodeURIComponent(search)}`),
+  knownPlayers: (search: string, sort: KnownSort) => request<KnownPlayer[]>('GET', `/players/known?q=${encodeURIComponent(search)}&sort=${sort}`),
   bans: () => request<Ban[]>('GET', '/players/bans'),
   ban: (ban: BanRequest) => request('POST', '/players/bans', ban),
   /** Refused with 409 when entry `index` no longer bans `id` */
@@ -212,6 +214,12 @@ export const api = {
     request<EconomyOverview>('POST', '/economy/files', { modId, name, content }),
   /** A file of the mod's Workshop download, by its path there */
   addShippedFile: (modId: string, path: string) => request<EconomyOverview>('POST', '/economy/files', { modId, path }),
+  setEconomyFileUnused: (modId: string, path: string, unused: boolean) => request<EconomyOverview>('POST', '/economy/unused', { modId, path, unused }),
+  /** What a file of the mod's Workshop download would be when added; changes nothing */
+  previewShippedFile: (modId: string, path: string) => request<EconomyPreview>('POST', '/economy/preview', { modId, path }),
+  /** What a file would be when added into a mod's folder, or into misc for a mod id of null; changes nothing */
+  previewEconomyFile: (modId: string | null, name: string, content: string) =>
+    request<EconomyPreview>('POST', '/economy/preview', { modId, name, content }),
   removeEconomyFile: (folder: string, name: string) =>
     request('DELETE', `/economy/files?folder=${encodeURIComponent(folder)}&name=${encodeURIComponent(name)}`),
   /** Into a mod's folder, or into misc for a mod id of null; refused with 409 when a name is taken there */
