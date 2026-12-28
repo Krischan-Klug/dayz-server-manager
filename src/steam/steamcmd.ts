@@ -65,6 +65,8 @@ interface SteamOptions {
   credentials: () => SteamCredentials;
   /** Runs a game install or update so that it cannot replace the current mission folder */
   keepMission: <T>(task: () => Promise<T>) => Promise<T>;
+  /** Captures a mod before downloading; the returned callback runs only after its successful download. */
+  watchModDownload?: (id: string, firstInstall: boolean) => () => void;
   /** Replaces the SteamCMD process, for tests: gets the script lines and the run's abort signal, resolves with the output. */
   exec?: (script: string[], signal?: AbortSignal) => Promise<string>;
 }
@@ -127,6 +129,9 @@ interface RunOptions extends UpdateOptions {
   idleMessage?: string;
   logged?: boolean;
   keepMission?: boolean;
+  /** Runs inside the SteamCMD queue, outside of the mission being set aside. */
+  before?: () => void;
+  after?: (output: string) => void;
 }
 
 /** Both parts of SteamCMD are there: the script and the binary it runs. */
@@ -247,6 +252,16 @@ export class SteamCmd {
     if (!this.configured) throw new Error('No Steam account is set. Add one under Config → Access & permissions.');
 
     let pending = modIds;
+    // Keep each pre-download snapshot across retries, including when SteamCMD wrote some files
+    // during an incomplete attempt. Notification failures must not interfere with downloading.
+    const observers = new Map<string, (() => void) | undefined>();
+    const observe = (id: string, task: () => (() => void) | void) => {
+      try {
+        return task();
+      } catch (error) {
+        this.log.push('manager', `Economy files for mod ${id} could not be checked: ${messageOf(error)}`);
+      }
+    };
     for (let attempt = 1; attempt <= MOD_ATTEMPTS; attempt++) {
       const withGame = game && attempt === 1;
       if (attempt > 1) progress?.({ kind: 'attempt', attempt, attempts: MOD_ATTEMPTS });
@@ -257,17 +272,40 @@ export class SteamCmd {
         ...pending.map((id) => ['workshop_download_item', GAME_APP, id]),
         ['quit'],
       ];
-      const output = await this.run(commands, { idleMs: IDLE_MS.download, keepMission: withGame, progress, signal });
+      await this.run(commands, {
+        idleMs: IDLE_MS.download,
+        keepMission: withGame,
+        progress,
+        signal,
+        before: () => {
+          if (!this.options.watchModDownload) return;
+          const installed = this.installedMods();
+          for (const id of pending) {
+            if (!observers.has(id)) observers.set(id, observe(id, () => this.options.watchModDownload!(id, !installed.has(id))) ?? undefined);
+          }
+        },
+        after: (output) => {
+          const failure = failureOf(output);
+          if (failure) throw new Error(failure);
 
-      const failure = failureOf(output);
-      if (failure) throw new Error(failure);
-      if (withGame && !new RegExp(`Success! App '${SERVER_APP}' (fully installed|already up to date)`).test(output)) {
-        const reason = new RegExp(`Failed to install app '${SERVER_APP}' \\((.+?)\\)`).exec(output)?.[1];
-        throw new Error(`Server update failed: ${reason ?? 'see the Steam log'}`);
-      }
+          // A completed mod may be followed by a failed one. Report only those that SteamCMD
+          // confirmed, once per mod, with the freshly downloaded files and restored mission.
+          const done = new Set([...output.matchAll(/Success\. Downloaded item (\d+)/g)].map((match) => match[1]));
+          pending = pending.filter((id) => {
+            if (!done.has(id)) return true;
+            const notify = observers.get(id);
+            if (notify) observe(id, notify);
+            observers.delete(id);
+            return false;
+          });
+          if (withGame && !new RegExp(`Success! App '${SERVER_APP}' (fully installed|already up to date)`).test(output)) {
+            const reason = new RegExp(`Failed to install app '${SERVER_APP}' \\((.+?)\\)`).exec(output)?.[1];
+            throw new Error(`Server update failed: ${reason ?? 'see the Steam log'}`);
+          }
+        },
+      });
 
       // Large Workshop items regularly time out; SteamCMD resumes them on the next run.
-      pending = pending.filter((id) => !output.includes(`Success. Downloaded item ${id}`));
       if (pending.length === 0) return;
       this.log.push('manager', `Mod download incomplete (${pending.join(', ')}), attempt ${attempt}/${MOD_ATTEMPTS}`);
     }
@@ -295,7 +333,7 @@ export class SteamCmd {
    * set aside only while this run itself goes, not while it waits for the runs before it. A run
    * whose `signal` is aborted while it waits never starts.
    */
-  private run(commands: string[][], { idleMs, idleMessage, logged = true, keepMission = false, progress, signal }: RunOptions): Promise<string> {
+  private run(commands: string[][], { idleMs, idleMessage, logged = true, keepMission = false, progress, signal, before, after }: RunOptions): Promise<string> {
     const execute = async () => {
       const script = ['@NoPromptForPassword 1', ...commands.map(scriptLine)];
       const log = (line: string) => this.log.push('steam', line);
@@ -334,9 +372,12 @@ export class SteamCmd {
         fs.rmSync(temp, { recursive: true, force: true });
       }
     };
-    const task = () => {
+    const task = async () => {
       signal?.throwIfAborted();
-      return keepMission ? this.options.keepMission(execute) : execute();
+      before?.();
+      const output = await (keepMission ? this.options.keepMission(execute) : execute());
+      after?.(output);
+      return output;
     };
     const result = this.queue.then(task, task);
     this.queue = result.catch(() => {});

@@ -1,6 +1,5 @@
 import { messageOf } from '../shared/format.js';
 import { modTitle } from '../shared/mods.js';
-import type { EventType } from '../shared/events.js';
 import type { GameUpdate, ModRef, ModUpdate, UpdateState } from '../shared/types.js';
 import type { SteamCmd } from '../steam/steamcmd.js';
 
@@ -15,8 +14,6 @@ type WatchedUpdates = Omit<UpdateState, 'game' | 'mods' | 'downloading'> & {
 
 interface WatcherOptions {
   steam: Pick<SteamCmd, 'latestBuild' | 'installedBuild' | 'installedMods'>;
-  /** Economy files a mod ships that are not loaded; only consulted for a newly available update */
-  economy?: { unloaded(id: string): string[] };
   workshop: { details(ids: string[]): Promise<Map<string, { title: string; timeUpdated: number }>> };
   /** The mods of the content, in load order */
   mods: () => ModRef[];
@@ -27,8 +24,6 @@ interface WatcherOptions {
   downloadedAhead: (mod: ModRef) => boolean;
   /** No check while the server is being updated or restarted */
   busy: () => boolean;
-  /** Records an event; a new mod update that ships unloaded economy files goes here */
-  record?: (type: EventType, text: string, data?: Record<string, string | number | string[]>) => void;
   log: (text: string) => void;
   now?: () => Date;
 }
@@ -140,37 +135,7 @@ export class UpdateWatcher {
     this.error = error;
     this.checkedAt = this.now();
     this.logNews(before, this.state());
-    this.reportNewEconomyFiles(before, this.state());
     return true;
-  }
-
-  /**
-   * Reports a mod that first brought economy files that are not loaded yet, whether by an update
-   * or by being installed for the first time. `before` is the state from the last check, so a
-   * mod already available then stays silent until its download moves on again. A first install
-   * has no `installedAt`, so it is told apart from an update there. The `economy` option is
-   * optional, so a check without it records nothing.
-   */
-  private reportNewEconomyFiles(before: WatchedUpdates, after: WatchedUpdates): void {
-    if (!this.options.record || !this.options.economy) return;
-    for (const mod of after.mods) {
-      if (!mod.available) continue;
-      const earlier = before.mods.find((candidate) => candidate.id === mod.id);
-      if (earlier?.available && earlier.latestAt === mod.latestAt) continue;
-      let files: string[] = [];
-      try {
-        files = this.options.economy.unloaded(mod.id);
-      } catch {
-        continue;
-      }
-      if (files.length === 0) continue;
-      const firstInstall = mod.installedAt === null;
-      this.options.record(
-        'economy-files',
-        `${mod.title} ${firstInstall ? 'ships' : 'update ships'} ${files.length} new economy ${files.length === 1 ? 'file' : 'files'} not loaded yet`,
-        { mods: [mod.id], files },
-      );
-    }
   }
 
   /** Logs updates that were not available before this check. */
