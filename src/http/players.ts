@@ -7,7 +7,7 @@ import { parsePlayers } from '../server/rcon.js';
 import { plural } from '../shared/format.js';
 import { MAX_MESSAGE, oneLine } from '../shared/messages.js';
 import { settingValue, withSetting } from '../shared/settings.js';
-import type { Ban, BanRequest, ContentConfig, KickRequest, KnownPlayer, TellRequest, Whitelist, WhitelistInput } from '../shared/types.js';
+import { KNOWN_SORTS, type Ban, type BanRequest, type ContentConfig, type KickRequest, type KnownPlayer, type TellRequest, type Whitelist, type WhitelistInput } from '../shared/types.js';
 import { allow } from './access.js';
 import { counted } from './changes.js';
 import type { Services } from './routes.js';
@@ -55,8 +55,8 @@ export function playerRoutes(app: FastifyInstance, { players, controller, store,
   }
 
   app.get('/api/players/known', allow('players'), async (request): Promise<KnownPlayer[]> => {
-    const { q } = z.object({ q: z.string().max(100).default('') }).parse(request.query);
-    return known.search(q, KNOWN_LIMIT);
+    const { q, sort } = z.object({ q: z.string().max(100).default(''), sort: z.enum(KNOWN_SORTS).default('lastSeen') }).parse(request.query);
+    return known.search(q, KNOWN_LIMIT, sort);
   });
 
   app.post('/api/players/message', allow('players'), async (request) => {
