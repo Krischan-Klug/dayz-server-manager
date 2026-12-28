@@ -459,6 +459,9 @@ export interface Progress {
   bytes?: { done: number; total: number };
 }
 
+/** The mods a start of the server reads, in load order. */
+export type StartedMods = Record<'mods' | 'serverMods', Pick<ModRef, 'id' | 'name'>[]>;
+
 export interface Status {
   /** Server name, player limit and mission from the config, for those who may not read the config */
   name: string;
@@ -488,6 +491,8 @@ export interface Status {
   lastError: string | null;
   /** Something was changed while the server was up that only the next start applies */
   restartNeeded: boolean;
+  /** The mod lists the running server started with; null while it is down */
+  startedMods: StartedMods | null;
   players: Player[];
   restart: RestartPlan | null;
   updates: UpdateState;
