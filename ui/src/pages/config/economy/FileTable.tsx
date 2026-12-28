@@ -5,6 +5,7 @@ import { api } from '../../../api';
 import { useAction } from '../../../async';
 import { Badge, Button, ButtonLink, UploadButton } from '../../../components';
 import { useConfirm } from '../../../dialog';
+import { useConfig } from '../../../session';
 import { ShippedPreviewDialog, UploadPreviewDialog, type PickedFile } from './Preview';
 
 /** After a change: takes the overview it answered with, or without one loads it again. */
@@ -34,6 +35,7 @@ interface FileTableProps {
 export function FileTable({ folder, files, modId, shipped = [], onChanged }: FileTableProps) {
   const { run, pending } = useAction();
   const confirm = useConfirm();
+  const { reload: reloadConfig } = useConfig();
   const [viewing, setViewing] = useState<string | null>(null);
   // Files marked as not used are left out of the table, so it shows what there still is to decide on.
   const [showUnused, setShowUnused] = useState(false);
@@ -57,7 +59,10 @@ export function FileTable({ folder, files, modId, shipped = [], onChanged }: Fil
     if (modId) await run(async () => onChanged(await api.addShippedFile(modId, path)), `${fileName(path)} added`);
   };
   const mark = async (path: string, unused: boolean) => {
-    if (modId) await run(async () => onChanged(await api.setEconomyFileUnused(modId, path, unused)), `${fileName(path)} ${unused ? 'marked as not used' : 'used again'}`);
+    if (!modId) return;
+    const marked = await run(async () => onChanged(await api.setEconomyFileUnused(modId, path, unused)), `${fileName(path)} ${unused ? 'marked as not used' : 'used again'}`);
+    // The mark is kept in content.yaml: without its new revision, the next save of a content form would be refused.
+    if (marked) await reloadConfig();
   };
   const open = shipped.filter((file) => !file.unused && !isReplaced(file));
   const replaced = shipped.filter((file) => !file.unused && isReplaced(file));

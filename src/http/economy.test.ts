@@ -80,6 +80,13 @@ describe('economy', () => {
     expect((await call('POST', '/api/economy/unused', { modId: '9', path: 'Extras/types.xml', unused: true }, cookie)).status).toBe(404);
     expect((await call('POST', '/api/economy/unused', { modId: '1', path: 'Extras/gone.xml', unused: true }, cookie)).status).toBe(404);
     expect((await call('POST', '/api/economy/unused', { modId: '1', path: '../../secrets.json', unused: true }, cookie)).status).toBeGreaterThanOrEqual(400);
+    // A hand edit that broke content.yaml is refused, not overwritten.
+    const contentFile = path.join(dir, 'content/content.yaml');
+    const valid = fs.readFileSync(contentFile, 'utf8');
+    fs.writeFileSync(contentFile, `${valid}broken: [`);
+    expect((await call('POST', '/api/economy/unused', { modId: '1', path: 'Extras/types.xml', unused: true }, cookie)).status).toBe(422);
+    expect(fs.readFileSync(contentFile, 'utf8')).toBe(`${valid}broken: [`);
+    fs.writeFileSync(contentFile, valid);
     expect(events).toEqual(['changed: Economy file marked as not used: Guns types.xml (by boss)', 'changed: Economy file used again: Guns types.xml (by boss)']);
     expect(server.restartNotes).toBe(0);
     expect((await call('POST', '/api/economy/unused', { modId: '1', path: 'Extras/types.xml', unused: true }, await signedIn('mona', 'moderator'))).status).toBe(403);

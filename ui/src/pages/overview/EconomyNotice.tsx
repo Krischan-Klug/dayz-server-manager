@@ -2,6 +2,7 @@ import { api } from '../../api';
 import { useLoad } from '../../async';
 import { Banner } from '../../components';
 import { useCan } from '../../session';
+
 /**
  * One warning when a downloaded mod ships economy files that are not loaded yet, so they are not
  * missed until someone opens the Economy page. Silent while loading or on error: the Economy page
@@ -9,8 +10,8 @@ import { useCan } from '../../session';
  */
 export function EconomyNotice() {
   const config = useCan('config');
-  const economy = useLoad(api.economy, { key: config });
-  if (!config || !economy.data) return null;
+  const economy = useLoad(async () => (config ? api.economy() : undefined), { key: config });
+  if (!economy.data) return null;
   const mods = economy.data.mods
     // Shipped but not added, not marked as not used, and not replaced by the server's own list of that type.
     .map((mod) => ({ title: mod.title, count: mod.shipped.filter((file) => !file.unused && !('type' in file && file.replaced)).length }))

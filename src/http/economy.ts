@@ -15,7 +15,7 @@ const economyFileInput = z.union([
 ]);
 
 /** The economy files the mission's cfgeconomycore.xml registers, by mod and in misc. */
-export function economyRoutes(app: FastifyInstance, { economy, controller, events }: Services): void {
+export function economyRoutes(app: FastifyInstance, { economy, controller, events, store }: Services): void {
   const { record } = events;
 
   app.get('/api/economy', allow('config'), async (): Promise<EconomyOverview> => economy.overview());
@@ -43,6 +43,8 @@ export function economyRoutes(app: FastifyInstance, { economy, controller, event
   /** Marks a file of a mod's Workshop download as not used, which hides it from the list, or as used again. Nothing the game reads changes. */
   app.post('/api/economy/unused', allow('config'), async (request): Promise<EconomyOverview> => {
     const { modId, path: file, unused } = z.object({ modId: z.string().min(1), path: z.string().min(1), unused: z.boolean() }).strict().parse(request.body);
+    // A content.yaml that is invalid now, by a hand edit for instance, must not be overwritten with its last valid version.
+    store.loadExact();
     const title = economy.setUnused(modId, file, unused);
     record('changed', `Economy file ${unused ? 'marked as not used' : 'used again'}: ${title} ${path.posix.basename(file)}`);
     return economy.overview();

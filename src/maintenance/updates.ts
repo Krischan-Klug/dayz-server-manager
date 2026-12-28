@@ -28,14 +28,6 @@ interface WatcherOptions {
   now?: () => Date;
 }
 
-/** A mod's economy files that are shipped but not loaded, as the Overview banner counts them. */
-export interface UnloadedEconomyFiles {
-  id: string;
-  title: string;
-  /** Paths inside the mod's download, e.g. `release/types_custom_items.xml` */
-  files: string[];
-}
-
 const iso = (seconds: number | undefined) => (seconds === undefined ? null : new Date(seconds * 1000).toISOString());
 
 /** Compares installed game and mod versions with the latest ones on Steam. Errors end up in the state, never thrown. */
