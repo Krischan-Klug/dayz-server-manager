@@ -47,7 +47,11 @@ export class KnownPlayers {
   private readonly players = new Map<string, KnownPlayer>();
   /** Sessions going: GUID to join time */
   private readonly open = new Map<string, string>();
-  private savedAt: string | undefined;
+  /**
+   * Until `adopt`: when the file was written, the latest time its sessions are known to have gone
+   * on. The game may have been down since, so nothing after it counts as time connected.
+   */
+  private lastKnown: string | undefined;
   private readonly capacity: number;
   private readonly writeDelayMs: number;
   private readonly now: () => Date;
@@ -67,7 +71,7 @@ export class KnownPlayers {
       players.sort((a, b) => a.lastSeen.localeCompare(b.lastSeen));
       for (const player of players) this.players.set(player.guid, player);
       for (const [guid, since] of Object.entries(open)) this.open.set(guid, since);
-      this.savedAt = savedAt;
+      this.lastKnown = savedAt;
     } catch (error) {
       const aside = `${file}.unreadable`;
       fs.renameSync(file, aside);
@@ -99,9 +103,9 @@ export class KnownPlayers {
     const at = this.now().toISOString();
     for (const [guid, since] of [...this.open]) {
       if (online.has(guid)) continue;
-      const end = this.savedAt && this.savedAt < at ? this.savedAt : at;
-      this.close(guid, end, since);
+      this.close(guid, this.lastKnown ?? at, since);
     }
+    this.lastKnown = undefined;
     for (const player of players) {
       if (this.open.has(player.guid)) this.touch(player, at);
       else this.joined(player);
@@ -139,8 +143,8 @@ export class KnownPlayers {
     clearTimeout(this.timer);
     this.timer = undefined;
     try {
-      this.savedAt = this.now().toISOString();
-      writeAtomic(this.file, JSON.stringify({ version: 1, players: [...this.players.values()], open: Object.fromEntries(this.open), savedAt: this.savedAt }));
+      const savedAt = this.lastKnown ?? this.now().toISOString();
+      writeAtomic(this.file, JSON.stringify({ version: 1, players: [...this.players.values()], open: Object.fromEntries(this.open), savedAt }));
     } catch (error) {
       this.log(`Known players could not be saved: ${messageOf(error)}`);
     }
@@ -181,6 +185,8 @@ export class KnownPlayers {
 
   private withOpenSession(known: KnownPlayer): KnownPlayer {
     const since = this.open.get(known.guid);
-    return since === undefined ? known : { ...known, playtimeMs: known.playtimeMs + Math.max(0, this.now().getTime() - Date.parse(since)) };
+    if (since === undefined) return known;
+    const until = this.lastKnown ? Date.parse(this.lastKnown) : this.now().getTime();
+    return { ...known, playtimeMs: known.playtimeMs + Math.max(0, until - Date.parse(since)) };
   }
 }

@@ -164,6 +164,23 @@ describe('KnownPlayers', () => {
     expect(third.search('', 10, 'sessions').map((found) => found.name)).toEqual(['Bravo', 'Charlie', 'Alpha']);
   });
 
+  it('counts no time while the game was down, also when the manager restarts meanwhile', () => {
+    let now = new Date('2026-12-01T10:00:00Z');
+    const open = () => new KnownPlayers(at('players.json'), () => {}, { now: () => now });
+    const first = open();
+    first.joined({ slot: 0, guid: GUID_A, name: 'Alpha', since: now.toISOString() });
+    // Both go down after an hour; the manager is back two days later, and once more, before the game is.
+    now = new Date('2026-12-01T11:00:00Z');
+    first.flush(true);
+    now = new Date('2026-12-03T11:00:00Z');
+    const second = open();
+    expect(second.get(GUID_A)?.playtimeMs).toBe(3_600_000);
+    second.flush(true);
+    const third = open();
+    third.adopt([]);
+    expect(third.get(GUID_A)).toMatchObject({ sessions: 1, playtimeMs: 3_600_000 });
+  });
+
   it('moves a file it cannot read aside instead of overwriting it', () => {
     fs.writeFileSync(at('broken.json'), '[{"broken"');
     const logs: string[] = [];

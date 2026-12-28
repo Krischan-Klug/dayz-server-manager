@@ -112,11 +112,11 @@ export interface TellRequest {
   message: string;
 }
 
-/** A player who has been on the server, kept in `players.json`. */
 /** What the known players are ordered by, the greatest first. */
 export const KNOWN_SORTS = ['lastSeen', 'sessions', 'playtime'] as const;
 export type KnownSort = (typeof KNOWN_SORTS)[number];
 
+/** A player who has been on the server, kept in `players.json`. */
 export interface KnownPlayer {
   /** BattlEye GUID */
   guid: string;
