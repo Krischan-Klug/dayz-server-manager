@@ -4,9 +4,9 @@ import type { ConfigFile } from '../../../../src/shared/types';
 import type { EditorHandle } from '../../CodeEditor';
 import { api, ApiError, isStale } from '../../api';
 import { useAction, useLoad, useNotify } from '../../async';
-import { Banner, Button, Card, CodeEditor, Empty, IconButton, Loaded } from '../../components';
+import { Banner, Button, ButtonLink, Card, CodeEditor, Empty, IconButton, Loaded } from '../../components';
 import { useConfirm, usePrompt } from '../../dialog';
-import { FileTreeIcon, PlusIcon, SaveIcon } from '../../icons';
+import { DownloadIcon, FileTreeIcon, PlusIcon, SaveIcon } from '../../icons';
 import { replaceRouteQuery, useRouteQuery, useUnsaved } from '../../navigation';
 import { isUp, useStatusOf } from '../../status';
 import { EditorConflict } from './EditorConflict';
@@ -229,6 +229,9 @@ function Editor({ file, onChanged, onRemoved }: EditorProps) {
       title={<span className="mono">{file.path}</span>}
       actions={
         <>
+          <ButtonLink variant="ghost" icon={DownloadIcon} href={api.fileUrl(file.path)} download>
+            Download
+          </ButtonLink>
           <Button variant="ghost-danger" disabled={pending} onClick={() => void remove()}>
             Delete
           </Button>

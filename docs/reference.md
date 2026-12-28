@@ -86,6 +86,7 @@ are never followed.
 | `GET /api/workshop/search?q=&page=` | config | Search the DayZ Workshop; `configured: false` without an API key. |
 | `GET /api/files` | config | The tree of config files. |
 | `GET /api/files/content?path=` | config | `{ content, revision }` of a file. |
+| `GET /api/files/download?path=` | config | A file of the tree as a download, whatever its type or size; the version on the server. `404` when there is no such file. |
 | `PUT /api/files/content` | config | `{ path, content, revision, force? }`: `revision` is the one the editor loaded, `409` with `stale: true` when the file changed since; `null` creates a file, `409` when it exists. Answers the new `revision`. Malformed XML or JSON gives `422` with `line` unless `force`. |
 | `DELETE /api/files?path=` | config | Delete a file. |
 | `GET /api/economy` | config | `{ mods, misc, unsorted, vanilla }`: every mod in load order with `{ id, title, folder, files, shipped }` (a shipped file is `{ path, type, replaced }` or `{ path, mergeInto }`; `replaced` when the folder loads a list of that type that is not one of the download's), `misc` and every other registered folder as `{ folder, files }`, and the vanilla check `{ references, missing }`. A file is `{ name, type, path, exists, entries }`; a shipped file `{ path }` with its `type` or the `mergeInto` file. |

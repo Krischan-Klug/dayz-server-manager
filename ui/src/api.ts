@@ -75,6 +75,9 @@ export class ApiError extends Error {
 /** A save refused because the config or the file changed since it was loaded. */
 export const isStale = (error: unknown) => error instanceof ApiError && error.status === 409 && error.body?.stale === true;
 
+/** A Steam check refused because the account has Steam Guard on and needs its code, or the code was not accepted. */
+export const needsGuardCode = (error: unknown) => error instanceof ApiError && error.status === 422 && error.body?.guardRequired === true;
+
 async function send<T>(method: string, url: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`/api${url}`, { method, ...init });
   const data = (await response.json().catch(() => null)) as (T & { error?: string }) | null;
@@ -121,8 +124,9 @@ export const api = {
 
   setupInfo: () => request<SetupInfo>('GET', '/setup'),
   setup: (setup: SetupRequest) => request<Session>('POST', '/setup', setup),
-  /** `code` while `SetupInfo.codeRequired`; a wrong one is refused with 403 */
-  verifySteam: (username: string, password: string, code?: string) => request('POST', '/verify/steam', { username, password, code }),
+  /** `code` while `SetupInfo.codeRequired`; a wrong one is refused with 403. `guardCode` is the Steam Guard code of an account that has it on. */
+  verifySteam: (username: string, password: string, code?: string, guardCode?: string) =>
+    request('POST', '/verify/steam', { username, password, code, guardCode }),
   /** Where the Steam check that runs is, null without one or before its first step */
   steamCheck: () => request<SteamCheck>('GET', '/verify/steam'),
   /** `code` while `SetupInfo.codeRequired`; a wrong one is refused with 403 */
@@ -191,6 +195,8 @@ export const api = {
   files: () => request<ConfigFile[]>('GET', '/files'),
   /** The text and its revision, which changes with every change of the file */
   readFile: (path: string) => request<FileText>('GET', `/files/content${query(path)}`),
+  /** Where a file of the tree downloads from, the version on the server */
+  fileUrl: (path: string) => `/api/files/download${query(path)}`,
   /**
    * Replaces the `revision` that was read, or creates the file for `null`. Refused with 409 when the
    * file exists already or, with `stale`, changed since; with 422 and `{ error, line }` for XML or

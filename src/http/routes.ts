@@ -72,12 +72,21 @@ export const pathQuery = z.object({ path: z.string().min(1) });
 /** A line of text a request carries: an RCon command, a Workshop link. */
 export const shortText = z.string().trim().min(1).max(500);
 
+/**
+ * The `content-disposition` of a download named `name` (RFC 6266). A header carries only plain
+ * ASCII, so a name with other characters, such as a mod file with an umlaut, adds its UTF-8 form
+ * as `filename*`, and `filename` keeps a stand-in for clients that do not read it.
+ */
+export function attachment(name: string): string {
+  const plain = name.replace(/[^\x20-\x7e]|["\\]/g, '_');
+  if (plain === name) return `attachment; filename="${name}"`;
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${plain}"; filename*=UTF-8''${encoded}`;
+}
+
 /** Answers with a file as a download, by default a `.tar.gz` archive. */
 export const download = (reply: FastifyReply, file: string, type = 'application/gzip', body: Readable = fs.createReadStream(file)) =>
-  reply
-    .header('content-type', type)
-    .header('content-disposition', `attachment; filename="${path.basename(file)}"`)
-    .send(body);
+  reply.header('content-type', type).header('content-disposition', attachment(path.basename(file))).send(body);
 
 /**
  * Answers a request for an operation by hand that has begun. Every such route has one shape: it

@@ -176,6 +176,27 @@ describe('accounts', () => {
     expect((await call('PATCH', '/api/accounts', { steamApiKey: '' }, cookie)).body).toMatchObject({ steamApiKey: false });
   });
 
+  it('asks for a Steam Guard code once, checks with it, and never saves it', async () => {
+    const { call, cookie, accounts, guardSteam, guardCodes } = await setUp();
+    guardSteam();
+    const account = { username: 'other_user', password: 'other-pass' };
+
+    const asked = await call('PATCH', '/api/accounts', { steam: account }, cookie);
+    expect(asked).toMatchObject({ status: 422, body: { error: 'Steam Guard is on for this account', guardRequired: true } });
+    expect(accounts.values.steamUsername).toBe('steam_user');
+
+    // With a code the check goes through (the stand-in takes any code); the code is trimmed on the way.
+    const saved = await call('PATCH', '/api/accounts', { steam: { ...account, guardCode: ' AB12C ' } }, cookie);
+    expect(saved.status).toBe(200);
+    expect(guardCodes.at(-1)).toBe('AB12C');
+    expect(accounts.values).toMatchObject({ steamUsername: 'other_user', steamPassword: 'other-pass' });
+    expect(JSON.stringify(accounts.values)).not.toContain('AB12C');
+    expect((await call('GET', '/api/accounts', undefined, cookie)).body).not.toHaveProperty('guardCode');
+
+    // A code that cannot be one never reaches SteamCMD.
+    expect((await call('PATCH', '/api/accounts', { steam: { ...account, guardCode: 'a b' } }, cookie)).status).toBe(400);
+  });
+
   it('notes the changes that only the next start applies', async () => {
     const { call, cookie, server, store } = await setUp();
     const { instance, content } = store.load();

@@ -65,6 +65,7 @@ server is stopped; the mod may overwrite them while it runs or when it shuts dow
 - Not shown: the world folders `storage_*`, logs and dumps (`.log`, `.RPT`, `.ADM`, `.mdmp`) and
   other mission folders. Only files up to 6 MB with one of the extensions `.xml`, `.json`, `.c`,
   `.cfg`, `.txt`, `.yaml`, `.yml`, `.ini`, `.csv`, `.md` and `.map` can be opened.
+- **Download** in the editor's header saves the file as it is on the server. Useful for files too large for the editor. Unsaved text in the editor is not included.
 - XML or JSON that is not well-formed is refused with the line and the problem. **Save anyway**
   exists because some mods read files that strict parsers reject.
 - A save never replaces a version the editor has not shown: when the file changed on the server

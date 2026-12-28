@@ -27,21 +27,34 @@ const IDLE_MS = {
 
 /** What Steam allows in an account name. */
 const STEAM_ACCOUNT_NAME = /^[A-Za-z0-9_]{3,64}$/;
+/** A Steam Guard code, from the e-mail Steam sends or from the authenticator app */
+const STEAM_GUARD_CODE = /^[A-Za-z0-9]{4,12}$/;
 /** Characters a value in a SteamCMD script cannot contain: it could end its argument or its line. */
 const UNSCRIPTABLE = /["\x00-\x1f\x7f]/;
 /** Values written without quotes */
 const PLAIN = /^[\w./:-]+$/;
 
+/** What a run says when Steam Guard stops it and no one is there to give a code: a download, not a check. */
+const GUARD_STOPPED = 'Steam login failed: Steam Guard needs a new code for this account. Enter the account again under Config → Access & permissions.';
+
 const FAILURES: [RegExp, string][] = [
   [/Invalid Password/i, 'Steam login failed: wrong account name or password'],
-  [/Steam Guard|Two-factor|Account Logon Denied|Auth Code/i, 'Steam login failed: Steam Guard is switched on for this account'],
+  [/Steam Guard|Two-factor|Account Logon Denied|Auth Code/i, GUARD_STOPPED],
   [/Rate Limit Exceeded/i, 'Steam login failed: too many attempts, try again later'],
   [/No subscription/i, 'The Steam account does not own the required app'],
 ];
 
+/**
+ * The login of an account with Steam Guard on, which Steam lets through only with a code. The
+ * message says what to enter; the UI shows a field for the code when it sees this error.
+ */
+export class SteamGuardRequired extends Error {}
+
 interface SteamCredentials {
   username: string;
   password: string;
+  /** A Steam Guard code, for the one login that authorizes this installation; later logins need none */
+  guardCode?: string;
 }
 
 interface SteamOptions {
@@ -56,13 +69,20 @@ interface SteamOptions {
   exec?: (script: string[], signal?: AbortSignal) => Promise<string>;
 }
 
-/** The problem SteamCMD reports in its output, null when there is none. */
-const failureOf = (output: string) => FAILURES.find(([pattern]) => pattern.test(output))?.[1] ?? null;
+/**
+ * The problem SteamCMD reports in its output, null when there is none. SteamCMD says "Steam Guard
+ * code provided." when it was given one, which is no problem.
+ */
+const failureOf = (output: string) => {
+  const reported = output.replace(/^.*Steam Guard code provided.*$/gim, '');
+  return FAILURES.find(([pattern]) => pattern.test(reported))?.[1] ?? null;
+};
 
 /** Why SteamCMD cannot use this account, null when it can. */
-export function steamAccountProblem({ username, password }: SteamCredentials): string | null {
+export function steamAccountProblem({ username, password, guardCode }: SteamCredentials): string | null {
   if (!STEAM_ACCOUNT_NAME.test(username)) return 'A Steam account name has 3 to 64 letters, digits or _';
   if (!password || UNSCRIPTABLE.test(password)) return 'Steam passwords with " or control characters cannot be passed to SteamCMD';
+  if (guardCode && !STEAM_GUARD_CODE.test(guardCode)) return 'A Steam Guard code is letters and digits only, usually 5';
   return null;
 }
 
@@ -203,11 +223,18 @@ export class SteamCmd {
     // Not streamed into the log: these credentials are not saved yet, so nothing would hide them.
     const output = await this.run([this.login(account), ['quit']], {
       idleMs: IDLE_MS.login,
-      idleMessage: 'Steam did not answer in time. Is Steam Guard switched off for this account?',
+      idleMessage: 'Steam did not answer in time. Does the account wait for a Steam Guard code, or is Steam unreachable?',
       logged: false,
       progress,
     });
     const failure = failureOf(output);
+    if (failure === GUARD_STOPPED) {
+      throw new SteamGuardRequired(
+        account.guardCode
+          ? 'Steam did not accept the Steam Guard code. Enter the newest code: from the latest e-mail Steam sent, or from the authenticator app.'
+          : 'Steam Guard is on for this account. Enter the code Steam e-mailed you just now, or the one your authenticator app shows.',
+      );
+    }
     if (failure) throw new Error(failure);
     if (/Logging in user .*\.\.\.OK|Waiting for user info\.\.\.OK/.test(output)) return;
     const reason = /FAILED \((.+?)\)/.exec(output)?.[1];
@@ -250,7 +277,7 @@ export class SteamCmd {
   private login(account: SteamCredentials): string[] {
     const problem = steamAccountProblem(account);
     if (problem) throw new Error(problem);
-    return ['login', account.username, account.password];
+    return ['login', account.username, account.password, ...(account.guardCode ? [account.guardCode] : [])];
   }
 
   private readAcf(relative: string) {

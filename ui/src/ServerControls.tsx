@@ -1,12 +1,15 @@
 import type { ServerAction, Status } from '../../src/shared/types';
 import { api } from './api';
 import { useAction } from './async';
-import { Badge, Button, ProgressBar } from './components';
+import { Badge, Button, MenuButton, ProgressBar } from './components';
 import { useConfirm } from './dialog';
 import { RestartIcon, StartIcon, StopIcon } from './icons';
 import { ServerStatus, viewOf } from './ServerStatus';
 import { useCan } from './session';
 import { isUp, playersOnline, useReachable, useRefreshStatus, useStatus, useStatusOf } from './status';
+
+/** The countdown of a restart announced from the Restart button; the in-game warnings follow the restart settings. */
+const ANNOUNCED_RESTART_MINUTES = 5;
 
 const QUESTIONS = {
   stop: { title: 'Stop the server?', action: 'Stop' },
@@ -28,19 +31,26 @@ function useServerAction() {
     if (await run(() => api.action(action))) await refresh();
   };
 
-  return { act, pending };
+  /** Plans a restart in a few minutes, which players are warned of in game. */
+  const announce = async () => {
+    if (await run(() => api.planRestart(ANNOUNCED_RESTART_MINUTES), `Restart planned in ${ANNOUNCED_RESTART_MINUTES} minutes`)) await refresh();
+  };
+
+  return { act, announce, pending };
 }
 
 /** The server state and its actions: in the header of every page, in the menu of a narrow window. Locked while the manager or the server container does not answer. */
 export function ServerControls() {
   const status = useStatus();
   const reachable = useReachable();
-  const { act, pending } = useServerAction();
+  const { act, announce, pending } = useServerAction();
   const control = useCan('server');
   if (!status || !control) return <ServerStatus status={status} reachable={reachable} bar />;
 
   const locked = pending || status.busy || !reachable || !status.runnerConnected;
   const up = isUp(status);
+  // An announced restart moves a later plan forward; one that comes sooner stays as it is.
+  const plannedSooner = !!status.restart && Date.parse(status.restart.at) - Date.now() <= ANNOUNCED_RESTART_MINUTES * 60_000;
 
   return (
     <div className="server-controls">
@@ -54,9 +64,20 @@ export function ServerControls() {
       <div className="row">
         {up ? (
           <>
-            <Button icon={RestartIcon} disabled={locked} onClick={() => void act('restart', status)}>
-              Restart
-            </Button>
+            <MenuButton
+              icon={RestartIcon}
+              label="Restart"
+              disabled={locked}
+              items={[
+                { label: 'Restart now', hint: 'Players are dropped at once', onSelect: () => void act('restart', status) },
+                {
+                  label: `Restart in ${ANNOUNCED_RESTART_MINUTES} minutes`,
+                  hint: plannedSooner ? 'The planned restart comes sooner' : 'Announced to players in game first',
+                  disabled: plannedSooner,
+                  onSelect: () => void announce(),
+                },
+              ]}
+            />
             <Button icon={StopIcon} disabled={locked} onClick={() => void act('stop', status)}>
               Stop
             </Button>

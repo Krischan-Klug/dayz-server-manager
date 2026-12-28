@@ -74,8 +74,9 @@ along without an exit to report).
 
 One coordinator owns every planned restart, so restarts never overlap or loop:
 
-- **One plan at most.** Fixed times, update restarts and manual restarts (Overview → Next restart)
-  merge into one plan. A fixed time within 30 minutes after an update or manual restart joins it at
+- **One plan at most.** Fixed times, update restarts and manual restarts (Overview → Next restart,
+  or "Restart in 5 minutes" under the Restart button) merge into one plan. "Restart now" under the
+  same button restarts at once and drops whatever is planned. A fixed time within 30 minutes after an update or manual restart joins it at
   the earlier time, and the warnings name every reason.
 - **Fixed times** are local times of the server (`TZ`). A time is skipped when the server started
   less than 30 minutes before it.

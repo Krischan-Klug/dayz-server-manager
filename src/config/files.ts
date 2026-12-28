@@ -138,6 +138,13 @@ export class ConfigFiles {
     return { content, revision: revisionOf(content) };
   }
 
+  /** Where a file of the configuration lies, for a download of any file, also one that is not text or too large to open. */
+  fileOf(relative: string): string {
+    const { file } = this.locate(relative);
+    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) throw new HttpError(404, 'File not found');
+    return file;
+  }
+
   /**
    * Writes a text file and returns its new revision. A person's save names the revision it was
    * based on, so it never replaces a version it has not seen: a string replaces that revision

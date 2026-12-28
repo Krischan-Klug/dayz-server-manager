@@ -11,9 +11,11 @@ internet, read [Deploying](deploying.md) before the first start.
 - Memory for the game: a DayZ server takes several gigabytes, more with large maps, many mods and
   many players; plan 8 GB or more for a modded server, plus about half a gigabyte for the manager.
 - Disk space for the server (about 3 GB), the mods (often many gigabytes) and the world backups.
-- A Steam account that owns DayZ, with Steam Guard off. Without it the server and the mods cannot
-  be downloaded or updated. A separate account for the server keeps your own account's Steam Guard
-  on, but it has to own its own copy of DayZ. Use the account name, not the e-mail address.
+- A Steam account that owns DayZ. Without it the server and the mods cannot be downloaded or
+  updated. With Steam Guard on, the setup asks once for a code, from the e-mail Steam sends or from
+  your authenticator app; confirming the login in the Steam app does not work. A separate account
+  for the server keeps your own account's Steam Guard settings out of it, but it has to own its own
+  copy of DayZ. Use the account name, not the e-mail address.
 - Optional: a Steam Web API key from <https://steamcommunity.com/dev/apikey> (any domain name
   works, for example `localhost`). It enables the Workshop search and adds the mods a mod
   requires. The Steam account it belongs to must not be limited (at least 5 USD spent in the
